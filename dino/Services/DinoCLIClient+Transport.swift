@@ -16,7 +16,7 @@ extension DinoCLIClient {
         timeoutSeconds: Int = 15,
         socketPath: String? = nil,
         port: UInt16? = nil
-    ) -> HTTPResponse {
+    ) throws -> HTTPResponse {
         let sock = socketPath ?? DinoUnixSocketBridge.defaultSocketPath
         if let resp = sendUnixSocketRequest(method: method, path: path, body: body, socketPath: sock, timeoutSeconds: timeoutSeconds) {
             return resp
@@ -40,7 +40,7 @@ extension DinoCLIClient {
         }
 
         emitError("dino: Dino is not running. Start it with 'dino start' or launch the Dino app.")
-        exit(1)
+        throw CLIExitError(code: 1)
     }
 
     static func sendUnixSocketRequest(
@@ -227,7 +227,7 @@ extension DinoCLIClient {
     // MARK: - Tab ID Resolver
 
     /// Resolves a tab identifier or 1-based index to a target UUID string.
-    static func resolveTabId(_ raw: String?, port: UInt16?, socketPath: String?) -> String? {
+    static func resolveTabId(_ raw: String?, port: UInt16?, socketPath: String?) throws -> String? {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
@@ -238,7 +238,7 @@ extension DinoCLIClient {
         }
 
         // Check if it's an integer index (1-based) or prefix
-        let resp = request(method: "GET", path: "/tabs", socketPath: socketPath, port: port)
+        let resp = try request(method: "GET", path: "/tabs", socketPath: socketPath, port: port)
         guard let json = resp.jsonObject, let tabs = json["tabs"] as? [[String: Any]] else {
             return raw
         }

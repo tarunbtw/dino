@@ -10,7 +10,7 @@ extension DinoCLIClient {
     // MARK: - Subcommand Handlers
 
     @discardableResult
-    static func validateActionResponse(_ resp: HTTPResponse, command: String) -> [String: Any] {
+    static func validateActionResponse(_ resp: HTTPResponse, command: String) throws -> [String: Any] {
         guard resp.statusCode == 200 else {
             var msg = resp.bodyString
             var code = "ERROR"
@@ -25,7 +25,7 @@ extension DinoCLIClient {
                 }
             }
             emitError("dino \(command): [\(code)] \(msg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         guard let json = resp.jsonObject else {
@@ -36,13 +36,13 @@ extension DinoCLIClient {
             let msg = (json["message"] as? String) ?? (json["error"] as? String) ?? "Action failed"
             let code = (json["code"] as? String) ?? "ACTION_FAILED"
             emitError("dino \(command): [\(code)] \(msg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         return json
     }
 
-    static func handleSnap(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleSnap(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var queryItems: [String] = []
 
         let isJson = args.boolFlag(["--json", "-j"])
@@ -83,27 +83,27 @@ extension DinoCLIClient {
             queryItems.append("unrestricted=true")
         }
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             queryItems.append("tabId=\(tid)")
         }
 
         let path = "/snapshot?" + queryItems.joined(separator: "&")
-        let resp = request(method: "GET", path: path, socketPath: socketPath, port: port)
+        let resp = try request(method: "GET", path: path, socketPath: socketPath, port: port)
 
         guard resp.statusCode == 200 else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino snap: \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         if isJson {
             emitOutput(resp.bodyString)
-            exit(0)
+            return
         }
 
         guard let json = resp.jsonObject else {
             emitOutput(resp.bodyString)
-            exit(0)
+            return
         }
 
         if let warning = json["warning"] as? String {
@@ -113,14 +113,14 @@ extension DinoCLIClient {
         if let summary = json["summary"] as? String {
             let formatted = summary.replacingOccurrences(of: "\\n", with: "\n")
             emitOutput(formatted)
-            exit(0)
+            return
         } else {
             emitOutput(resp.bodyString)
-            exit(0)
+            return
         }
     }
 
-    static func handleDiff(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleDiff(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var queryItems: [String] = []
 
         let isJson = args.boolFlag(["--json", "-j"])
@@ -134,43 +134,43 @@ extension DinoCLIClient {
         }
 
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             queryItems.append("tabId=\(tid)")
         }
 
         let path = queryItems.isEmpty ? "/diff" : "/diff?" + queryItems.joined(separator: "&")
-        let resp = request(method: "GET", path: path, socketPath: socketPath, port: port)
+        let resp = try request(method: "GET", path: path, socketPath: socketPath, port: port)
 
         guard resp.statusCode == 200 else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino diff: \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         if isJson {
             emitOutput(resp.bodyString)
-            exit(0)
+            return
         }
 
         guard let json = resp.jsonObject else {
             emitOutput(resp.bodyString)
-            exit(0)
+            return
         }
 
         if let summary = json["summary"] as? String {
             let formatted = summary.replacingOccurrences(of: "\\n", with: "\n")
             emitOutput(formatted)
-            exit(0)
+            return
         } else {
             emitOutput(resp.bodyString)
-            exit(0)
+            return
         }
     }
 
-    static func handleOpen(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleOpen(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         guard let rawURL = args.positionals.first, !rawURL.isEmpty else {
             emitError("dino open: URL argument is required (e.g. 'dino open https://example.com')")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         var url = rawURL
@@ -184,34 +184,34 @@ extension DinoCLIClient {
             bodyObj["allowLocalFiles"] = true
         }
         let tabArg = args.stringOption(["--tab"])
-        let resolvedTid = tabArg.flatMap { resolveTabId($0, port: port, socketPath: socketPath) }
+        let resolvedTid = try tabArg.flatMap { try resolveTabId($0, port: port, socketPath: socketPath) }
         if let tid = resolvedTid {
             bodyObj["tabId"] = tid
         }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
             emitError("dino open: failed to serialize request payload")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
-        let resp = request(method: "POST", path: "/navigate", body: bodyData, timeoutSeconds: 30, socketPath: socketPath, port: port)
+        let resp = try request(method: "POST", path: "/navigate", body: bodyData, timeoutSeconds: 30, socketPath: socketPath, port: port)
         guard resp.statusCode == 200 else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             let code = (resp.jsonObject?["code"] as? String) ?? "NAVIGATION_FAILED"
             emitError("dino open: [\(code)] \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         guard let json = resp.jsonObject else {
             emitOutput("Loaded: \(url)")
-            exit(0)
+            return
         }
 
         if let success = json["success"] as? Bool, !success {
             let errMsg = (json["error"] as? String) ?? (json["message"] as? String) ?? "Navigation failed"
             let code = (json["code"] as? String) ?? "NAVIGATION_FAILED"
             emitError("dino open: [\(code)] \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         // Compound --wait support for open (e.g. dino open https://example.com --wait auto)
@@ -220,8 +220,8 @@ extension DinoCLIClient {
             var waitBody: [String: Any] = ["mode": waitArg]
             if let tid = resolvedTid { waitBody["tabId"] = tid }
             if let wData = try? JSONSerialization.data(withJSONObject: waitBody) {
-                let waitResp = request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: socketPath, port: port)
-                _ = validateActionResponse(waitResp, command: "wait")
+                let waitResp = try request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: socketPath, port: port)
+                _ = try validateActionResponse(waitResp, command: "wait")
             }
         }
 
@@ -231,7 +231,7 @@ extension DinoCLIClient {
             if !snapArgs.boolFlag(["--all"]) {
                 snapArgs.flags.insert("--viewport")
             }
-            handleSnap(args: snapArgs, port: port, socketPath: socketPath)
+            try handleSnap(args: snapArgs, port: port, socketPath: socketPath)
             return
         }
 
@@ -241,34 +241,34 @@ extension DinoCLIClient {
         } else {
             emitOutput("Loaded: \(finalURL)")
         }
-        exit(0)
+        return
     }
 
-    static func handleNavAction(_ action: String, args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleNavAction(_ action: String, args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var bodyObj: [String: Any] = ["action": action]
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             bodyObj["tabId"] = tid
         }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
             emitError("dino \(action): failed to serialize request payload")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
-        let resp = request(method: "POST", path: "/navigate", body: bodyData, timeoutSeconds: 15, socketPath: socketPath, port: port)
+        let resp = try request(method: "POST", path: "/navigate", body: bodyData, timeoutSeconds: 15, socketPath: socketPath, port: port)
         guard resp.statusCode == 200 else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             let code = (resp.jsonObject?["code"] as? String) ?? "ACTION_FAILED"
             emitError("dino \(action): [\(code)] \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         if let json = resp.jsonObject, let success = json["success"] as? Bool, !success {
             let errMsg = (json["error"] as? String) ?? (json["message"] as? String) ?? "Action failed"
             let code = (json["code"] as? String) ?? "ACTION_FAILED"
             emitError("dino \(action): [\(code)] \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         // Compound --wait support (e.g. dino back --wait auto or dino reload -w)
@@ -277,8 +277,8 @@ extension DinoCLIClient {
             var waitBody: [String: Any] = ["mode": waitArg]
             if let tid = bodyObj["tabId"] as? String { waitBody["tabId"] = tid }
             if let wData = try? JSONSerialization.data(withJSONObject: waitBody) {
-                let waitResp = request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: socketPath, port: port)
-                _ = validateActionResponse(waitResp, command: "wait")
+                let waitResp = try request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: socketPath, port: port)
+                _ = try validateActionResponse(waitResp, command: "wait")
             }
         }
 
@@ -288,10 +288,10 @@ extension DinoCLIClient {
         case "reload": emitOutput("Reloaded page")
         default: emitOutput("Action completed: \(action)")
         }
-        exit(0)
+        return
     }
 
-    static func handleClick(args: ParsedArgs, port: UInt16?, socketPath: String?, isDouble: Bool = false) {
+    static func handleClick(args: ParsedArgs, port: UInt16?, socketPath: String?, isDouble: Bool = false) throws {
         var posX: Double? = args.stringOption(["--x", "-x"]).flatMap(Double.init)
         var posY: Double? = args.stringOption(["--y", "-y"]).flatMap(Double.init)
         if let coords = args.stringOption(["--coords", "-c"]) {
@@ -308,7 +308,7 @@ extension DinoCLIClient {
         let ref = args.positionals.first
         guard (ref != nil && !ref!.isEmpty) || (posX != nil && posY != nil) else {
             emitError("dino click: element reference or coordinates are required (e.g. 'dino click e5' or 'dino click --coords 300,400')")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         let isRight = args.boolFlag(["--right", "-r", "--context-menu"])
@@ -329,18 +329,18 @@ extension DinoCLIClient {
         if let y = posY { bodyObj["y"] = y }
 
         let tabArg = args.stringOption(["--tab"])
-        let resolvedTid = tabArg.flatMap { resolveTabId($0, port: port, socketPath: socketPath) }
+        let resolvedTid = try tabArg.flatMap { try resolveTabId($0, port: port, socketPath: socketPath) }
         if let tid = resolvedTid {
             bodyObj["tabId"] = tid
         }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
             emitError("dino click: failed to encode action")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
-        let resp = request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
-        let json = validateActionResponse(resp, command: "click")
+        let resp = try request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
+        let json = try validateActionResponse(resp, command: "click")
 
         // Compound --wait support (e.g. dino click e5 --wait auto or dino click e5 --wait)
         let waitMode = args.stringOption(["--wait", "-w"]) ?? (args.boolFlag(["--wait", "-w"]) ? "auto" : nil)
@@ -348,8 +348,8 @@ extension DinoCLIClient {
             var waitBody: [String: Any] = ["mode": waitArg]
             if let tid = resolvedTid { waitBody["tabId"] = tid }
             if let wData = try? JSONSerialization.data(withJSONObject: waitBody) {
-                let waitResp = request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: socketPath, port: port)
-                _ = validateActionResponse(waitResp, command: "wait")
+                let waitResp = try request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: socketPath, port: port)
+                _ = try validateActionResponse(waitResp, command: "wait")
             }
         }
 
@@ -368,13 +368,13 @@ extension DinoCLIClient {
             desc += " at (\(Int(x)), \(Int(y)))"
         }
         emitOutput(desc)
-        exit(0)
+        return
     }
 
-    static func handleType(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleType(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         guard args.positionals.count >= 2 else {
             emitError("dino type: element reference and text are required (e.g. 'dino type e2 \"MacBook Pro\"')")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         let ref = args.positionals[0]
@@ -393,37 +393,37 @@ extension DinoCLIClient {
             "native": isNative
         ]
         let tabArg = args.stringOption(["--tab"])
-        let resolvedTid = tabArg.flatMap { resolveTabId($0, port: port, socketPath: socketPath) }
+        let resolvedTid = try tabArg.flatMap { try resolveTabId($0, port: port, socketPath: socketPath) }
         if let tid = resolvedTid {
             bodyObj["tabId"] = tid
         }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
             emitError("dino type: failed to encode action")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
-        let resp = request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
-        _ = validateActionResponse(resp, command: "type")
+        let resp = try request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
+        _ = try validateActionResponse(resp, command: "type")
 
         // If extra key chord requested (and not already submitted via Enter)
         if let key = pressKey, key.lowercased() != "enter" {
             var pressObj: [String: Any] = ["type": "press", "key": key, "native": isNative]
             if let tid = resolvedTid { pressObj["tabId"] = tid }
             if let pData = try? JSONSerialization.data(withJSONObject: pressObj) {
-                let pressResp = request(method: "POST", path: "/action", body: pData, socketPath: socketPath, port: port)
-                _ = validateActionResponse(pressResp, command: "press")
+                let pressResp = try request(method: "POST", path: "/action", body: pData, socketPath: socketPath, port: port)
+                _ = try validateActionResponse(pressResp, command: "press")
             }
         }
 
         emitOutput("Typed into \(ref)")
-        exit(0)
+        return
     }
 
-    static func handlePress(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handlePress(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         guard let key = args.positionals.first, !key.isEmpty else {
             emitError("dino press: key chord is required (e.g. 'dino press Enter' or 'dino press Meta+A')")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         let isNative = args.boolFlag(["--native"])
@@ -433,26 +433,26 @@ extension DinoCLIClient {
             "native": isNative
         ]
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             bodyObj["tabId"] = tid
         }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
             emitError("dino press: failed to encode action")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
-        let resp = request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
-        _ = validateActionResponse(resp, command: "press")
+        let resp = try request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
+        _ = try validateActionResponse(resp, command: "press")
 
         emitOutput("Pressed \(key)")
-        exit(0)
+        return
     }
 
-    static func handleDrag(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleDrag(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         guard args.positionals.count >= 2 else {
             emitError("dino drag: source and destination element references required (e.g. 'dino drag e3 e8')")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         let fromRef = args.positionals[0]
@@ -466,23 +466,23 @@ extension DinoCLIClient {
             "native": isNative
         ]
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             bodyObj["tabId"] = tid
         }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
             emitError("dino drag: failed to encode action")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
-        let resp = request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
-        _ = validateActionResponse(resp, command: "drag")
+        let resp = try request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
+        _ = try validateActionResponse(resp, command: "drag")
 
         emitOutput("Dragged \(fromRef) to \(toRef)")
-        exit(0)
+        return
     }
 
-    static func handleHover(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleHover(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var posX: Double? = args.stringOption(["--x", "-x"]).flatMap(Double.init)
         var posY: Double? = args.stringOption(["--y", "-y"]).flatMap(Double.init)
         if let coords = args.stringOption(["--coords", "-c"]) {
@@ -499,7 +499,7 @@ extension DinoCLIClient {
         let ref = args.positionals.first
         guard (ref != nil && !ref!.isEmpty) || (posX != nil && posY != nil) else {
             emitError("dino hover: element reference or coordinates required (e.g. 'dino hover e5' or 'dino hover --coords 300,400')")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         let isNative = args.boolFlag(["--native"])
@@ -516,17 +516,17 @@ extension DinoCLIClient {
         if let y = posY { bodyObj["y"] = y }
 
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             bodyObj["tabId"] = tid
         }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
             emitError("dino hover: failed to encode action")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
-        let resp = request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
-        _ = validateActionResponse(resp, command: "hover")
+        let resp = try request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
+        _ = try validateActionResponse(resp, command: "hover")
 
         if let r = ref, !r.isEmpty {
             if let x = posX, let y = posY {
@@ -539,13 +539,13 @@ extension DinoCLIClient {
         } else {
             emitOutput("Hovered")
         }
-        exit(0)
+        return
     }
 
-    static func handleSelect(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleSelect(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         guard args.positionals.count >= 2 else {
             emitError("dino select: element reference and option value required (e.g. 'dino select e4 \"US\"')")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         let ref = args.positionals[0]
@@ -558,23 +558,23 @@ extension DinoCLIClient {
             "optionText": val
         ]
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             bodyObj["tabId"] = tid
         }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
             emitError("dino select: failed to encode action")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
-        let resp = request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
-        _ = validateActionResponse(resp, command: "select")
+        let resp = try request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
+        _ = try validateActionResponse(resp, command: "select")
 
         emitOutput("Selected \"\(val)\" in \(ref)")
-        exit(0)
+        return
     }
 
-    static func handleScroll(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleScroll(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var direction = "down"
         var amount: CGFloat = 300
         var targetElement: String? = args.stringOption(["--target", "-t", "--selector", "-s", "--to"])
@@ -609,27 +609,27 @@ extension DinoCLIClient {
             bodyObj["target"] = target
         }
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             bodyObj["tabId"] = tid
         }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
             emitError("dino scroll: failed to encode action")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
-        let resp = request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
-        _ = validateActionResponse(resp, command: "scroll")
+        let resp = try request(method: "POST", path: "/action", body: bodyData, socketPath: socketPath, port: port)
+        _ = try validateActionResponse(resp, command: "scroll")
 
         if let target = targetElement {
             emitOutput("Scrolled \(target) into view")
         } else {
             emitOutput("Scrolled \(direction) \(Int(amount))px\(isNative ? " (native)" : "")")
         }
-        exit(0)
+        return
     }
 
-    static func handleWait(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleWait(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var timeoutMs = 5000
         var selector = args.stringOption(["--selector", "-s", "--target", "-t"]) ?? ""
         var urlPattern = args.stringOption(["--url"]) ?? ""
@@ -663,28 +663,28 @@ extension DinoCLIClient {
         if !textPattern.isEmpty { bodyObj["text"] = textPattern }
         if !stateExpected.isEmpty { bodyObj["state"] = stateExpected }
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             bodyObj["tabId"] = tid
         }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
             emitError("dino wait: failed to encode wait payload")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         let sockTimeout = max(10, Int(Double(timeoutMs) / 1000.0) + 5)
-        let resp = request(method: "POST", path: "/wait", body: bodyData, timeoutSeconds: sockTimeout, socketPath: socketPath, port: port)
-        _ = validateActionResponse(resp, command: "wait")
+        let resp = try request(method: "POST", path: "/wait", body: bodyData, timeoutSeconds: sockTimeout, socketPath: socketPath, port: port)
+        _ = try validateActionResponse(resp, command: "wait")
 
         let desc: String
         if !textPattern.isEmpty { desc = "text '\(textPattern)'" }
         else if !stateExpected.isEmpty { desc = "state '\(stateExpected)' on \(selector)" }
         else { desc = mode }
         emitOutput("Wait completed (\(desc))")
-        exit(0)
+        return
     }
 
-    static func handleFind(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleFind(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         let query = args.positionals.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         let role = args.stringOption(["--role", "-r"])
         let selector = args.stringOption(["--selector", "-s"])
@@ -705,24 +705,24 @@ extension DinoCLIClient {
         if let t = textOpt { bodyObj["text"] = t }
         if vpOnly { bodyObj["viewportOnly"] = true }
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             bodyObj["tabId"] = tid
         }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
             emitError("dino find: failed to encode find payload")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
-        let resp = request(method: "POST", path: "/find", body: bodyData, socketPath: socketPath, port: port)
+        let resp = try request(method: "POST", path: "/find", body: bodyData, socketPath: socketPath, port: port)
         if resp.statusCode == 404 {
             emitError("dino find: element not found")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
         guard let json = resp.jsonObject, let success = json["success"] as? Bool, success,
               let ref = json["ref"] as? String else {
-            _ = validateActionResponse(resp, command: "find")
-            exit(1)
+            _ = try validateActionResponse(resp, command: "find")
+            throw CLIExitError(code: 1)
         }
 
         if refOnly {
@@ -734,10 +734,10 @@ extension DinoCLIClient {
             let snippet = textStr.count > 40 ? String(textStr.prefix(37)) + "..." : textStr
             emitOutput("[\(ref)] role: \(roleStr) tag: <\(tagStr)> text: \"\(snippet)\"")
         }
-        exit(0)
+        return
     }
 
-    static func handleDialog(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleDialog(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         let action = args.positionals.first?.lowercased()
         var bodyObj: [String: Any] = [:]
 
@@ -753,48 +753,48 @@ extension DinoCLIClient {
             bodyObj["promptResponse"] = resp
         }
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             bodyObj["tabId"] = tid
         }
 
         let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj)
         let method = bodyObj.isEmpty ? "GET" : "POST"
-        let resp = request(method: method, path: "/dialog", body: bodyData, socketPath: socketPath, port: port)
+        let resp = try request(method: method, path: "/dialog", body: bodyData, socketPath: socketPath, port: port)
         if resp.statusCode >= 200 && resp.statusCode < 300, let json = resp.jsonObject {
             let policy = json["policy"] as? String ?? "unknown"
             let hasPending = json["hasPendingDialog"] as? Bool ?? false
             let last = json["lastDialog"] as? String ?? "none"
             emitOutput("dialog policy: \(policy)  hasPending: \(hasPending)  lastDialog: \(last)")
-            exit(0)
+            return
         } else {
-            _ = validateActionResponse(resp, command: "dialog")
-            exit(1)
+            _ = try validateActionResponse(resp, command: "dialog")
+            throw CLIExitError(code: 1)
         }
     }
 
-    static func handleExtensions(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleExtensions(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         let sub = args.positionals.first?.lowercased()
         if sub == "enable" || sub == "disable" || sub == "toggle" {
             guard args.positionals.count > 1 else {
                 emitError("dino ext \(sub ?? ""): missing extension id")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             let extId = args.positionals[1]
             var bodyObj: [String: Any] = ["id": extId]
             if sub == "enable" { bodyObj["enabled"] = true }
             if sub == "disable" { bodyObj["enabled"] = false }
             let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj)
-            let resp = request(method: "POST", path: "/extensions/toggle", body: bodyData, socketPath: socketPath, port: port)
-            _ = validateActionResponse(resp, command: "ext toggle")
+            let resp = try request(method: "POST", path: "/extensions/toggle", body: bodyData, socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "ext toggle")
             if let json = resp.jsonObject, let enabled = json["enabled"] as? Bool {
                 emitOutput("extension \(extId): \(enabled ? "enabled" : "disabled")")
             } else {
                 emitOutput("extension \(extId): toggled")
             }
-            exit(0)
+            return
         }
 
-        let resp = request(method: "GET", path: "/extensions", body: nil, socketPath: socketPath, port: port)
+        let resp = try request(method: "GET", path: "/extensions", body: nil, socketPath: socketPath, port: port)
         if resp.statusCode >= 200 && resp.statusCode < 300,
            let json = resp.jsonObject,
            let exts = json["extensions"] as? [[String: Any]] {
@@ -809,14 +809,14 @@ extension DinoCLIClient {
                     emitOutput("• \(name) (v\(ver)) [\(en)] id: \(id)")
                 }
             }
-            exit(0)
+            return
         } else {
-            _ = validateActionResponse(resp, command: "extensions")
-            exit(1)
+            _ = try validateActionResponse(resp, command: "extensions")
+            throw CLIExitError(code: 1)
         }
     }
 
-    static func handleTabs(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleTabs(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         let sub = args.positionals.first?.lowercased()
 
         if sub == "new" {
@@ -835,14 +835,14 @@ extension DinoCLIClient {
 
             guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
                 emitError("dino tab new: serialization failed")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
 
-            let resp = request(method: "POST", path: "/tabs/new", body: bodyData, socketPath: socketPath, port: port)
+            let resp = try request(method: "POST", path: "/tabs/new", body: bodyData, socketPath: socketPath, port: port)
             guard resp.statusCode == 200, let json = resp.jsonObject else {
                 let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
                 emitError("dino tab new: \(errMsg)")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
 
             let tabId = json["tabId"] as? String ?? ""
@@ -854,83 +854,83 @@ extension DinoCLIClient {
                 var waitBody: [String: Any] = ["mode": waitArg]
                 if !tabId.isEmpty { waitBody["tabId"] = tabId }
                 if let wData = try? JSONSerialization.data(withJSONObject: waitBody) {
-                    let waitResp = request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: socketPath, port: port)
-                    _ = validateActionResponse(waitResp, command: "wait")
+                    let waitResp = try request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: socketPath, port: port)
+                    _ = try validateActionResponse(waitResp, command: "wait")
                 }
             }
 
             emitOutput("Created tab: \(tabId) (\(url.isEmpty ? "about:blank" : url))")
-            exit(0)
+            return
         }
 
         if sub == "switch" {
             guard args.positionals.count > 1 else {
                 emitError("dino tab switch: tab ID or index required (e.g. 'dino tab switch 1')")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             let target = args.positionals[1]
-            guard let resolvedId = resolveTabId(target, port: port, socketPath: socketPath) else {
+            guard let resolvedId = try resolveTabId(target, port: port, socketPath: socketPath) else {
                 emitError("dino tab switch: could not resolve tab '\(target)'")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
 
             let bodyObj = ["id": resolvedId]
             guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
                 emitError("dino tab switch: serialization failed")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
 
-            let resp = request(method: "POST", path: "/tabs/switch", body: bodyData, socketPath: socketPath, port: port)
+            let resp = try request(method: "POST", path: "/tabs/switch", body: bodyData, socketPath: socketPath, port: port)
             guard resp.statusCode == 200 else {
                 let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
                 emitError("dino tab switch: \(errMsg)")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
 
             emitOutput("Switched to tab: \(resolvedId)")
-            exit(0)
+            return
         }
 
         if sub == "close" {
             var target = args.positionals.count > 1 ? args.positionals[1] : nil
             if target == nil {
                 // If not provided, find currently active tab
-                let statusResp = request(method: "GET", path: "/status", socketPath: socketPath, port: port)
+                let statusResp = try request(method: "GET", path: "/status", socketPath: socketPath, port: port)
                 target = statusResp.jsonObject?["activeTabId"] as? String
             }
-            guard let t = target, let resolvedId = resolveTabId(t, port: port, socketPath: socketPath) else {
+            guard let t = target, let resolvedId = try resolveTabId(t, port: port, socketPath: socketPath) else {
                 emitError("dino tab close: no active tab to close")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
 
             let bodyObj = ["id": resolvedId]
             guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
                 emitError("dino tab close: serialization failed")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
 
-            let resp = request(method: "POST", path: "/tabs/close", body: bodyData, socketPath: socketPath, port: port)
+            let resp = try request(method: "POST", path: "/tabs/close", body: bodyData, socketPath: socketPath, port: port)
             guard resp.statusCode == 200 else {
                 let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
                 emitError("dino tab close: \(errMsg)")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
 
             emitOutput("Closed tab: \(resolvedId)")
-            exit(0)
+            return
         }
 
         // Default: list all tabs in clean tabular form
-        let resp = request(method: "GET", path: "/tabs", socketPath: socketPath, port: port)
+        let resp = try request(method: "GET", path: "/tabs", socketPath: socketPath, port: port)
         guard resp.statusCode == 200, let json = resp.jsonObject, let tabs = json["tabs"] as? [[String: Any]] else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino tabs: \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         if tabs.isEmpty {
             emitOutput("No open tabs")
-            exit(0)
+            return
         }
 
         for (idx, tab) in tabs.enumerated() {
@@ -942,13 +942,13 @@ extension DinoCLIClient {
             let titleSuffix = title.isEmpty ? "" : " - \"\(title)\""
             emitOutput("\(marker) [\(idx + 1)] \(id)  \(url)\(titleSuffix)")
         }
-        exit(0)
+        return
     }
 
-    static func handleEval(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleEval(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         guard !args.positionals.isEmpty else {
             emitError("dino eval: JavaScript expression required (e.g. 'dino eval \"document.title\"')")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         let expr = args.positionals.joined(separator: " ")
@@ -959,46 +959,46 @@ extension DinoCLIClient {
             "world": world
         ]
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             bodyObj["tabId"] = tid
         }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
             emitError("dino eval: serialization failed")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
-        let resp = request(method: "POST", path: "/evaluate", body: bodyData, socketPath: socketPath, port: port)
+        let resp = try request(method: "POST", path: "/evaluate", body: bodyData, socketPath: socketPath, port: port)
         guard resp.statusCode == 200 else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino eval: \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         guard let json = resp.jsonObject else {
             emitOutput(resp.bodyString)
-            exit(0)
+            return
         }
 
         if let success = json["success"] as? Bool, !success {
             let errMsg = (json["error"] as? String) ?? "Evaluation failed"
             let code = (json["code"] as? String) ?? "EVAL_ERROR"
             emitError("dino eval: [\(code)] \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
         if let errMsg = json["error"] as? String {
             let code = (json["code"] as? String) ?? "EVAL_ERROR"
             emitError("dino eval: [\(code)] \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         if let isUndef = json["isUndefined"] as? Bool, isUndef {
             emitOutput("undefined")
-            exit(0)
+            return
         }
         if let isNull = json["isNull"] as? Bool, isNull {
             emitOutput("null")
-            exit(0)
+            return
         }
 
         if let resultVal = json["result"] {
@@ -1016,10 +1016,10 @@ extension DinoCLIClient {
                 emitOutput("\(resultVal)")
             }
         }
-        exit(0)
+        return
     }
 
-    static func handleShot(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleShot(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var queryItems: [String] = []
 
         let isLabeled = args.boolFlag(["--labeled", "-l"])
@@ -1043,17 +1043,17 @@ extension DinoCLIClient {
             queryItems.append("fullPage=true")
         }
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             queryItems.append("tabId=\(tid)")
         }
 
         let path = queryItems.isEmpty ? "/screenshot" : "/screenshot?" + queryItems.joined(separator: "&")
-        let resp = request(method: "GET", path: path, timeoutSeconds: 30, socketPath: socketPath, port: port)
+        let resp = try request(method: "GET", path: path, timeoutSeconds: 30, socketPath: socketPath, port: port)
 
         guard resp.statusCode == 200 else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino shot: \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         let outTarget = args.positionals.first
@@ -1069,7 +1069,7 @@ extension DinoCLIClient {
                     }
                 }
             }
-            exit(0)
+            return
         }
 
         let destinationPath: String
@@ -1091,31 +1091,31 @@ extension DinoCLIClient {
         do {
             try resp.body.write(to: URL(fileURLWithPath: destinationPath))
             emitOutput(destinationPath)
-            exit(0)
+            return
         } catch {
             emitError("dino shot: failed to write image to \(destinationPath): \(error.localizedDescription)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
     }
 
-    static func handlePdf(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handlePdf(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var queryItems: [String] = []
 
         if let clip = args.stringOption(["--clip", "-c"]) {
             queryItems.append("clip=\(clip)")
         }
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             queryItems.append("tabId=\(tid)")
         }
 
         let path = queryItems.isEmpty ? "/pdf" : "/pdf?" + queryItems.joined(separator: "&")
-        let resp = request(method: "GET", path: path, timeoutSeconds: 30, socketPath: socketPath, port: port)
+        let resp = try request(method: "GET", path: path, timeoutSeconds: 30, socketPath: socketPath, port: port)
 
         guard resp.statusCode == 200 else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino pdf: \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         let outTarget = args.positionals.first
@@ -1131,7 +1131,7 @@ extension DinoCLIClient {
                     }
                 }
             }
-            exit(0)
+            return
         }
 
         let destinationPath: String
@@ -1157,23 +1157,23 @@ extension DinoCLIClient {
         do {
             try resp.body.write(to: url, options: .atomic)
             emitOutput(destinationPath)
-            exit(0)
+            return
         } catch {
             emitError("dino pdf: Failed to write PDF file: \(error.localizedDescription)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
     }
 
-    static func handleSession(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleSession(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         guard let subcmd = args.positionals.first?.lowercased() else {
             emitError("dino session: Missing subcommand. Usage: dino session save [name|path] | dino session restore <name|path>")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         let isJson = args.boolFlag(["--json", "-j"])
         var tabQuery = ""
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             tabQuery = "?tabId=\(tid)"
         }
 
@@ -1197,11 +1197,11 @@ extension DinoCLIClient {
         case "save", "export":
             let targetArg = args.positionals.count > 1 ? args.positionals[1] : nil
             let filePath = resolveSessionPath(targetArg)
-            let resp = request(method: "GET", path: "/session/export\(tabQuery)", timeoutSeconds: 30, socketPath: socketPath, port: port)
+            let resp = try request(method: "GET", path: "/session/export\(tabQuery)", timeoutSeconds: 30, socketPath: socketPath, port: port)
             guard resp.statusCode == 200 else {
                 let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
                 emitError("dino session save: \(errMsg)")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             do {
                 let fileURL = URL(fileURLWithPath: filePath)
@@ -1216,28 +1216,28 @@ extension DinoCLIClient {
                     let originsCount = (resp.jsonObject?["origins"] as? [Any])?.count ?? 0
                     emitOutput("✅ Saved session state (\(cookiesCount) cookies, \(originsCount) origins) to \(filePath)")
                 }
-                exit(0)
+                return
             } catch {
                 emitError("dino session save: Failed to write session file: \(error.localizedDescription)")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
 
         case "restore", "import", "load":
             guard args.positionals.count > 1 else {
                 emitError("dino session restore: Missing session name or file path. Usage: dino session restore <name|path>")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             let filePath = resolveSessionPath(args.positionals[1])
             guard FileManager.default.fileExists(atPath: filePath),
                   let data = try? Data(contentsOf: URL(fileURLWithPath: filePath)) else {
                 emitError("dino session restore: Session file not found at \(filePath)")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
-            let resp = request(method: "POST", path: "/session/import\(tabQuery)", body: data, timeoutSeconds: 30, socketPath: socketPath, port: port)
+            let resp = try request(method: "POST", path: "/session/import\(tabQuery)", body: data, timeoutSeconds: 30, socketPath: socketPath, port: port)
             guard resp.statusCode == 200 else {
                 let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
                 emitError("dino session restore: \(errMsg)")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             if isJson {
                 emitOutput(resp.bodyString)
@@ -1246,15 +1246,15 @@ extension DinoCLIClient {
                 let oCount = resp.jsonObject?["originsImported"] as? Int ?? 0
                 emitOutput("✅ Restored session state (\(cCount) cookies, \(oCount) origins) from \(filePath)")
             }
-            exit(0)
+            return
 
         default:
             emitError("dino session: Unknown subcommand '\(subcmd)'. Usage: dino session save [name|path] | dino session restore <name|path>")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
     }
 
-    static func handleExtract(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleExtract(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var queryItems: [String] = []
 
         if let mode = args.stringOption(["--mode", "-m"]) {
@@ -1264,17 +1264,17 @@ extension DinoCLIClient {
             queryItems.append("selector=\(sel.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? sel)")
         }
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             queryItems.append("tabId=\(tid)")
         }
 
         let path = queryItems.isEmpty ? "/extract" : "/extract?" + queryItems.joined(separator: "&")
-        let resp = request(method: "GET", path: path, timeoutSeconds: 30, socketPath: socketPath, port: port)
+        let resp = try request(method: "GET", path: path, timeoutSeconds: 30, socketPath: socketPath, port: port)
 
         guard resp.statusCode == 200 else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino extract: \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         if let json = resp.jsonObject, let data = json["data"] {
@@ -1287,13 +1287,13 @@ extension DinoCLIClient {
         } else {
             emitOutput(resp.bodyString)
         }
-        exit(0)
+        return
     }
 
-    static func handleUpload(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleUpload(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         guard args.positionals.count >= 2 else {
             emitError("dino upload: element reference and file path(s) required (e.g. 'dino upload e3 document.pdf')")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         let ref = args.positionals[0]
@@ -1307,7 +1307,7 @@ extension DinoCLIClient {
             let fullPath = expanded.hasPrefix("/") ? expanded : (cwd as NSString).appendingPathComponent(expanded)
             guard FileManager.default.fileExists(atPath: fullPath) else {
                 emitError("dino upload: file not found at path '\(fullPath)'")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             resolvedPaths.append(fullPath)
         }
@@ -1317,26 +1317,26 @@ extension DinoCLIClient {
             "paths": resolvedPaths
         ]
         if let tabArg = args.stringOption(["--tab"]),
-           let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
             bodyObj["tabId"] = tid
         }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
             emitError("dino upload: failed to encode upload payload")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
-        let resp = request(method: "POST", path: "/upload", body: bodyData, socketPath: socketPath, port: port)
-        _ = validateActionResponse(resp, command: "upload")
+        let resp = try request(method: "POST", path: "/upload", body: bodyData, socketPath: socketPath, port: port)
+        _ = try validateActionResponse(resp, command: "upload")
 
         emitOutput("Uploaded \(resolvedPaths.count) file(s) to \(ref)")
-        exit(0)
+        return
     }
 
-    static func handleStorage(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleStorage(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         let sub = args.positionals.first?.lowercased() ?? "get"
         let tabArg = args.stringOption(["--tab"])
-        let resolvedTid = tabArg.flatMap { resolveTabId($0, port: port, socketPath: socketPath) }
+        let resolvedTid = try tabArg.flatMap { try resolveTabId($0, port: port, socketPath: socketPath) }
         var queryParts: [String] = []
         if let tid = resolvedTid { queryParts.append("tabId=\(tid)") }
         if args.boolFlag(["--raw"]) { queryParts.append("raw=true") }
@@ -1345,28 +1345,28 @@ extension DinoCLIClient {
 
         switch sub {
         case "get":
-            let resp = request(method: "GET", path: "/storage\(qStr)", socketPath: socketPath, port: port)
-            let json = validateActionResponse(resp, command: "storage get")
+            let resp = try request(method: "GET", path: "/storage\(qStr)", socketPath: socketPath, port: port)
+            let json = try validateActionResponse(resp, command: "storage get")
             if let data = try? JSONSerialization.data(withJSONObject: json, options: .prettyPrinted),
                let str = String(data: data, encoding: .utf8) {
                 emitOutput(str)
             }
-            exit(0)
+            return
 
         case "clear":
             var bodyObj: [String: Any] = [:]
             if let tid = resolvedTid { bodyObj["tabId"] = tid }
             if let t = args.stringOption(["--type"]) { bodyObj["type"] = t }
             let bData = try? JSONSerialization.data(withJSONObject: bodyObj)
-            let resp = request(method: "DELETE", path: "/storage\(qStr)", body: bData, socketPath: socketPath, port: port)
-            _ = validateActionResponse(resp, command: "storage clear")
+            let resp = try request(method: "DELETE", path: "/storage\(qStr)", body: bData, socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "storage clear")
             emitOutput("Storage cleared")
-            exit(0)
+            return
 
         case "set":
             guard args.positionals.count >= 3 else {
                 emitError("dino storage set: requires key and value (e.g. 'dino storage set auth_token abc')")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             let key = args.positionals[1]
             let val = args.positionals[2]
@@ -1379,21 +1379,21 @@ extension DinoCLIClient {
                 bodyObj["localStorage"] = [key: val]
             }
             let bData = try? JSONSerialization.data(withJSONObject: bodyObj)
-            let resp = request(method: "POST", path: "/storage", body: bData, socketPath: socketPath, port: port)
-            _ = validateActionResponse(resp, command: "storage set")
+            let resp = try request(method: "POST", path: "/storage", body: bData, socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "storage set")
             emitOutput("Set \(isSession ? "sessionStorage" : "localStorage") '\(key)' = '\(val)'")
-            exit(0)
+            return
 
         default:
             emitError("Unknown storage subcommand '\(sub)'. Expected 'get', 'set', or 'clear'.")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
     }
 
-    static func handleCookies(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleCookies(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         let sub = args.positionals.first?.lowercased() ?? "get"
         let tabArg = args.stringOption(["--tab"])
-        let resolvedTid = tabArg.flatMap { resolveTabId($0, port: port, socketPath: socketPath) }
+        let resolvedTid = try tabArg.flatMap { try resolveTabId($0, port: port, socketPath: socketPath) }
         var queryParts: [String] = []
         if let tid = resolvedTid { queryParts.append("tabId=\(tid)") }
         if let d = args.stringOption(["--domain", "-d"]) { queryParts.append("domain=\(d)") }
@@ -1402,8 +1402,8 @@ extension DinoCLIClient {
 
         switch sub {
         case "get", "list":
-            let resp = request(method: "GET", path: "/cookies\(qStr)", socketPath: socketPath, port: port)
-            let json = validateActionResponse(resp, command: "cookies get")
+            let resp = try request(method: "GET", path: "/cookies\(qStr)", socketPath: socketPath, port: port)
+            let json = try validateActionResponse(resp, command: "cookies get")
             if args.boolFlag(["--json", "-j"]) {
                 if let data = try? JSONSerialization.data(withJSONObject: json, options: .prettyPrinted),
                    let str = String(data: data, encoding: .utf8) {
@@ -1411,11 +1411,11 @@ extension DinoCLIClient {
                 } else {
                     emitOutput(resp.bodyString)
                 }
-                exit(0)
+                return
             }
             guard let cookies = json["cookies"] as? [[String: Any]], !cookies.isEmpty else {
                 emitOutput("No cookies found")
-                exit(0)
+                return
             }
             for c in cookies {
                 let name = c["name"] as? String ?? ""
@@ -1426,13 +1426,13 @@ extension DinoCLIClient {
                 let httpOnly = (c["isHTTPOnly"] as? Bool) == true ? " [httpOnly]" : ""
                 emitOutput("\(domain)\(path) : \(name)=\(val)\(secure)\(httpOnly)")
             }
-            exit(0)
+            return
 
         case "set":
             let nonSubPositionals = args.positionals.dropFirst()
             guard nonSubPositionals.count >= 2 else {
                 emitError("dino cookies set: requires name and value (e.g. 'dino cookies set session_id abc123 --domain example.com')")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             let name = Array(nonSubPositionals)[0]
             let val = Array(nonSubPositionals)[1]
@@ -1443,20 +1443,20 @@ extension DinoCLIClient {
             var bodyObj: [String: Any] = ["cookies": [cookieObj]]
             if let tid = resolvedTid { bodyObj["tabId"] = tid }
             let bData = try? JSONSerialization.data(withJSONObject: bodyObj)
-            let resp = request(method: "POST", path: "/cookies", body: bData, socketPath: socketPath, port: port)
-            _ = validateActionResponse(resp, command: "cookies set")
+            let resp = try request(method: "POST", path: "/cookies", body: bData, socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "cookies set")
             emitOutput("Set cookie '\(name)'")
-            exit(0)
+            return
 
         case "clear", "del", "delete":
-            let resp = request(method: "DELETE", path: "/cookies\(qStr)", socketPath: socketPath, port: port)
-            _ = validateActionResponse(resp, command: "cookies clear")
+            let resp = try request(method: "DELETE", path: "/cookies\(qStr)", socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "cookies clear")
             emitOutput("Cookies cleared")
-            exit(0)
+            return
 
         default:
-            let resp = request(method: "GET", path: "/cookies\(qStr)", socketPath: socketPath, port: port)
-            let json = validateActionResponse(resp, command: "cookies")
+            let resp = try request(method: "GET", path: "/cookies\(qStr)", socketPath: socketPath, port: port)
+            let json = try validateActionResponse(resp, command: "cookies")
             if args.boolFlag(["--json", "-j"]) {
                 if let data = try? JSONSerialization.data(withJSONObject: json, options: .prettyPrinted),
                    let str = String(data: data, encoding: .utf8) {
@@ -1464,11 +1464,11 @@ extension DinoCLIClient {
                 } else {
                     emitOutput(resp.bodyString)
                 }
-                exit(0)
+                return
             }
             guard let cookies = json["cookies"] as? [[String: Any]], !cookies.isEmpty else {
                 emitOutput("No cookies found")
-                exit(0)
+                return
             }
             for c in cookies {
                 let name = c["name"] as? String ?? ""
@@ -1479,14 +1479,14 @@ extension DinoCLIClient {
                 let httpOnly = (c["isHTTPOnly"] as? Bool) == true ? " [httpOnly]" : ""
                 emitOutput("\(domain)\(path) : \(name)=\(val)\(secure)\(httpOnly)")
             }
-            exit(0)
+            return
         }
     }
 
-    static func handleConsole(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleConsole(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var queryParts: [String] = []
         let tabArg = args.stringOption(["--tab"])
-        if let tid = tabArg.flatMap({ resolveTabId($0, port: port, socketPath: socketPath) }) {
+        if let tid = try tabArg.flatMap({ try resolveTabId($0, port: port, socketPath: socketPath) }) {
             queryParts.append("tabId=\(tid)")
         }
         let level = args.stringOption(["--level", "-l"]) ?? args.positionals.first
@@ -1497,32 +1497,32 @@ extension DinoCLIClient {
             queryParts.append("clear=true")
         }
         let q = queryParts.isEmpty ? "" : "?" + queryParts.joined(separator: "&")
-        let resp = request(method: "GET", path: "/console\(q)", socketPath: socketPath, port: port)
+        let resp = try request(method: "GET", path: "/console\(q)", socketPath: socketPath, port: port)
         guard resp.statusCode == 200, let json = resp.jsonObject else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino console: \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
         if args.boolFlag(["--json", "-j"]) {
             emitOutput(resp.bodyString)
-            exit(0)
+            return
         }
         guard let entries = json["entries"] as? [[String: Any]], !entries.isEmpty else {
             emitOutput("No console entries")
-            exit(0)
+            return
         }
         for e in entries {
             let lvl = (e["level"] as? String)?.uppercased() ?? "LOG"
             let msg = e["message"] as? String ?? ""
             emitOutput("[\(lvl)] \(msg)")
         }
-        exit(0)
+        return
     }
 
-    static func handleNetwork(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleNetwork(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var queryParts: [String] = []
         let tabArg = args.stringOption(["--tab"])
-        if let tid = tabArg.flatMap({ resolveTabId($0, port: port, socketPath: socketPath) }) {
+        if let tid = try tabArg.flatMap({ try resolveTabId($0, port: port, socketPath: socketPath) }) {
             queryParts.append("tabId=\(tid)")
         }
         let filter = args.stringOption(["--filter", "-f"]) ?? args.positionals.first
@@ -1537,19 +1537,19 @@ extension DinoCLIClient {
             queryParts.append("includeBody=true")
         }
         let q = queryParts.isEmpty ? "" : "?" + queryParts.joined(separator: "&")
-        let resp = request(method: "GET", path: "/network\(q)", socketPath: socketPath, port: port)
+        let resp = try request(method: "GET", path: "/network\(q)", socketPath: socketPath, port: port)
         guard resp.statusCode == 200, let json = resp.jsonObject else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino network: \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
         if args.boolFlag(["--json", "-j"]) {
             emitOutput(resp.bodyString)
-            exit(0)
+            return
         }
         guard let entries = json["entries"] as? [[String: Any]], !entries.isEmpty else {
             emitOutput("No network entries")
-            exit(0)
+            return
         }
         let bodyFilter = args.stringOption(["--body", "-b"])
         for (idx, e) in entries.enumerated() {
@@ -1576,19 +1576,19 @@ extension DinoCLIClient {
                 }
             }
         }
-        exit(0)
+        return
     }
 
-    static func handleDownloads(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleDownloads(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         let sub = args.positionals.first?.lowercased()
         if sub == "dir" || sub == "path" {
-            let resp = request(method: "GET", path: "/downloads", socketPath: socketPath, port: port)
+            let resp = try request(method: "GET", path: "/downloads", socketPath: socketPath, port: port)
             if let dir = resp.jsonObject?["downloadsDirectory"] as? String {
                 emitOutput(dir)
             } else {
                 emitOutput("~/.dino/downloads")
             }
-            exit(0)
+            return
         }
 
         if sub == "wait" || args.boolFlag(["--wait", "-w"]) {
@@ -1599,69 +1599,69 @@ extension DinoCLIClient {
             }
             let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj)
             let waitTimeoutSecs = max(5, (timeout / 1000) + 5)
-            let resp = request(method: "POST", path: "/downloads/wait", body: bodyData, timeoutSeconds: waitTimeoutSecs, socketPath: socketPath, port: port)
+            let resp = try request(method: "POST", path: "/downloads/wait", body: bodyData, timeoutSeconds: waitTimeoutSecs, socketPath: socketPath, port: port)
             guard resp.statusCode == 200, let json = resp.jsonObject else {
                 let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
                 emitError("dino downloads: \(errMsg)")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             if let path = json["path"] as? String {
                 emitOutput("Downloaded: \(path)")
             } else {
                 emitOutput("Download finished")
             }
-            exit(0)
+            return
         }
 
         if sub == "delete" || sub == "remove" || sub == "rm" || args.boolFlag(["--delete", "-d"]) {
             let target = (args.positionals.count > 1 ? args.positionals[1] : nil) ?? args.stringOption(["--delete", "-d"])
             guard let filename = target, !filename.isEmpty else {
                 emitError("dino downloads delete: filename required (e.g. 'dino downloads delete file.csv')")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             let bodyObj = ["filename": filename]
             let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj)
-            let resp = request(method: "DELETE", path: "/downloads", body: bodyData, socketPath: socketPath, port: port)
+            let resp = try request(method: "DELETE", path: "/downloads", body: bodyData, socketPath: socketPath, port: port)
             guard resp.statusCode == 200 else {
                 let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
                 emitError("dino downloads delete: \(errMsg)")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             emitOutput("Deleted download: \(filename)")
-            exit(0)
+            return
         }
 
         if sub == "last" {
-            let resp = request(method: "GET", path: "/downloads/last", socketPath: socketPath, port: port)
+            let resp = try request(method: "GET", path: "/downloads/last", socketPath: socketPath, port: port)
             guard resp.statusCode == 200, let json = resp.jsonObject else {
                 emitOutput("No downloads found")
-                exit(0)
+                return
             }
             if args.boolFlag(["--json", "-j"]) {
                 emitOutput(resp.bodyString)
-                exit(0)
+                return
             }
             let filename = json["filename"] as? String ?? ""
             let path = json["path"] as? String ?? ""
             let size = json["size"] as? Int ?? 0
             emitOutput("Last download: \(filename) (\(size) bytes) at \(path)")
-            exit(0)
+            return
         }
 
         // Default: list downloads
-        let resp = request(method: "GET", path: "/downloads", socketPath: socketPath, port: port)
+        let resp = try request(method: "GET", path: "/downloads", socketPath: socketPath, port: port)
         guard resp.statusCode == 200, let json = resp.jsonObject else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino downloads: \(errMsg)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
         if args.boolFlag(["--json", "-j"]) {
             emitOutput(resp.bodyString)
-            exit(0)
+            return
         }
         guard let items = json["downloads"] as? [[String: Any]], !items.isEmpty else {
             emitOutput("No downloads found")
-            exit(0)
+            return
         }
         for item in items {
             let filename = item["filename"] as? String ?? ""
@@ -1669,10 +1669,10 @@ extension DinoCLIClient {
             let path = item["path"] as? String ?? ""
             emitOutput("- \(filename) (\(size) bytes) -> \(path)")
         }
-        exit(0)
+        return
     }
 
-    static func handleToken(args: ParsedArgs) {
+    static func handleToken(args: ParsedArgs) throws {
         let token = DinoAgentServer.loadOrCreateAgentToken()
         if args.boolFlag(["--header", "-H"]) {
             emitOutput("Authorization: Bearer \(token)")
@@ -1691,13 +1691,13 @@ extension DinoCLIClient {
         } else {
             emitOutput(token)
         }
-        exit(0)
+        return
     }
 
-    static func handlePlaybook(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handlePlaybook(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         guard let sub = args.positionals.first?.lowercased() else {
             emitError("dino playbook: subcommand required (record, stop, run, replay, list, export, delete)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         switch sub {
@@ -1710,21 +1710,21 @@ extension DinoCLIClient {
             }
             var bodyObj: [String: Any] = ["name": name]
             if let tabArg = args.stringOption(["--tab"]),
-               let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+               let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
                 bodyObj["tabId"] = tid
             }
             guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
                 emitError("dino playbook record: failed to encode request")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
-            let resp = request(method: "POST", path: "/playbook/record", body: bodyData, socketPath: socketPath, port: port)
-            _ = validateActionResponse(resp, command: "playbook record")
+            let resp = try request(method: "POST", path: "/playbook/record", body: bodyData, socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "playbook record")
             emitOutput("Started recording playbook '\(name)'")
-            exit(0)
+            return
 
         case "stop":
-            let resp = request(method: "POST", path: "/playbook/stop", socketPath: socketPath, port: port)
-            _ = validateActionResponse(resp, command: "playbook stop")
+            let resp = try request(method: "POST", path: "/playbook/stop", socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "playbook stop")
             if let json = resp.jsonObject,
                let name = json["name"] as? String,
                let count = json["actionCount"] as? Int {
@@ -1732,12 +1732,12 @@ extension DinoCLIClient {
             } else {
                 emitOutput("Playbook recording stopped.")
             }
-            exit(0)
+            return
 
         case "run", "replay":
             guard args.positionals.count > 1 || args.stringOption(["--name"]) != nil else {
                 emitError("dino playbook run: playbook name required (e.g. 'dino playbook run checkout')")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             let name = args.positionals.count > 1 ? args.positionals[1] : args.stringOption(["--name"])!
             var bodyObj: [String: Any] = ["name": name]
@@ -1764,15 +1764,15 @@ extension DinoCLIClient {
             }
 
             if let tabArg = args.stringOption(["--tab"]),
-               let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+               let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
                 bodyObj["tabId"] = tid
             }
             guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
                 emitError("dino playbook run: failed to encode request")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
-            let resp = request(method: "POST", path: "/playbook/replay", body: bodyData, timeoutSeconds: 60, socketPath: socketPath, port: port)
-            _ = validateActionResponse(resp, command: "playbook run")
+            let resp = try request(method: "POST", path: "/playbook/replay", body: bodyData, timeoutSeconds: 60, socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "playbook run")
             if let json = resp.jsonObject,
                let total = json["total"] as? Int,
                let executed = json["executed"] as? Int {
@@ -1780,13 +1780,13 @@ extension DinoCLIClient {
             } else {
                 emitOutput("Playbook '\(name)' replayed successfully.")
             }
-            exit(0)
+            return
 
         case "list":
-            let resp = request(method: "GET", path: "/playbook/list", socketPath: socketPath, port: port)
+            let resp = try request(method: "GET", path: "/playbook/list", socketPath: socketPath, port: port)
             guard resp.statusCode == 200, let json = resp.jsonObject else {
                 emitError("dino playbook list: failed to fetch playbooks")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             let playbooks = json["playbooks"] as? [String] ?? []
             if playbooks.isEmpty {
@@ -1797,54 +1797,54 @@ extension DinoCLIClient {
                     emitOutput("  - \(pb)")
                 }
             }
-            exit(0)
+            return
 
         case "export":
             guard args.positionals.count > 1 || args.stringOption(["--name"]) != nil else {
                 emitError("dino playbook export: playbook name required (e.g. 'dino playbook export checkout')")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             let name = args.positionals.count > 1 ? args.positionals[1] : args.stringOption(["--name"])!
             let path = "/playbook/export?name=\(name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? name)"
-            let resp = request(method: "GET", path: path, socketPath: socketPath, port: port)
+            let resp = try request(method: "GET", path: path, socketPath: socketPath, port: port)
             guard resp.statusCode == 200 else {
                 emitError("dino playbook export: playbook '\(name)' not found")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             emitOutput(resp.bodyString)
-            exit(0)
+            return
 
         case "delete", "rm":
             guard args.positionals.count > 1 || args.stringOption(["--name"]) != nil else {
                 emitError("dino playbook delete: playbook name required (e.g. 'dino playbook delete checkout')")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             let name = args.positionals.count > 1 ? args.positionals[1] : args.stringOption(["--name"])!
             let path = "/playbook?name=\(name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? name)"
-            let resp = request(method: "DELETE", path: path, socketPath: socketPath, port: port)
-            _ = validateActionResponse(resp, command: "playbook delete")
+            let resp = try request(method: "DELETE", path: path, socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "playbook delete")
             emitOutput("Deleted playbook '\(name)'")
-            exit(0)
+            return
 
         default:
             emitError("dino playbook: unknown subcommand '\(sub)'. Expected record, stop, run, list, export, or delete.")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
     }
 
-    static func handleHitl(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleHitl(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         let sub = args.positionals.first?.lowercased() ?? "status"
         switch sub {
         case "status":
             var query = ""
             if let tabArg = args.stringOption(["--tab"]),
-               let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+               let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
                 query = "?tabId=\(tid)"
             }
-            let resp = request(method: "GET", path: "/hitl/status\(query)", socketPath: socketPath, port: port)
+            let resp = try request(method: "GET", path: "/hitl/status\(query)", socketPath: socketPath, port: port)
             guard resp.statusCode == 200, let json = resp.jsonObject else {
                 emitError("dino hitl: failed to get HITL status")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             let isActive = json["isHitlActive"] as? Bool ?? false
             let challengeType = json["challengeType"] as? String ?? "none"
@@ -1854,57 +1854,57 @@ extension DinoCLIClient {
             } else {
                 emitOutput("HITL Guard: Normal (no challenge active, resolved=\(resolved)).")
             }
-            exit(0)
+            return
 
         case "resolve":
             var bodyObj: [String: Any] = [:]
             if let tabArg = args.stringOption(["--tab"]),
-               let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+               let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
                 bodyObj["tabId"] = tid
             }
             let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj)
-            let resp = request(method: "POST", path: "/hitl/resolve", body: bodyData, socketPath: socketPath, port: port)
-            _ = validateActionResponse(resp, command: "hitl resolve")
+            let resp = try request(method: "POST", path: "/hitl/resolve", body: bodyData, socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "hitl resolve")
             emitOutput("HITL challenge resolved. Automation unblocked.")
-            exit(0)
+            return
 
         default:
             emitError("dino hitl: unknown subcommand '\(sub)'. Expected 'status' or 'resolve'.")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
     }
 
-    static func handleRoute(args: ParsedArgs, port: UInt16?, socketPath: String?) {
+    static func handleRoute(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         guard let sub = args.positionals.first?.lowercased() else {
             emitError("dino route: subcommand required (block, mock, list, clear)")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
 
         switch sub {
         case "block", "abort":
             guard args.positionals.count > 1 else {
                 emitError("dino route block: pattern required (e.g. 'dino route block *://*.doubleclick.net/**')")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             let pattern = args.positionals[1]
             var bodyObj: [String: Any] = ["pattern": pattern, "action": "abort"]
             if let tabArg = args.stringOption(["--tab"]),
-               let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+               let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
                 bodyObj["tabId"] = tid
             }
             guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
                 emitError("dino route block: serialization failed")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
-            let resp = request(method: "POST", path: "/route", body: bodyData, socketPath: socketPath, port: port)
-            _ = validateActionResponse(resp, command: "route block")
+            let resp = try request(method: "POST", path: "/route", body: bodyData, socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "route block")
             emitOutput("Blocked network pattern: \(pattern)")
-            exit(0)
+            return
 
         case "mock":
             guard args.positionals.count > 1 else {
                 emitError("dino route mock: pattern required (e.g. 'dino route mock */api/user')")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             let pattern = args.positionals[1]
             var bodyObj: [String: Any] = [
@@ -1929,28 +1929,28 @@ extension DinoCLIClient {
                 }
             }
             if let tabArg = args.stringOption(["--tab"]),
-               let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+               let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
                 bodyObj["tabId"] = tid
             }
             guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
                 emitError("dino route mock: serialization failed")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
-            let resp = request(method: "POST", path: "/route", body: bodyData, socketPath: socketPath, port: port)
-            _ = validateActionResponse(resp, command: "route mock")
+            let resp = try request(method: "POST", path: "/route", body: bodyData, socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "route mock")
             emitOutput("Mocked network pattern: \(pattern)")
-            exit(0)
+            return
 
         case "list":
             var query = ""
             if let tabArg = args.stringOption(["--tab"]),
-               let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+               let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
                 query = "?tabId=\(tid)"
             }
-            let resp = request(method: "GET", path: "/route\(query)", socketPath: socketPath, port: port)
+            let resp = try request(method: "GET", path: "/route\(query)", socketPath: socketPath, port: port)
             guard resp.statusCode == 200, let json = resp.jsonObject else {
                 emitError("dino route list: failed to fetch routes")
-                exit(1)
+                throw CLIExitError(code: 1)
             }
             var hasRules = false
             if let blocked = json["blockedPatterns"] as? [String], !blocked.isEmpty {
@@ -1977,22 +1977,22 @@ extension DinoCLIClient {
             if !hasRules {
                 emitOutput("No active network routes configured.")
             }
-            exit(0)
+            return
 
         case "clear":
             var query = ""
             if let tabArg = args.stringOption(["--tab"]),
-               let tid = resolveTabId(tabArg, port: port, socketPath: socketPath) {
+               let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
                 query = "?tabId=\(tid)"
             }
-            let resp = request(method: "DELETE", path: "/route\(query)", socketPath: socketPath, port: port)
-            _ = validateActionResponse(resp, command: "route clear")
+            let resp = try request(method: "DELETE", path: "/route\(query)", socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "route clear")
             emitOutput("All network routes cleared.")
-            exit(0)
+            return
 
         default:
             emitError("dino route: unknown subcommand '\(sub)'. Expected block, mock, list, or clear.")
-            exit(1)
+            throw CLIExitError(code: 1)
         }
     }
 }

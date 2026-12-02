@@ -79,7 +79,7 @@ final class ExtensionOffscreen: NSObject, WKNavigationDelegate, WKUIDelegate, WK
             // A callback with a weak owner lets close release the view and
             // reject all callers immediately, even if page code never replies.
             document.web.callAsyncJavaScript(
-                "return await globalThis.__searchOffscreenDispatch(message, sender);",
+                "return await globalThis.__dinoOffscreenDispatch(message, sender);",
                 arguments: ["message": message, "sender": sender], in: nil, in: .page
             ) { [weak document] result in
                 MainActor.assumeIsolated { document?.replied(to: token, with: result) }

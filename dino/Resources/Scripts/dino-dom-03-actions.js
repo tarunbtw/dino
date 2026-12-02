@@ -773,6 +773,7 @@
                         }
                         return { success: true, message: 'Pressed key ' + rawKey };
 
+                    case 'select':
                     case 'selectoption':
                     case 'selectOption':
                         if (!el || el.tagName !== 'SELECT') {

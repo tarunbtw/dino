@@ -10,7 +10,7 @@
       // nothing may be left there for a page to see: Safari leaves nothing.
       // (There, Dino's passkey patch holds navigator.credentials.)
       const ours = (() => { try { return !!(chrome && chrome.runtime && chrome.runtime.id); } catch (e) { return false; } })();
-      if (!ours || root.__searchShim) return;
+      if (!ours || root.__dinoShim) return;
       // Bitwarden's bundled TypeScript uses these as computed class keys
       // before it registers disposable resources. Define them before any
       // extension code runs; Symbol.for keeps the key shared by its frames.
@@ -61,10 +61,10 @@
       // Keep the first credentials container alive so extension hooks
       // survive WebKit replacing an unreferenced container.
       const credentials = root.navigator && root.navigator.credentials;
-      if (credentials && !Object.prototype.hasOwnProperty.call(root, "__searchCredentials")) {
-        Object.defineProperty(root, "__searchCredentials", { value: credentials });
+      if (credentials && !Object.prototype.hasOwnProperty.call(root, "__dinoCredentials")) {
+        Object.defineProperty(root, "__dinoCredentials", { value: credentials });
       }
-      Object.defineProperty(root, "__searchShim", { value: true });
+      Object.defineProperty(root, "__dinoShim", { value: true });
       // WebKit finds a page's extension APIs through the `chrome` and
       // `browser` globals when it delivers an event. A sandbox that locks
       // every global away (MetaMask's LavaMoat) cuts it off: nothing arrives
@@ -95,7 +95,7 @@
       // the process for compromised and ends it. The page reloads, and a
       // frame that makes the call as it loads reloads it for ever. Chrome
       // gives such a frame everything, so here the worker makes those calls
-      // for it (see `__searchCall`).
+      // for it (see `__dinoCall`).
       const embedded = !inContent && typeof window !== "undefined" && window.top !== window && (() => {
         try { const a = location.ancestorOrigins; if (a && a.length) return [...a].some((o) => o !== location.origin); } catch (e) {}
         try { return window.top.location.origin !== location.origin; } catch (e) { return true; }
@@ -111,7 +111,7 @@
       // `chrome.tabs` is a fresh object without what was set on it. So every
       // object touched here is held for good.
       const kept = new Set();
-      try { Object.defineProperty(root, "__searchKept", { value: kept }); } catch (e) {}
+      try { Object.defineProperty(root, "__dinoKept", { value: kept }); } catch (e) {}
       const put = (target, key, value) => {
         if (target && (typeof target === "object" || typeof target === "function")) kept.add(target);
         try { Object.defineProperty(target, key, { value, configurable: true, writable: true, enumerable: true }); }
@@ -143,7 +143,7 @@
         try { callback(); } finally { try { delete runtime.lastError; } catch (e) {} }
       };
       const native = (api, args) =>
-        runtime.sendNativeMessage("search", { api, args: JSON.parse(JSON.stringify(args ?? [])) })
+        runtime.sendNativeMessage("dino", { api, args: JSON.parse(JSON.stringify(args ?? [])) })
           .then((reply) => {
             if (reply && reply.error) throw new Error(reply.error);
             return reply ? reply.value : undefined;
@@ -155,7 +155,7 @@
         if (!callback) return promise;
         promise.then((value) => callback(value), (error) => withLastError(error, callback));
       };
-      // Where a tab is, as Search can find it: its place in its window's row
+      // Where a tab is, as Dino can find it: its place in its window's row
       // and that window's frame. WebKit's window numbers mean nothing to
       // Search, and windows.getAll gives the frames they go with.
       const frames = async () => {
@@ -397,7 +397,7 @@
       // extension's listeners, and never reach the app.
       if (worker && runtime && typeof runtime.connectNative === "function") {
         let found = null;
-        try { found = runtime.connectNative("search"); found.disconnect(); } catch (e) {}
+        try { found = runtime.connectNative("dino"); found.disconnect(); } catch (e) {}
         const portProto = found && Object.getPrototypeOf(found);
         const eventProto = found && found.onMessage && Object.getPrototypeOf(found.onMessage);
         if (portProto && eventProto && typeof portProto.postMessage === "function" && typeof eventProto.addListener === "function") {
@@ -409,7 +409,7 @@
             put(space, name, (...args) => { const port = connect.apply(space, args); try { toPages.add(port); } catch (e) {} return port; });
           }
           const post = portProto.postMessage, add = eventProto.addListener, remove = eventProto.removeListener, has = eventProto.hasListener;
-          const ours = (m) => !!m && typeof m === "object" && "__searchNative" in m;
+          const ours = (m) => !!m && typeof m === "object" && "__dinoNative" in m;
           // Ports seen, each with what waits to be sent (null once it may go).
           const ports = new WeakMap();
           const start = (port) => {
@@ -420,17 +420,17 @@
               if (!state.held) return;
               // Unanswered, they go anyway: no worse than before.
               if (tries++ >= 20) { flush(); return; }
-              try { post.call(port, { __searchNative: "here?" }); } catch (e) {}
+              try { post.call(port, { __dinoNative: "here?" }); } catch (e) {}
               setTimeout(again, 100 * Math.min(tries, 5));
             };
             add.call(port.onMessage, (m) => {
-              if (m && m.__searchNative === "here" && state.held) flush();
+              if (m && m.__dinoNative === "here" && state.held) flush();
               // WebKit keeps a worker only while it has posted on an open
               // port in the last two minutes; what arrives on one doesn't
               // count. The browser's word now and then is answered on the
               // port, so a worker holding a port to an app stays, as in
               // Chrome — iCloud Passwords otherwise forgets it was paired.
-              if (m && m.__searchNative === "alive") { try { post.call(port, { __searchNative: "beat" }); } catch (e) {} }
+              if (m && m.__dinoNative === "alive") { try { post.call(port, { __dinoNative: "beat" }); } catch (e) {} }
             });
             add.call(port.onDisconnect, () => { state.held = null; });
             again();
@@ -524,7 +524,7 @@
           if (wanted.length) return load(...wanted);
         };
       }
-      // The tab an extension's framed page is in, asked once (see __searchToFrame).
+      // The tab an extension's framed page is in, asked once (see __dinoToFrame).
       let ownTab = null;
       // Who has something to say about a message, told between the
       // extension's worker and its own pages on a channel they share (one
@@ -651,13 +651,13 @@
           // WebKit excludes the sender's whole page from runtime delivery,
           // so an offscreen iframe cannot reach its parent directly. Another
           // context of the same extension carries that delivery to the browser.
-          if (!local && message && message.__searchOffscreenRelay === true && sender.id === runtime.id) {
+          if (!local && message && message.__dinoOffscreenRelay === true && sender.id === runtime.id) {
             native("offscreen.sendMessage", [message.token, message.message, sender])
               .then(sendResponse, (error) => sendResponse({ relayError: String(error) }));
             return true;
           }
           // Only the worker answers; any other page stays out of it.
-          if (message && message.__searchPing === true) {
+          if (message && message.__dinoPing === true) {
             if (background) { sendResponse("pong"); return; }
             return true;
           }
@@ -665,21 +665,21 @@
           // extension (onMessageExternal) could otherwise speak as one of its
           // user scripts, or as a frame of its own.
           const fromHere = !!(sender && sender.id === runtime.id);
-          if (message && (message.__searchUserScript === true || message.__searchToFrame) && !fromHere) return;
-          if (message && message.__searchUserScript === true) {
-            const route = root.__searchUserScriptMessage;
+          if (message && (message.__dinoUserScript === true || message.__dinoToFrame) && !fromHere) return;
+          if (message && message.__dinoUserScript === true) {
+            const route = root.__dinoUserScriptMessage;
             return route && route(message.message, sender, sendResponse) && !settled ? true : undefined;
           }
           // A tab's message, handed on by the worker (see alsoFramed): taken
           // by the frame it names, in the tab it names; every other page lets
           // it pass without answering, as it would a message not for it.
-          if (message && message.__searchToFrame) {
-            const to = message.__searchToFrame;
+          if (message && message.__dinoToFrame) {
+            const to = message.__dinoToFrame;
             if (!embedded || !(to.urls || []).includes(location.href)) {
               if (!background) setTimeout(() => sendResponse(undefined), 10000);
               return background ? undefined : true;
             }
-            if (!ownTab) ownTab = Promise.resolve(runtime.sendMessage({ __searchCall: { space: "tabs", method: "getCurrent", args: [] } }))
+            if (!ownTab) ownTab = Promise.resolve(runtime.sendMessage({ __dinoCall: { space: "tabs", method: "getCurrent", args: [] } }))
               .then((reply) => reply && reply.value ? reply.value.id : null, () => null);
             ownTab.then((id) => {
               if (id !== to.tabId) return setTimeout(() => sendResponse(undefined), 10000);
@@ -698,19 +698,19 @@
           // make itself (see `embedded`), made here for it — and only for
           // one of its pages: a content script gets no more than Chrome
           // gives it.
-          if (message && message.__searchCall) {
+          if (message && message.__dinoCall) {
             if (!background) return true;
-            const { space, method, args } = message.__searchCall;
+            const { space, method, args } = message.__dinoCall;
             const own = (() => { try { return new URL(sender.url).origin === location.origin; } catch (e) { return false; } })();
             if (!own) { sendResponse({ error: "chrome." + space + " isn't available to content scripts" }); return; }
             if (space === "tabs" && method === "getCurrent") { sendResponse({ value: sender.tab }); return; }
             let ns; try { ns = chrome[space]; } catch (e) {}
             if (!ns || typeof ns[method] !== "function") { sendResponse({ error: "chrome." + space + "." + method + " isn't available" }); return; }
             Promise.resolve().then(async () => {
-              if (space === "scripting" && method === "executeScript" && typeof args?.[0]?.__searchFunction === "string") {
-                const { __searchFunction, args: functionArgs, ...details } = args[0];
+              if (space === "scripting" && method === "executeScript" && typeof args?.[0]?.__dinoFunction === "string") {
+                const { __dinoFunction, args: functionArgs, ...details } = args[0];
                 if (details.files) throw new Error("Cannot specify both 'func' and 'files'");
-                const file = await native("scripting.file", [__searchFunction, functionArgs || []]);
+                const file = await native("scripting.file", [__dinoFunction, functionArgs || []]);
                 return ns[method]({ ...details, files: [file] });
               }
               return ns[method](...(args || []));
@@ -786,7 +786,7 @@
           return undefined;
         };
         if (internalMessages) {
-          put(root, "__searchOffscreenDispatch", (message, sender) => new Promise((resolve) => {
+          put(root, "__dinoOffscreenDispatch", (message, sender) => new Promise((resolve) => {
             const timer = setTimeout(() => resolve({ handled: false }), 30000);
             const done = (result) => { clearTimeout(timer); resolve(result); };
             const waiting = dispatch(message, sender, (value) => done({ handled: true, value }), true);
@@ -849,7 +849,7 @@
             const original = send(...args);
             let answer = original;
             if (own && args.length) {
-              const relay = send({ __searchOffscreenRelay: true, token: prefix + ":" + (++sequence),
+              const relay = send({ __dinoOffscreenRelay: true, token: prefix + ":" + (++sequence),
                 message: args[explicit ? 1 : 0] }).then((reply) => {
                   if (reply && reply.relayError) throw new Error(reply.relayError);
                   return reply && reply.handled ? reply.value : undefined;
@@ -883,11 +883,11 @@
           // A function cannot cross the message channel. Keep its source
           // separately so the worker can inject it from an extension file.
           if (space === "scripting" && method === "executeScript" && typeof (args[0] && args[0].func) === "function") {
-            args = [{ ...args[0], func: undefined, __searchFunction: args[0].func.toString() }, ...args.slice(1)];
+            args = [{ ...args[0], func: undefined, __dinoFunction: args[0].func.toString() }, ...args.slice(1)];
           }
           let payload;
           try { payload = JSON.parse(JSON.stringify(args)); } catch (e) { return Promise.reject(e); }
-          return Promise.resolve(chrome.runtime.sendMessage({ __searchCall: { space, method, args: payload } })).then((reply) => {
+          return Promise.resolve(chrome.runtime.sendMessage({ __dinoCall: { space, method, args: payload } })).then((reply) => {
             if (!reply) throw new Error("chrome." + space + "." + method + " had no answer from the extension's background");
             if (reply.error) throw new Error(reply.error);
             return reply.value;
@@ -968,7 +968,7 @@
           // unanswered for reasons that pass. Waking a worker that runs
           // starts it over, so that is kept for last.
           const ping = Object.getPrototypeOf(runtime).sendMessage;
-          const ask = () => Promise.race([ping.call(runtime, { __searchPing: true }), new Promise((r) => setTimeout(() => r("late"), 15000))]).catch(() => undefined);
+          const ask = () => Promise.race([ping.call(runtime, { __dinoPing: true }), new Promise((r) => setTimeout(() => r("late"), 15000))]).catch(() => undefined);
           const pause = (ms) => new Promise((w) => setTimeout(w, ms));
           const tries = [() => ask(), () => pause(1000).then(ask), () => pause(1000).then(ask),
             () => native("background.wake", []).catch(() => {}).then(() => pause(1000)).then(ask)];
@@ -991,7 +991,7 @@
           if (!inContent) tell(typeof args[0] === "string" && args.length > 1 && typeof args[1] !== "function" ? args[1] : args[0], "passes");
           checkWorker();
           const answer = send(...args).then((r) => { if (r !== undefined) heard = Date.now(); return r; });
-          if (typeof args[0] !== "string" && !(args[0] && Object.keys(args[0]).some((k) => k.startsWith("__search")))) relay(args[0]);
+          if (typeof args[0] !== "string" && !(args[0] && Object.keys(args[0]).some((k) => k.startsWith("__dino")))) relay(args[0]);
           return replied(answer, callback, "The message port closed before a response was received.");
         });
       }
@@ -1009,7 +1009,7 @@
         const framed = Promise.resolve(nav.getAllFrames({ tabId })).then((frames) => {
           const urls = (frames || []).filter((f) => f.url && f.url.startsWith(own) && f.frameId !== 0 && (wanted === null || f.frameId === wanted)).map((f) => f.url);
           if (!urls.length) return undefined;
-          return Object.getPrototypeOf(runtime).sendMessage.call(runtime, { __searchToFrame: { tabId, urls, message } });
+          return Object.getPrototypeOf(runtime).sendMessage.call(runtime, { __dinoToFrame: { tabId, urls, message } });
         }, () => undefined);
         return new Promise((resolve, reject) => {
           let left = 2, failure = null;
@@ -2396,7 +2396,7 @@
         // Messages from the USER_SCRIPT world come tagged (see the file's
         // wrapper); they go to onUserScriptMessage and onUserScriptConnect.
         const onMessage = runtime.onUserScriptMessage, onConnect = runtime.onUserScriptConnect;
-        root.__searchUserScriptMessage = (message, sender, respond) => {
+        root.__dinoUserScriptMessage = (message, sender, respond) => {
           let keep = false;
           for (const f of [...onMessage.listeners]) {
             const r = f(message, sender, respond);
@@ -2513,7 +2513,7 @@
           const heard = new Map();
           const listeners = new Set();
           event.addListener.call(event, (message, ...rest) => {
-            const tag = message && typeof message === "object" ? message.__searchPort : null;
+            const tag = message && typeof message === "object" ? message.__dinoPort : null;
             if (Array.isArray(tag)) {
               if (tag[1] <= (heard.get(tag[0]) || 0)) return;
               heard.set(tag[0], tag[1]);
@@ -2525,7 +2525,7 @@
           // a fresh one has none of what is set below: a listener added to it
           // later would hear the numbered wrapper. Held on the port, it stays.
           set(port, "onMessage", event);
-          set(port, "postMessage", (message) => post.call(port, { __searchPort: [me, ++sent], message }));
+          set(port, "postMessage", (message) => post.call(port, { __dinoPort: [me, ++sent], message }));
           set(event, "addListener", (f) => { listeners.add(f); });
           set(event, "removeListener", (f) => { listeners.delete(f); });
           set(event, "hasListener", (f) => listeners.has(f));

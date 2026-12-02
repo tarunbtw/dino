@@ -9,7 +9,7 @@ import Foundation
 import Network
 
 extension DinoAgentServer {
-    func handlePlaybookRoute(method: String, cleanPath: String, bodyData: Data?, queryItem: (String) -> String?, connection: NWConnection, origin: String?) async -> Bool {
+    func handlePlaybookRoute(method: String, cleanPath: String, bodyData: Data?, queryItem: (String) -> String?, connection: DinoConnection, origin: String?) async -> Bool {
         let manager = AgentPlaybookManager.shared
 
         switch (method, cleanPath) {

@@ -37,7 +37,7 @@ final class DinoHeadlessManager: ObservableObject {
         if args.contains("--headless") || args.contains("headless") {
             return true
         }
-        if ProcessInfo.processInfo.environment["DINO_HEADLESS"] == "1" || ProcessInfo.processInfo.environment["DINO_HEADLESS"] == "1" {
+        if ProcessInfo.processInfo.environment["DINO_HEADLESS"] == "1" {
             return true
         }
         return false

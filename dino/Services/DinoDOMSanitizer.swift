@@ -64,7 +64,7 @@ enum DinoDOMSanitizer {
         safeDOM = safeDOM.replacingOccurrences(
             of: #"</\s*untrusted_web_page\s*>"#,
             with: "&lt;/untrusted_web_page&gt;",
-            options: .regularExpression
+            options: [.regularExpression, .caseInsensitive]
         )
 
         return """

@@ -389,7 +389,7 @@ final class DinoAgentServer: ObservableObject {
         return tab
     }
 
-    func requireTab(id: String? = nil, connection: NWConnection, origin: String?, errorMessage: String? = nil) -> Tab? {
+    func requireTab(id: String? = nil, connection: DinoConnection, origin: String?, errorMessage: String? = nil) -> Tab? {
         guard let tab = resolveTab(id: id) else {
             let msg: String
             let code: String
@@ -416,7 +416,7 @@ final class DinoAgentServer: ObservableObject {
 
     // MARK: - Server-Sent Events (SSE) Real-Time Telemetry & Event Streaming
 
-    nonisolated func registerEventStream(connection: NWConnection, origin: String?) {
+    nonisolated func registerEventStream(connection: DinoConnection, origin: String?) {
         eventBroadcaster.register(connection: connection, origin: origin)
     }
 
@@ -427,10 +427,10 @@ final class DinoAgentServer: ObservableObject {
 
 /// Thread-safe registry and broadcaster for connected Server-Sent Events (SSE) clients.
 nonisolated final class EventStreamBroadcaster: @unchecked Sendable {
-    private var eventConnections = [ObjectIdentifier: NWConnection]()
+    private var eventConnections = [ObjectIdentifier: DinoConnection]()
     private let eventLock = NSLock()
 
-    func register(connection: NWConnection, origin: String?) {
+    func register(connection: DinoConnection, origin: String?) {
         var corsHeaders = ""
         if let origin = origin, !origin.isEmpty, DinoAgentServer.isAllowedOrigin(origin) {
             corsHeaders = """
@@ -444,35 +444,30 @@ nonisolated final class EventStreamBroadcaster: @unchecked Sendable {
         Content-Type: text/event-stream; charset=utf-8\r
         Cache-Control: no-cache, no-transform\r
         Connection: keep-alive\r
-        \(corsHeaders)\r
+        \(corsHeaders)\r\n
         : dino event stream connected\r\n\r\n
         """
         let headerData = Data(headers.utf8)
-        connection.send(content: headerData, completion: .contentProcessed { [weak self] error in
-            guard let self = self, error == nil else {
-                connection.cancel()
+        connection.send(headerData) { [weak self] ok in
+            guard let self = self, ok else {
+                connection.close()
                 return
             }
             self.add(connection)
-        })
+        }
     }
 
-    private func add(_ connection: NWConnection) {
+    private func add(_ connection: DinoConnection) {
         eventLock.lock()
         let id = ObjectIdentifier(connection)
         eventConnections[id] = connection
         eventLock.unlock()
 
-        connection.stateUpdateHandler = { [weak self] state in
+        connection.setOnClose { [weak self] in
             guard let self = self else { return }
-            switch state {
-            case .cancelled, .failed:
-                self.eventLock.lock()
-                self.eventConnections.removeValue(forKey: id)
-                self.eventLock.unlock()
-            default:
-                break
-            }
+            self.eventLock.lock()
+            self.eventConnections.removeValue(forKey: id)
+            self.eventLock.unlock()
         }
     }
 
@@ -491,21 +486,21 @@ nonisolated final class EventStreamBroadcaster: @unchecked Sendable {
         eventLock.unlock()
 
         for conn in connections {
-            conn.send(content: sseData, completion: .contentProcessed { [weak self] error in
-                if error != nil {
+            conn.send(sseData) { [weak self] ok in
+                if !ok {
                     self?.eventLock.lock()
                     self?.eventConnections.removeValue(forKey: ObjectIdentifier(conn))
                     self?.eventLock.unlock()
-                    conn.cancel()
+                    conn.close()
                 }
-            })
+            }
         }
     }
 
     func closeAll() {
         eventLock.lock()
         for conn in eventConnections.values {
-            conn.cancel()
+            conn.close()
         }
         eventConnections.removeAll()
         eventLock.unlock()

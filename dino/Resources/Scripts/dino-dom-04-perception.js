@@ -845,10 +845,8 @@
         };
 
         window.__dino = coreEngine;
-        window.__dino = coreEngine;
 
         if (typeof window !== 'undefined') {
-            window.dino = coreEngine;
             window.dino = coreEngine;
         }
     })();

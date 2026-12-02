@@ -214,20 +214,13 @@ struct DevDrawerView: View {
                     }
                 }
 
-            // Safari Web Inspector bridge (zero overhead native fallback)
-            Button(action: {
-                tab.webView.evaluateJavaScript("console.log('Opened from Dino DevTools');", completionHandler: nil)
-            }) {
-                HStack(spacing: 4) {
-                    Image(systemName: "safari")
-                        .font(.system(size: 10))
-                    Text("Web Inspector")
-                        .font(.system(size: 10))
-                }
-                .foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                Image(systemName: "safari")
+                    .font(.system(size: 10))
+                Text("Right-click page → Inspect Element")
+                    .font(.system(size: 10))
             }
-            .buttonStyle(.plain)
-            .help("Right-click any element on the page and select 'Inspect Element' to use the full Safari Web Inspector")
+            .foregroundStyle(.secondary)
 
             // Close Drawer (immediate 0ms response, fluid spring animation)
             Button(action: {

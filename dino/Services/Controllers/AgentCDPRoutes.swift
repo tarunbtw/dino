@@ -403,7 +403,9 @@ final class DinoCDPWebSocketSession {
         case "Browser.close":
             sendResult(id: id, result: [:], sessionId: sessionId)
             if DinoHeadlessManager.isHeadless {
-                exit(0)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    exit(0)
+                }
             }
 
         // MARK: - Target Domain
@@ -502,15 +504,17 @@ final class DinoCDPWebSocketSession {
                 return
             }
             tab.load(url: url)
+            await tab.waitForNavigationSettled(timeout: 15.0)
             let frameId = tab.id.uuidString
             let loaderId = UUID().uuidString
+            let finalURL = tab.url?.absoluteString ?? urlStr
             sendResult(id: id, result: ["frameId": frameId, "loaderId": loaderId], sessionId: sessionId)
             sendEvent(method: "Page.frameNavigated", params: [
                 "frame": [
                     "id": frameId,
                     "loaderId": loaderId,
-                    "url": urlStr,
-                    "securityOrigin": url.host ?? "",
+                    "url": finalURL,
+                    "securityOrigin": tab.url?.host ?? url.host ?? "",
                     "mimeType": "text/html"
                 ]
             ], sessionId: sessionId)
@@ -603,34 +607,6 @@ final class DinoCDPWebSocketSession {
                 ], sessionId: sessionId)
             }
 
-        // MARK: - DOM Domain
-        case "DOM.getDocument":
-            let rootNode: [String: Any] = [
-                "nodeId": 1,
-                "backendNodeId": 1,
-                "nodeType": 9,
-                "nodeName": "#document",
-                "localName": "",
-                "nodeValue": "",
-                "childNodeCount": 1,
-                "children": [
-                    [
-                        "nodeId": 2,
-                        "backendNodeId": 2,
-                        "nodeType": 1,
-                        "nodeName": "HTML",
-                        "localName": "html",
-                        "nodeValue": "",
-                        "childNodeCount": 2,
-                        "children": [
-                            ["nodeId": 3, "backendNodeId": 3, "nodeType": 1, "nodeName": "HEAD", "localName": "head", "nodeValue": "", "childNodeCount": 0],
-                            ["nodeId": 4, "backendNodeId": 4, "nodeType": 1, "nodeName": "BODY", "localName": "body", "nodeValue": "", "childNodeCount": 0]
-                        ]
-                    ]
-                ]
-            ]
-            sendResult(id: id, result: ["root": rootNode], sessionId: sessionId)
-
         // MARK: - Input Domain
         case "Input.dispatchMouseEvent":
             guard let tab = resolveTargetTab(sessionId: sessionId) else {
@@ -692,10 +668,16 @@ final class DinoCDPWebSocketSession {
             _ = try? await tab.performAction(act)
             sendResult(id: id, result: [:], sessionId: sessionId)
 
-        // MARK: - Enablers, Configurations & Resilient Fallback
-        default:
-            // Standard CDP notifications, enables, and metric overrides return empty result to keep clients functioning smoothly
+        // MARK: - Session & Lifecycle Handshake Acks
+        case "Page.enable", "Page.disable", "Runtime.enable", "Runtime.disable",
+             "Runtime.runIfWaitingForDebugger", "Network.enable", "Network.disable",
+             "Log.enable", "Log.disable", "Security.enable",
+             "Emulation.setDeviceMetricsOverride", "Emulation.clearDeviceMetricsOverride":
             sendResult(id: id, result: [:], sessionId: sessionId)
+
+        // MARK: - Unsupported CDP Methods
+        default:
+            sendError(id: id, code: -32601, message: "CDP method '\(method)' is not supported by Dino", sessionId: sessionId)
         }
     }
 }
@@ -703,7 +685,11 @@ final class DinoCDPWebSocketSession {
 // MARK: - DinoAgentServer CDP Discovery & Upgrade Extensions
 
 extension DinoAgentServer {
-    func handleCDPWebSocketUpgrade(path: String, headers: [String: String], connection: NWConnection) {
+    func handleCDPWebSocketUpgrade(path: String, headers: [String: String], connection: DinoConnection) {
+        guard let nwConn = connection.nwConnection else {
+            sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"CDP WebSocket upgrade requires TCP connection\",\"code\":\"WS_REQUIRES_TCP\",\"success\":false}")
+            return
+        }
         guard let key = headers["sec-websocket-key"]?.trimmingCharacters(in: .whitespaces), !key.isEmpty else {
             sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing Sec-WebSocket-Key\",\"code\":\"MISSING_KEY\",\"success\":false}")
             return
@@ -730,22 +716,22 @@ extension DinoAgentServer {
         let response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(acceptKey)\r\n\(protoHeader)\r\n"
         let responseData = Data(response.utf8)
 
-        connection.send(content: responseData, completion: .contentProcessed { [weak self] error in
-            guard let self = self, error == nil else {
-                connection.cancel()
+        connection.send(responseData) { [weak self] ok in
+            guard let self = self, ok else {
+                connection.close()
                 return
             }
             Task { @MainActor in
                 DinoCDPSessionManager.shared.startSession(
-                    connection: connection,
+                    connection: nwConn,
                     path: path,
                     server: self
                 )
             }
-        })
+        }
     }
 
-    func handleCDPDiscoveryRoute(method: String, cleanPath: String, queryString: String, bodyData: Data?, queryItem: (String) -> String?, connection: NWConnection, origin: String?) -> Bool {
+    func handleCDPDiscoveryRoute(method: String, cleanPath: String, queryString: String, bodyData: Data?, queryItem: (String) -> String?, connection: DinoConnection, origin: String?) -> Bool {
         guard let store = self.store else { return false }
 
         switch (method, cleanPath) {
@@ -777,10 +763,8 @@ extension DinoAgentServer {
                     ["domain": "Browser", "version": "1.3"],
                     ["domain": "Page", "version": "1.3"],
                     ["domain": "Runtime", "version": "1.3"],
-                    ["domain": "DOM", "version": "1.3"],
                     ["domain": "Input", "version": "1.3"],
                     ["domain": "Network", "version": "1.3"],
-                    ["domain": "CSS", "version": "1.3"],
                     ["domain": "Log", "version": "1.3"],
                     ["domain": "Emulation", "version": "1.3"]
                 ]

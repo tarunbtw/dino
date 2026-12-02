@@ -640,109 +640,43 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     }
 
     func goBack() {
-        if isInternalPage {
-            if let prev = historyBackStack.popLast() {
-                if let cur = self.url {
-                    historyForwardStack.append(cur)
-                }
-                if let target = prev {
-                    if target.scheme == "dino" {
-                        self.url = target
-                        self.isBlank = false
-                        self.title = "Settings"
-                    } else {
-                        self.url = target
-                        self.isBlank = (target.absoluteString == "about:blank")
-                        if webView.url == target {
-                            self.title = webView.title ?? target.host ?? "New Tab"
-                        } else {
-                            let request = URLRequest(url: target)
-                            self.currentNavigation = webView.load(request)
-                        }
-                    }
-                } else {
-                    self.url = nil
-                    self.isBlank = true
-                    self.title = "New Tab"
-                }
-                updateNavigationState()
-                return
-            }
-        }
-
-        if webView.canGoBack {
-            webView.goBack()
-            updateNavigationState()
-            return
-        }
-
-        if let prev = historyBackStack.popLast() {
-            if let cur = self.url {
-                historyForwardStack.append(cur)
-            }
-            if let target = prev {
-                if target.scheme == "dino" {
-                    self.url = target
-                    self.isBlank = false
-                    self.title = "Settings"
-                } else {
-                    load(url: target)
-                }
-            } else {
-                self.url = nil
-                self.isBlank = true
-                self.title = "New Tab"
-            }
-            updateNavigationState()
-        }
+        stepHistory(forward: false)
     }
 
     func goForward() {
-        if isInternalPage {
-            if let next = historyForwardStack.popLast() {
-                if let cur = self.url {
-                    historyBackStack.append(cur)
-                }
-                if let target = next {
-                    if target.scheme == "dino" {
-                        self.url = target
-                        self.isBlank = false
-                        self.title = "Settings"
-                    } else {
-                        self.url = target
-                        self.isBlank = (target.absoluteString == "about:blank")
-                        if webView.url == target {
-                            self.title = webView.title ?? target.host ?? "New Tab"
-                        } else {
-                            let request = URLRequest(url: target)
-                            self.currentNavigation = webView.load(request)
-                        }
-                    }
-                } else {
-                    self.url = nil
-                    self.isBlank = true
-                    self.title = "New Tab"
-                }
-                updateNavigationState()
-                return
+        stepHistory(forward: true)
+    }
+
+    private func stepHistory(forward: Bool) {
+        let canNativeStep = forward ? webView.canGoForward : webView.canGoBack
+
+        func popTarget() -> URL? {
+            forward ? historyForwardStack.removeLast() : historyBackStack.removeLast()
+        }
+        func pushOpposite(_ current: URL) {
+            if forward {
+                historyBackStack.append(current)
+            } else {
+                historyForwardStack.append(current)
             }
         }
-
-        if webView.canGoForward {
-            webView.goForward()
-            updateNavigationState()
-            return
-        }
-
-        if let next = historyForwardStack.popLast() {
+        func applyFallback(_ target: URL?) {
             if let cur = self.url {
-                historyBackStack.append(cur)
+                pushOpposite(cur)
             }
-            if let target = next {
+            if let target = target {
                 if target.scheme == "dino" {
                     self.url = target
                     self.isBlank = false
                     self.title = "Settings"
+                } else if isInternalPage {
+                    self.url = target
+                    self.isBlank = (target.absoluteString == "about:blank")
+                    if webView.url == target {
+                        self.title = webView.title ?? target.host ?? "New Tab"
+                    } else {
+                        self.currentNavigation = webView.load(URLRequest(url: target))
+                    }
                 } else {
                     load(url: target)
                 }
@@ -752,6 +686,22 @@ final class Tab: NSObject, Identifiable, ObservableObject {
                 self.title = "New Tab"
             }
             updateNavigationState()
+        }
+
+        let hasStack = forward ? !historyForwardStack.isEmpty : !historyBackStack.isEmpty
+        if isInternalPage, hasStack {
+            applyFallback(popTarget())
+            return
+        }
+
+        if canNativeStep {
+            _ = forward ? webView.goForward() : webView.goBack()
+            updateNavigationState()
+            return
+        }
+
+        if hasStack {
+            applyFallback(popTarget())
         }
     }
 

@@ -15,7 +15,8 @@
   ],
   "scripts": {
     "build": "tsc",
-    "prepare": "tsc"
+    "prepare": "tsc",
+    "test": "npm run build && node --check bin/dino.js && node --test test/*.test.mjs"
   },
   "repository": {
     "type": "git",

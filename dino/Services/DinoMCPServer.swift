@@ -108,7 +108,6 @@ final class DinoMCPServer {
 
                 var mcpServers = (rootDict["mcpServers"] as? [String: Any]) ?? [:]
                 mcpServers["dino"] = dinoServerEntry
-                mcpServers["dino"] = dinoServerEntry
                 rootDict["mcpServers"] = mcpServers
 
                 let formattedData = try JSONSerialization.data(withJSONObject: rootDict, options: [.prettyPrinted, .sortedKeys])

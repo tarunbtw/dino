@@ -10,7 +10,7 @@ import WebKit
 extension DinoAgentServer {
 
     @MainActor
-    func routeRequest(method: String, path: String, queryString: String, headers: [String: String], bodyData: Data?, connection: NWConnection) async {
+    func routeRequest(method: String, path: String, queryString: String, headers: [String: String], bodyData: Data?, connection: DinoConnection) async {
         let origin = headers["origin"]
 
         // Validate Origin header against DNS rebinding & cross-site exfiltration attacks

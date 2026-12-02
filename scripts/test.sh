@@ -53,11 +53,39 @@ trap cleanup_artifacts EXIT INT TERM
 # 1. Pre-build cleanup of any leftover build artifacts
 cleanup_artifacts
 
-# 2. Compile Release binary with strict zero-warnings and zero-errors flags
-echo "==> Compiling Release binary (strict: 0 warnings, 0 errors)..."
+# 2. Run Xcode XCTest unit and integration suite (strict: 0 warnings, 0 errors)
+echo "==> Running Xcode XCTest suite (strict: 0 warnings, 0 errors)..."
 mkdir -p "$BUILD_DIR"
 LOG_FILE=$(mktemp -t dino_build_verify.XXXXXX.log)
 
+set +e
+xcodebuild -project dino.xcodeproj \
+  -scheme dino \
+  -configuration Debug \
+  -destination "platform=macOS" \
+  -derivedDataPath "$BUILD_DIR" \
+  SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
+  GCC_TREAT_WARNINGS_AS_ERRORS=YES \
+  test > "$LOG_FILE" 2>&1
+TEST_STATUS=$?
+set -e
+
+if [ "$TEST_STATUS" -ne 0 ]; then
+  echo "❌ Error: XCTest suite failed with exit code ${TEST_STATUS}." >&2
+  grep -B 2 -E "(:[0-9]+:[0-9]+: error:|Test Case .* failed)" "$LOG_FILE" >&2 || tail -n 40 "$LOG_FILE" >&2
+  exit 1
+fi
+
+TEST_WARNINGS=$(grep -E "(:[0-9]+:[0-9]+: warning:)" "$LOG_FILE" || true)
+if [ -n "$TEST_WARNINGS" ]; then
+  echo "❌ Error: Test build produced compiler warnings." >&2
+  echo "$TEST_WARNINGS" >&2
+  exit 1
+fi
+echo "==> XCTest suite passed with 0 errors and 0 warnings."
+
+# 3. Compile Release binary with strict zero-warnings and zero-errors flags
+echo "==> Compiling Release binary (strict: 0 warnings, 0 errors)..."
 set +e
 xcodebuild -project dino.xcodeproj \
   -scheme dino \
@@ -91,6 +119,31 @@ if [ ! -d "$BUILT_APP" ]; then
   exit 1
 fi
 echo "==> Successfully verified built artifact at $BUILT_APP."
+
+echo "==> Running TypeScript SDK build + tests..."
+(cd "$PROJECT_ROOT/sdks/typescript" && npm test)
+
+echo "==> Running Python SDK unit tests..."
+(cd "$PROJECT_ROOT/sdks/python" && python3 -m unittest discover -s tests)
+
+echo "==> Syntax-checking injected JavaScript bundles..."
+node --check "$PROJECT_ROOT/dino/Resources/Scripts/extension-shims.js"
+cat \
+  "$PROJECT_ROOT/dino/Resources/Scripts/dino-dom-01-utils.js" \
+  "$PROJECT_ROOT/dino/Resources/Scripts/dino-dom-02-tree.js" \
+  "$PROJECT_ROOT/dino/Resources/Scripts/dino-dom-03-actions.js" \
+  "$PROJECT_ROOT/dino/Resources/Scripts/dino-dom-04-perception.js" | node --check
+
+echo "==> Validating Homebrew Cask DSL..."
+ruby -c "$PROJECT_ROOT/packaging/homebrew/dino.rb" >/dev/null
+if grep -q ":no_check" "$PROJECT_ROOT/packaging/homebrew/dino.rb"; then
+  echo "❌ Error: ':no_check' found in packaging/homebrew/dino.rb." >&2
+  exit 1
+fi
+if grep -qE '^\s*postflight\b' "$PROJECT_ROOT/packaging/homebrew/dino.rb"; then
+  echo "❌ Error: Legacy 'postflight' found in packaging/homebrew/dino.rb. Use 'postflight_steps' instead." >&2
+  exit 1
+fi
 
 echo "=========================================================="
 echo "  ✅ VERIFICATION PASSED: 0 errors, 0 warnings"

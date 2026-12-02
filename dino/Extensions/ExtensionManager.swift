@@ -456,7 +456,7 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
         for extensionContext: WKWebExtensionContext
     ) async throws -> Any? {
         let target = applicationIdentifier ?? ExtensionShims.application
-        if target == ExtensionShims.application || target.hasPrefix("search") || target.hasPrefix("dino") {
+        if target == ExtensionShims.application || target.hasPrefix("dino") {
             return try await ExtensionShims.answer(message, from: extensionContext, manager: self)
         }
         return nil
@@ -468,7 +468,7 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
         for extensionContext: WKWebExtensionContext
     ) async throws {
         let app = port.applicationIdentifier ?? ""
-        if app == ExtensionShims.application || app.hasPrefix("search") || app.hasPrefix("dino") {
+        if app == ExtensionShims.application || app.hasPrefix("dino") {
             return
         }
     }

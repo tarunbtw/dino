@@ -10,7 +10,7 @@ import Network
 import WebKit
 
 extension DinoAgentServer {
-    func handleActionRoute(method: String, cleanPath: String, bodyData: Data?, connection: NWConnection, origin: String?) async -> Bool {
+    func handleActionRoute(method: String, cleanPath: String, bodyData: Data?, connection: DinoConnection, origin: String?) async -> Bool {
         switch (method, cleanPath) {
         case ("POST", "/action"):
             guard let bodyData = bodyData, !bodyData.isEmpty else {

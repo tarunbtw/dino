@@ -39,7 +39,7 @@ enum ExtensionShims {
     nonisolated static let stamp = ".dino-shim"
     /// Raised when `prepare` changes what it does to a package, so that
     /// extensions prepared before are prepared again.
-    nonisolated private static let preparation = "4"
+    nonisolated private static let preparation = "5"
     nonisolated static let version: String = {
         SHA256.hash(data: Data((script + preparation).utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }()
@@ -469,7 +469,11 @@ enum ExtensionShims {
 
         // MARK: identity
         case "identity.launchWebAuthFlow":
-            if let options = first as? [String: Any], let urlString = options["url"] as? String, let url = URL(string: urlString) {
+            if let options = first as? [String: Any],
+               let urlString = options["url"] as? String,
+               let url = URL(string: urlString),
+               let scheme = url.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
                 manager.store?.newTab(url: url, select: true)
             }
             return nil
@@ -572,11 +576,48 @@ enum ExtensionShims {
             }
             return nil
 
-        // MARK: bookmarks & history & other stubs
+        // MARK: bookmarks & history
+        case "bookmarks.getTree":
+            let nodes = SettingsStore.shared.bookmarks.enumerated().map { idx, bm in
+                ["id": bm.id.uuidString, "index": idx, "title": bm.title, "url": bm.url] as [String: Any]
+            }
+            return [["id": "0", "title": "", "children": [["id": "1", "parentId": "0", "title": "Bookmarks", "children": nodes]]]]
+        case "bookmarks.search":
+            let q = ((first as? String) ?? ((first as? [String: Any])?["query"] as? String) ?? "").lowercased()
+            return SettingsStore.shared.bookmarks.enumerated().compactMap { idx, bm -> [String: Any]? in
+                guard q.isEmpty || bm.title.lowercased().contains(q) || bm.url.lowercased().contains(q) else { return nil }
+                return ["id": bm.id.uuidString, "index": idx, "title": bm.title, "url": bm.url]
+            }
         case _ where api.hasPrefix("bookmarks."):
             return []
+        case "history.search":
+            let queryObj = first as? [String: Any] ?? [:]
+            let q = (queryObj["text"] as? String ?? "").lowercased()
+            let maxResults = max(1, min((queryObj["maxResults"] as? Int) ?? 100, 500))
+            return HistoryStore.shared.items.filter { item in
+                q.isEmpty || item.title.lowercased().contains(q) || item.url.lowercased().contains(q)
+            }.prefix(maxResults).map { item in
+                [
+                    "id": item.id.uuidString,
+                    "url": item.url,
+                    "title": item.title,
+                    "lastVisitTime": item.timestamp.timeIntervalSince1970 * 1000.0,
+                    "visitCount": 1
+                ] as [String: Any]
+            }
         case _ where api.hasPrefix("history."):
             return []
+        case "downloads.search":
+            return DownloadManager.shared.downloads.map { dl in
+                [
+                    "id": abs(dl.id.hashValue),
+                    "url": dl.originalURL.absoluteString,
+                    "filename": dl.destinationURL?.path ?? dl.suggestedFilename,
+                    "bytesReceived": dl.receivedBytes,
+                    "totalBytes": dl.totalBytes,
+                    "state": dl.state == .completed ? "complete" : (dl.state == .failed || dl.state == .cancelled ? "interrupted" : "in_progress")
+                ] as [String: Any]
+            }
         case _ where api.hasPrefix("downloads."):
             return nil
         case _ where api.hasPrefix("tabGroups."):

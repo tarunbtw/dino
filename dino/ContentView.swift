@@ -9,8 +9,10 @@ import SwiftUI
 import AppKit
 
 struct ContentView: View {
+    private static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
     var body: some View {
-        if DinoHeadlessManager.isHeadless {
+        if DinoHeadlessManager.isHeadless || Self.isRunningTests {
             Color.clear.frame(width: 0, height: 0)
         } else {
             BrowserMainView()

@@ -12,7 +12,7 @@ import WebKit
 import PDFKit
 
 extension DinoAgentServer {
-    func handlePerceptionRoute(method: String, cleanPath: String, bodyData: Data?, queryItem: (String) -> String?, connection: NWConnection, origin: String?) async -> Bool {
+    func handlePerceptionRoute(method: String, cleanPath: String, bodyData: Data?, queryItem: (String) -> String?, connection: DinoConnection, origin: String?) async -> Bool {
         func queryBool(_ name: String, default defaultValue: Bool = false) -> Bool {
             Self.queryBool(name, from: queryItem, default: defaultValue)
         }
@@ -618,18 +618,16 @@ extension DinoAgentServer {
             \(corsHeader)\r\n
             """
             if method == "HEAD" {
-                connection.send(content: Data(initialHeaders.utf8), completion: .contentProcessed { _ in
-                    connection.cancel()
-                })
+                connection.send(Data(initialHeaders.utf8), closeAfter: true)
                 return true
             }
-            connection.send(content: Data(initialHeaders.utf8), completion: .contentProcessed { [weak activeTab] err in
-                guard err == nil, let tab = activeTab else {
-                    connection.cancel()
+            connection.send(Data(initialHeaders.utf8)) { [weak activeTab] ok in
+                guard ok, let tab = activeTab else {
+                    connection.close()
                     return
                 }
                 Task { @MainActor in
-                    while connection.state == .ready {
+                    while connection.isReady {
                         let config = WKSnapshotConfiguration()
                         let viewWidth = tab.webView.frame.width > 0 ? tab.webView.frame.width : 1280
                         config.snapshotWidth = NSNumber(value: Double(viewWidth))
@@ -649,16 +647,16 @@ extension DinoAgentServer {
                             var frameData = Data(frameHeader.utf8)
                             frameData.append(jpeg)
                             frameData.append(Data("\r\n".utf8))
-                            connection.send(content: frameData, completion: .contentProcessed { sendErr in
-                                if sendErr != nil {
-                                    connection.cancel()
+                            connection.send(frameData) { frameOK in
+                                if !frameOK {
+                                    connection.close()
                                 }
-                            })
+                            }
                         }
                         try? await Task.sleep(nanoseconds: 66_000_000)
                     }
                 }
-            })
+            }
             return true
 
         default:

@@ -53,6 +53,11 @@ struct DinoApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            NSApplication.shared.setActivationPolicy(.prohibited)
+            return
+        }
+
         DinoCLIManager.recordCurrentPID()
 
         if DinoHeadlessManager.isHeadless {

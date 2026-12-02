@@ -338,6 +338,8 @@ final class Updater: ObservableObject {
 private enum Swap {
     enum Refused: LocalizedError {
         case readOnly
+        case insecureTransport
+        case missingChecksum
         case download(String)
         case hashMismatch
         case archive(String)
@@ -351,6 +353,10 @@ private enum Swap {
             switch self {
             case .readOnly:
                 return "The application directory is not writable (e.g. read-only volume or translocated)."
+            case .insecureTransport:
+                return "Refused update archive URL: HTTPS is required."
+            case .missingChecksum:
+                return "Update manifest is missing a valid 64-character SHA-256 checksum."
             case .download(let msg):
                 return "Failed to download update archive: \(msg)"
             case .hashMismatch:
@@ -381,6 +387,16 @@ private enum Swap {
 
     /// Performs streaming download, checksum validation, extraction, integrity checking, and atomic swap.
     static func install(_ release: Updater.Release, onProgress: @escaping (Double) -> Void) async throws {
+        guard release.archive.scheme?.lowercased() == "https" else {
+            throw Refused.insecureTransport
+        }
+        guard let expected = release.sha256?.lowercased(),
+              expected.count == 64,
+              expected.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) })
+        else {
+            throw Refused.missingChecksum
+        }
+
         let files = FileManager.default
         let appDir = target.deletingLastPathComponent()
 
@@ -402,12 +418,10 @@ private enum Swap {
         let zip = scratch.appendingPathComponent("Dino.zip")
         try await download(release.archive, to: zip, onProgress: onProgress)
 
-        // Validate SHA-256
-        if let expected = release.sha256 {
-            let actual = try digest(of: zip)
-            guard actual == expected else {
-                throw Refused.hashMismatch
-            }
+        // Validate mandatory SHA-256
+        let actual = try digest(of: zip)
+        guard actual == expected else {
+            throw Refused.hashMismatch
         }
 
         // Extract with ditto (preserves all permissions and extended attributes without Gatekeeper flags)

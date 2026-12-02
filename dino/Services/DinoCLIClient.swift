@@ -12,6 +12,10 @@ import Darwin
 /// Connects via local POSIX Unix domain socket (`~/.dino/dino.sock`) with automatic loopback HTTP fallback.
 enum DinoCLIClient {
 
+    struct CLIExitError: Error {
+        let code: Int32
+    }
+
     // MARK: - HTTP Response Model
 
     struct HTTPResponse {
@@ -30,7 +34,13 @@ enum DinoCLIClient {
 
     // MARK: - Standard Unix I/O Helpers
 
+    nonisolated(unsafe) static var outputSink: ((_ message: String, _ isError: Bool) -> Void)?
+
     static func emitError(_ message: String) {
+        if let sink = outputSink {
+            sink(message, true)
+            return
+        }
         let text = "\(message)\n"
         if let data = text.data(using: .utf8) {
             FileHandle.standardError.write(data)
@@ -38,6 +48,10 @@ enum DinoCLIClient {
     }
 
     static func emitOutput(_ message: String) {
+        if let sink = outputSink {
+            sink(message, false)
+            return
+        }
         let text = "\(message)\n"
         if let data = text.data(using: .utf8) {
             FileHandle.standardOutput.write(data)
@@ -68,121 +82,124 @@ enum DinoCLIClient {
         }
     }
 
-    static let valueOptionKeys: Set<String> = [
-        "--tab", "--target", "-t", "--selector", "-s", "--role", "-r",
-        "--text", "--depth", "--mode", "--limit", "--offset", "--clip", "-c",
-        "--element", "-e", "--world", "--port", "--socket", "--policy",
-        "--press", "-p", "--wait", "-w", "--url", "--to-target", "--to-selector",
-        "--to-x", "--to-y", "--output", "-o", "--pixels", "--modifiers", "--value",
-        "--state", "--response", "--timeout", "--name", "--coords", "--offset",
-        "--offset-x", "--offset-y", "-x", "-y"
-    ]
+    struct CLICommandSpec {
+        let allowedOptions: Set<String>
+        let valueOptions: Set<String>
+    }
 
-    static let allowedCommandOptions: [String: Set<String>] = [
-        "snap": ["--json", "-j", "--all", "--viewport", "-v", "--viewportOnly", "--target", "-t", "--role", "-r", "--text", "--depth", "--limit", "--offset", "--track", "--unrestricted", "--force", "-u", "--tab", "--labeled", "-l", "--coords"],
-        "snapshot": ["--json", "-j", "--all", "--viewport", "-v", "--viewportOnly", "--target", "-t", "--role", "-r", "--text", "--depth", "--limit", "--offset", "--track", "--unrestricted", "--force", "-u", "--tab", "--labeled", "-l", "--coords"],
-        "diff": ["--json", "-j", "--viewport", "-v", "--tab"],
-        "open": ["--allow-local-files", "--local", "-l", "--wait", "-w", "--tab", "--snap", "-s", "--all", "-v", "--viewport"],
-        "nav": ["--allow-local-files", "--local", "-l", "--wait", "-w", "--tab", "--snap", "-s", "--all", "-v", "--viewport"],
-        "navigate": ["--allow-local-files", "--local", "-l", "--wait", "-w", "--tab", "--snap", "-s", "--all", "-v", "--viewport"],
-        "goto": ["--allow-local-files", "--local", "-l", "--wait", "-w", "--tab", "--snap", "-s", "--all", "-v", "--viewport"],
-        "back": ["--wait", "-w", "--tab"],
-        "forward": ["--wait", "-w", "--tab"],
-        "reload": ["--wait", "-w", "--tab"],
-        "click": ["--native", "--right", "-r", "--middle", "--double", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-x", "--offset-y", "-x", "-y", "--context-menu"],
-        "dblclick": ["--native", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-x", "--offset-y", "-x", "-y"],
-        "double-click": ["--native", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-x", "--offset-y", "-x", "-y"],
-        "type": ["--press", "-p", "--press-enter", "--enter", "--return", "--submit", "--clear", "--native", "--wait", "-w", "--tab"],
-        "press": ["--native", "--modifiers", "--wait", "-w", "--tab"],
-        "drag": ["--native", "--to-target", "--to-selector", "--to-x", "--to-y", "--wait", "-w", "--tab", "--coords", "-c"],
-        "hover": ["--tab", "--native", "--coords", "-c", "--offset", "--offset-x", "--offset-y", "-x", "-y"],
-        "select": ["--text", "--value", "--wait", "-w", "--tab"],
-        "scroll": ["--up", "--down", "--left", "--right", "--top", "--bottom", "--pixels", "--tab", "--native", "-n", "--target", "-t", "--selector", "-s", "--to"],
-        "wait": ["--mode", "-m", "--duration", "--timeout", "--selector", "-s", "--target", "-t", "--url", "--text", "--state", "--tab"],
-        "find": ["--role", "-r", "--text", "--selector", "-s", "--viewport", "-v", "--viewportOnly", "--ref-only", "--tab"],
-        "dialog": ["--policy", "--response", "--tab"],
-        "ext": ["--tab"],
-        "extensions": ["--tab"],
-        "tab": ["--close", "--new", "--switch", "--wait", "-w", "--incognito"],
-        "tabs": ["--close", "--new", "--switch", "--wait", "-w", "--incognito"],
-        "eval": ["--world", "--tab"],
-        "evaluate": ["--world", "--tab"],
-        "shot": ["--clip", "-c", "--element", "-e", "--labeled", "-l", "--output", "-o", "--tab", "--crop", "--som-crop", "--scale", "--full-page", "--fullpage"],
-        "screenshot": ["--clip", "-c", "--element", "-e", "--labeled", "-l", "--output", "-o", "--tab", "--crop", "--som-crop", "--scale", "--full-page", "--fullpage"],
-        "pdf": ["--clip", "-c", "--output", "-o", "--tab", "--json", "-j"],
-        "session": ["--tab", "--json", "-j"],
-        "extract": ["--mode", "-m", "--tab", "--json", "-j"],
-        "upload": ["--tab"],
-        "storage": ["--tab", "--json", "-j", "--raw"],
-        "console": ["--tab", "--level", "-l", "--clear", "-c", "--json", "-j"],
-        "network": ["--tab", "--filter", "-f", "--body", "-b", "--clear", "-c", "--json", "-j"],
-        "cookies": ["--domain", "-d", "--path", "--secure", "--all-domains", "--all", "-a", "--tab", "--json", "-j"],
-        "cookie": ["--domain", "-d", "--path", "--secure", "--all-domains", "--all", "-a", "--tab", "--json", "-j"],
-        "downloads": ["--wait", "-w", "--timeout", "-t", "--delete", "-d", "--clear", "--json", "-j"],
-        "token": ["--header", "-H", "--json", "-j"],
-        "playbook": ["--tab", "--wait", "-w", "--name", "--var", "-V", "--param"],
-        "route": ["--tab", "--status", "--body", "--header", "--exact", "--method"],
-        "hitl": ["--tab"]
-    ]
+    private static let globalOptions: Set<String> = ["--port", "--socket", "--gui", "--worker", "--help", "-h"]
+    private static let baseValueOptions: Set<String> = ["--tab", "--port", "--socket"]
+
+    static let commandSpecs: [String: CLICommandSpec] = {
+        func spec(_ allowed: Set<String>, values: Set<String> = []) -> CLICommandSpec {
+            CLICommandSpec(allowedOptions: allowed, valueOptions: values.union(baseValueOptions))
+        }
+
+        let snap = spec(["--json", "-j", "--all", "--viewport", "-v", "--viewportOnly", "--target", "-t", "--role", "-r", "--text", "--depth", "--limit", "--offset", "--track", "--unrestricted", "--force", "-u", "--tab", "--labeled", "-l", "--coords"],
+                        values: ["--target", "-t", "--role", "-r", "--text", "--depth", "--limit", "--offset"])
+        let diff = spec(["--json", "-j", "--viewport", "-v", "--tab"])
+        let open = spec(["--allow-local-files", "--local", "-l", "--wait", "-w", "--tab", "--snap", "-s", "--all", "-v", "--viewport"],
+                        values: ["--wait", "-w"])
+        let nav = spec(["--wait", "-w", "--tab"], values: ["--wait", "-w"])
+        let click = spec(["--native", "--right", "-r", "--middle", "--double", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-x", "--offset-y", "-x", "-y", "--context-menu"],
+                         values: ["--wait", "-w", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
+        let dblclick = spec(["--native", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-x", "--offset-y", "-x", "-y"],
+                            values: ["--wait", "-w", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
+        let typeSpec = spec(["--press", "-p", "--press-enter", "--enter", "--return", "--submit", "--clear", "--native", "--wait", "-w", "--tab"],
+                            values: ["--press", "-p", "--wait", "-w"])
+        let press = spec(["--native", "--modifiers", "--wait", "-w", "--tab"],
+                         values: ["--modifiers", "--wait", "-w"])
+        let drag = spec(["--native", "--to-target", "--to-selector", "--to-x", "--to-y", "--wait", "-w", "--tab", "--coords", "-c"],
+                        values: ["--to-target", "--to-selector", "--to-x", "--to-y", "--wait", "-w"])
+        let hover = spec(["--tab", "--native", "--coords", "-c", "--offset", "--offset-x", "--offset-y", "-x", "-y"],
+                         values: ["--wait", "-w", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
+        let select = spec(["--text", "--value", "--wait", "-w", "--tab"],
+                          values: ["--text", "--value", "--wait", "-w"])
+        let scroll = spec(["--up", "--down", "--left", "--right", "--top", "--bottom", "--pixels", "--tab", "--native", "-n", "--target", "-t", "--selector", "-s", "--to"],
+                          values: ["--pixels", "--target", "-t", "--selector", "-s", "--to"])
+        let waitSpec = spec(["--mode", "-m", "--duration", "--timeout", "--selector", "-s", "--target", "-t", "--url", "--text", "--state", "--tab"],
+                            values: ["--mode", "-m", "--duration", "--timeout", "--selector", "-s", "--target", "-t", "--url", "--text", "--state"])
+        let findSpec = spec(["--role", "-r", "--text", "--selector", "-s", "--viewport", "-v", "--viewportOnly", "--ref-only", "--tab"],
+                            values: ["--role", "-r", "--text", "--selector", "-s"])
+        let dialog = spec(["--policy", "--response", "--tab"], values: ["--policy", "--response"])
+        let ext = spec(["--tab"])
+        let tabs = spec(["--close", "--new", "--switch", "--wait", "-w", "--incognito"])
+        let evalSpec = spec(["--world", "--tab"], values: ["--world"])
+        let shot = spec(["--clip", "-c", "--element", "-e", "--labeled", "-l", "--output", "-o", "--tab", "--crop", "--som-crop", "--scale", "--full-page", "--fullpage"],
+                        values: ["--clip", "-c", "--element", "-e", "--output", "-o", "--scale"])
+        let pdf = spec(["--clip", "-c", "--output", "-o", "--tab", "--json", "-j"],
+                       values: ["--clip", "-c", "--output", "-o"])
+        let session = spec(["--tab", "--json", "-j"])
+        let extract = spec(["--mode", "-m", "--tab", "--json", "-j"], values: ["--mode", "-m"])
+        let upload = spec(["--tab"])
+        let storage = spec(["--tab", "--json", "-j", "--raw"])
+        let console = spec(["--tab", "--level", "-l", "--clear", "-c", "--json", "-j"], values: ["--level", "-l"])
+        let network = spec(["--tab", "--filter", "-f", "--body", "-b", "--clear", "-c", "--json", "-j"], values: ["--filter", "-f", "--body", "-b"])
+        let cookies = spec(["--domain", "-d", "--path", "--secure", "--all-domains", "--all", "-a", "--tab", "--json", "-j"], values: ["--domain", "-d", "--path"])
+        let downloads = spec(["--wait", "-w", "--timeout", "-t", "--delete", "-d", "--clear", "--json", "-j"], values: ["--timeout", "-t", "--delete", "-d", "--wait", "-w"])
+        let token = spec(["--header", "-H", "--json", "-j"])
+        let playbook = spec(["--tab", "--wait", "-w", "--name", "--var", "-V", "--param"], values: ["--name", "--wait", "-w", "--var", "-V", "--param"])
+        let route = spec(["--tab", "--status", "--body", "--header", "--exact", "--method"], values: ["--status", "--body", "--header", "--method"])
+        let hitl = spec(["--tab"])
+
+        return [
+            "snap": snap, "snapshot": snap,
+            "diff": diff,
+            "open": open, "nav": open, "navigate": open, "goto": open,
+            "back": nav, "forward": nav, "reload": nav,
+            "click": click,
+            "dblclick": dblclick, "double-click": dblclick,
+            "type": typeSpec,
+            "press": press,
+            "drag": drag,
+            "hover": hover,
+            "select": select,
+            "scroll": scroll,
+            "wait": waitSpec,
+            "find": findSpec,
+            "dialog": dialog,
+            "ext": ext, "extensions": ext,
+            "tab": tabs, "tabs": tabs,
+            "eval": evalSpec, "evaluate": evalSpec,
+            "shot": shot, "screenshot": shot,
+            "pdf": pdf,
+            "session": session,
+            "extract": extract,
+            "upload": upload,
+            "storage": storage,
+            "console": console,
+            "network": network,
+            "cookies": cookies, "cookie": cookies,
+            "downloads": downloads, "download": downloads,
+            "token": token,
+            "playbook": playbook,
+            "route": route,
+            "hitl": hitl
+        ]
+    }()
+
+    static var driverCommandNames: Set<String> {
+        Set(commandSpecs.keys)
+    }
+
+    static let valueOptionKeys: Set<String> = commandSpecs.values.reduce(into: Set<String>()) { acc, spec in
+        acc.formUnion(spec.valueOptions)
+    }
 
     static func valueOptionKeys(for command: String) -> Set<String> {
-        let cmd = command.lowercased()
-        switch cmd {
-        case "click", "dblclick", "double-click":
-            return ["--tab", "--wait", "-w", "--port", "--socket", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"]
-        case "hover":
-            return ["--tab", "--wait", "-w", "--port", "--socket", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"]
-        case "snap", "snapshot":
-            return ["--tab", "--target", "-t", "--role", "-r", "--text", "--depth", "--limit", "--offset", "--port", "--socket"]
-        case "diff":
-            return ["--tab", "--port", "--socket"]
-        case "find":
-            return ["--tab", "--role", "-r", "--text", "--selector", "-s", "--port", "--socket"]
-        case "open", "nav", "navigate":
-            return ["--tab", "--wait", "-w", "--port", "--socket"]
-        case "back", "forward", "reload":
-            return ["--tab", "--wait", "-w", "--port", "--socket"]
-        case "type":
-            return ["--press", "-p", "--tab", "--wait", "-w", "--port", "--socket"]
-        case "press":
-            return ["--tab", "--modifiers", "--wait", "-w", "--port", "--socket"]
-        case "drag":
-            return ["--to-target", "--to-selector", "--to-x", "--to-y", "--tab", "--wait", "-w", "--port", "--socket"]
-        case "select":
-            return ["--text", "--value", "--tab", "--wait", "-w", "--port", "--socket"]
-        case "scroll":
-            return ["--pixels", "--tab", "--port", "--socket", "--target", "-t", "--selector", "-s", "--to"]
-        case "wait":
-            return ["--mode", "-m", "--duration", "--timeout", "--selector", "-s", "--target", "-t", "--url", "--text", "--state", "--tab", "--port", "--socket"]
-        case "dialog":
-            return ["--policy", "--response", "--tab", "--port", "--socket"]
-        case "eval", "evaluate":
-            return ["--world", "--tab", "--port", "--socket"]
-        case "shot", "screenshot":
-            return ["--clip", "-c", "--element", "-e", "--output", "-o", "--tab", "--scale", "--port", "--socket"]
-        case "pdf":
-            return ["--clip", "-c", "--output", "-o", "--tab", "--port", "--socket"]
-        case "session":
-            return ["--tab", "--port", "--socket"]
-        case "extract":
-            return ["--mode", "-m", "--tab", "--port", "--socket"]
-        case "console":
-            return ["--tab", "--level", "-l", "--port", "--socket"]
-        case "network":
-            return ["--tab", "--filter", "-f", "--body", "-b", "--port", "--socket"]
-        case "downloads", "download":
-            return ["--timeout", "-t", "--delete", "-d", "--wait", "-w", "--port", "--socket"]
-        case "storage":
-            return ["--tab", "--port", "--socket"]
-        case "cookies", "cookie":
-            return ["--tab", "--domain", "-d", "--path", "--port", "--socket"]
-        case "playbook":
-            return ["--name", "--tab", "--wait", "-w", "--var", "-V", "--param", "--port", "--socket"]
-        case "route":
-            return ["--status", "--body", "--header", "--method", "--tab", "--port", "--socket"]
-        default:
-            return valueOptionKeys
+        commandSpecs[command.lowercased()]?.valueOptions ?? valueOptionKeys
+    }
+
+    static func validateOptions(for command: String, args: ParsedArgs) -> String? {
+        guard let spec = commandSpecs[command.lowercased()] else { return nil }
+        let valid = spec.allowedOptions.union(globalOptions)
+        for f in args.flags where !valid.contains(f) {
+            return "dino \(command): unknown option '\(f)'"
         }
+        for opt in args.options.keys where !valid.contains(opt) {
+            return "dino \(command): unknown option '\(opt)'"
+        }
+        return nil
     }
 
     static func parseArguments(_ args: [String], command: String = "") -> ParsedArgs {
@@ -228,11 +245,33 @@ enum DinoCLIClient {
 
     @discardableResult
     static func execute(command: String, rawArgs: [String], port: UInt16?, socketPath: String?) -> Bool {
+        guard let status = runCommand(command: command, rawArgs: rawArgs, port: port, socketPath: socketPath) else {
+            return false
+        }
+        if status != 0 {
+            exit(status)
+        }
+        return true
+    }
+
+    /// Executes a CLI subcommand in-process and returns its exit code without calling `exit()`,
+    /// or `nil` if `command` is not a recognized driver command.
+    static func runCommand(command: String, rawArgs: [String], port: UInt16? = nil, socketPath: String? = nil) -> Int32? {
         let args = parseArguments(rawArgs, command: command)
         let preferGUI = args.boolFlag(["--gui"])
         let preferWorker = args.boolFlag(["--worker"])
         let explicitPort = args.stringOption(["--port"]).flatMap(UInt16.init) ?? port
         let explicitSocket = args.stringOption(["--socket"]) ?? socketPath
+
+        if args.boolFlag(["--help", "-h"]) {
+            showCommandHelp(command.lowercased())
+            return 0
+        }
+
+        if let errMsg = validateOptions(for: command, args: args) {
+            emitError(errMsg)
+            return 1
+        }
 
         let target = DinoCLIManager.resolveTargetEndpoint(
             explicitPort: explicitPort,
@@ -243,167 +282,85 @@ enum DinoCLIClient {
         let activePort = target.port
         let activeSocket = target.socketPath
 
-        if args.boolFlag(["--help", "-h"]) {
-            showCommandHelp(command.lowercased())
-            exit(0)
-        }
-
-        if let allowed = allowedCommandOptions[command.lowercased()] {
-            var valid = allowed
-            valid.formUnion(["--port", "--socket", "--gui", "--worker", "--help", "-h"])
-            for f in args.flags {
-                if !valid.contains(f) {
-                    emitError("dino \(command): unknown option '\(f)'")
-                    exit(1)
-                }
+        do {
+            switch command.lowercased() {
+            case "snap", "snapshot":
+                try handleSnap(args: args, port: activePort, socketPath: activeSocket)
+            case "diff":
+                try handleDiff(args: args, port: activePort, socketPath: activeSocket)
+            case "open", "nav", "navigate", "goto":
+                try handleOpen(args: args, port: activePort, socketPath: activeSocket)
+            case "back":
+                try handleNavAction("back", args: args, port: activePort, socketPath: activeSocket)
+            case "forward":
+                try handleNavAction("forward", args: args, port: activePort, socketPath: activeSocket)
+            case "reload":
+                try handleNavAction("reload", args: args, port: activePort, socketPath: activeSocket)
+            case "click":
+                try handleClick(args: args, port: activePort, socketPath: activeSocket, isDouble: false)
+            case "dblclick", "double-click":
+                try handleClick(args: args, port: activePort, socketPath: activeSocket, isDouble: true)
+            case "type":
+                try handleType(args: args, port: activePort, socketPath: activeSocket)
+            case "press":
+                try handlePress(args: args, port: activePort, socketPath: activeSocket)
+            case "drag":
+                try handleDrag(args: args, port: activePort, socketPath: activeSocket)
+            case "hover":
+                try handleHover(args: args, port: activePort, socketPath: activeSocket)
+            case "select":
+                try handleSelect(args: args, port: activePort, socketPath: activeSocket)
+            case "scroll":
+                try handleScroll(args: args, port: activePort, socketPath: activeSocket)
+            case "wait":
+                try handleWait(args: args, port: activePort, socketPath: activeSocket)
+            case "find":
+                try handleFind(args: args, port: activePort, socketPath: activeSocket)
+            case "dialog":
+                try handleDialog(args: args, port: activePort, socketPath: activeSocket)
+            case "tabs", "tab":
+                try handleTabs(args: args, port: activePort, socketPath: activeSocket)
+            case "eval", "evaluate":
+                try handleEval(args: args, port: activePort, socketPath: activeSocket)
+            case "shot", "screenshot":
+                try handleShot(args: args, port: activePort, socketPath: activeSocket)
+            case "pdf":
+                try handlePdf(args: args, port: activePort, socketPath: activeSocket)
+            case "session":
+                try handleSession(args: args, port: activePort, socketPath: activeSocket)
+            case "extract":
+                try handleExtract(args: args, port: activePort, socketPath: activeSocket)
+            case "upload":
+                try handleUpload(args: args, port: activePort, socketPath: activeSocket)
+            case "ext", "extensions":
+                try handleExtensions(args: args, port: activePort, socketPath: activeSocket)
+            case "storage":
+                try handleStorage(args: args, port: activePort, socketPath: activeSocket)
+            case "cookies", "cookie":
+                try handleCookies(args: args, port: activePort, socketPath: activeSocket)
+            case "console":
+                try handleConsole(args: args, port: activePort, socketPath: activeSocket)
+            case "network":
+                try handleNetwork(args: args, port: activePort, socketPath: activeSocket)
+            case "downloads", "download":
+                try handleDownloads(args: args, port: activePort, socketPath: activeSocket)
+            case "token":
+                try handleToken(args: args)
+            case "playbook":
+                try handlePlaybook(args: args, port: activePort, socketPath: activeSocket)
+            case "route":
+                try handleRoute(args: args, port: activePort, socketPath: activeSocket)
+            case "hitl":
+                try handleHitl(args: args, port: activePort, socketPath: activeSocket)
+            default:
+                return nil
             }
-            for opt in args.options.keys {
-                if !valid.contains(opt) {
-                    emitError("dino \(command): unknown option '\(opt)'")
-                    exit(1)
-                }
-            }
-        }
-
-        switch command.lowercased() {
-        case "snap", "snapshot":
-            handleSnap(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "diff":
-            handleDiff(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "open", "nav", "navigate", "goto":
-            handleOpen(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "back":
-            handleNavAction("back", args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "forward":
-            handleNavAction("forward", args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "reload":
-            handleNavAction("reload", args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "click":
-            handleClick(args: args, port: activePort, socketPath: activeSocket, isDouble: false)
-            return true
-
-        case "dblclick", "double-click":
-            handleClick(args: args, port: activePort, socketPath: activeSocket, isDouble: true)
-            return true
-
-        case "type":
-            handleType(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "press":
-            handlePress(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "drag":
-            handleDrag(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "hover":
-            handleHover(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "select":
-            handleSelect(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "scroll":
-            handleScroll(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "wait":
-            handleWait(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "find":
-            handleFind(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "dialog":
-            handleDialog(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "tabs", "tab":
-            handleTabs(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "eval", "evaluate":
-            handleEval(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "shot", "screenshot":
-            handleShot(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "pdf":
-            handlePdf(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "session":
-            handleSession(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "extract":
-            handleExtract(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "upload":
-            handleUpload(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "ext", "extensions":
-            handleExtensions(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "storage":
-            handleStorage(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "cookies", "cookie":
-            handleCookies(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "console":
-            handleConsole(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "network":
-            handleNetwork(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "downloads", "download":
-            handleDownloads(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "token":
-            handleToken(args: args)
-            return true
-
-        case "playbook":
-            handlePlaybook(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "route":
-            handleRoute(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        case "hitl":
-            handleHitl(args: args, port: activePort, socketPath: activeSocket)
-            return true
-
-        default:
-            return false
+            return 0
+        } catch let exitErr as CLIExitError {
+            return exitErr.code
+        } catch {
+            emitError("dino \(command): \(error.localizedDescription)")
+            return 1
         }
     }
 

@@ -1,5 +1,5 @@
     (function() {
-        if (window.__dino || window.__dino) return;
+        if (window.__dino) return;
 
         // Parses frame-qualified target ID (e.g. 'f1:e2' or 'e2_f1')
         function parseFrameTarget(id) {

@@ -5,109 +5,221 @@
 
 import Foundation
 import Network
+import Darwin
 
-extension DinoAgentServer {
-
-    // MARK: - HTTP Request Handling (Runs on serverQueue)
-
-    nonisolated func handleIncomingConnection(_ connection: NWConnection) {
-        DispatchQueue.main.async {
-            DinoHeadlessManager.shared.recordActivity()
-        }
-        // Enforce loopback check on incoming peer endpoint to prevent interface leakage
-        if case .hostPort(let host, _) = connection.endpoint {
-            let hostStr = "\(host)"
-            if hostStr != "127.0.0.1" && hostStr != "::1" && hostStr != "localhost" {
-                print("[dino] Rejecting non-loopback connection from: \(hostStr)")
-                connection.cancel()
-                return
-            }
-        }
-
-        connection.start(queue: serverQueue)
-        self.receiveRequest(connection: connection, accumulatedData: Data())
+/// Transport-agnostic client connection wrapping either NWConnection (TCP loopback) or a POSIX fd (AF_UNIX IPC).
+nonisolated final class DinoConnection: @unchecked Sendable {
+    private enum Kind {
+        case network(NWConnection)
+        case posix(fd: Int32, queue: DispatchQueue)
     }
 
-    nonisolated func receiveRequest(connection: NWConnection, accumulatedData: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 1048576) { [weak self] data, _, _, error in
-            guard let self = self else {
-                connection.cancel()
-                return
+    private let kind: Kind
+    private let lock = NSLock()
+    private var isClosed = false
+    private var closeHandler: (@Sendable () -> Void)?
+
+    init(nwConnection: NWConnection) {
+        self.kind = .network(nwConnection)
+        nwConnection.stateUpdateHandler = { [weak self] state in
+            if case .cancelled = state {
+                self?.notifyClosed()
+            } else if case .failed = state {
+                self?.notifyClosed()
             }
-            if error != nil {
-                connection.cancel()
-                return
-            }
-            guard let data = data, !data.isEmpty else {
-                if !accumulatedData.isEmpty {
-                    self.processRequest(data: accumulatedData, connection: connection)
-                } else {
-                    connection.cancel()
+        }
+    }
+
+    init(unixFd: Int32, queue: DispatchQueue = DispatchQueue(label: "dino.ipc.fdwrite", qos: .userInitiated)) {
+        self.kind = .posix(fd: unixFd, queue: queue)
+    }
+
+    var nwConnection: NWConnection? {
+        if case .network(let conn) = kind { return conn }
+        return nil
+    }
+
+    var isReady: Bool {
+        lock.lock()
+        let closed = isClosed
+        lock.unlock()
+        if closed { return false }
+        if case .network(let conn) = kind {
+            return conn.state == .ready
+        }
+        return true
+    }
+
+    func setOnClose(_ handler: @escaping @Sendable () -> Void) {
+        lock.lock()
+        let alreadyClosed = isClosed
+        self.closeHandler = handler
+        lock.unlock()
+        if alreadyClosed {
+            handler()
+        }
+    }
+
+    private func notifyClosed() {
+        lock.lock()
+        guard !isClosed else {
+            lock.unlock()
+            return
+        }
+        isClosed = true
+        let handler = closeHandler
+        closeHandler = nil
+        lock.unlock()
+        handler?()
+    }
+
+    func send(_ data: Data, closeAfter: Bool = false, completion: (@Sendable (Bool) -> Void)? = nil) {
+        switch kind {
+        case .network(let conn):
+            conn.send(content: data, completion: .contentProcessed { [weak self] error in
+                let ok = (error == nil)
+                if closeAfter || !ok {
+                    conn.cancel()
+                    self?.notifyClosed()
                 }
-                return
-            }
+                completion?(ok)
+            })
 
-            var current = accumulatedData
-            current.append(data)
-
-            // Check if headers boundary \r\n\r\n is present
-            if let headerEndRange = current.range(of: Data("\r\n\r\n".utf8)) {
-                let headerData = current.subdata(in: 0..<headerEndRange.lowerBound)
-                let bodyCount = current.count - headerEndRange.upperBound
-
-                // Parse Content-Length if present
-                var expectedContentLength = 0
-                if let headerStr = String(data: headerData, encoding: .utf8) {
-                    for line in headerStr.components(separatedBy: "\r\n") {
-                        let lower = line.lowercased()
-                        if lower.hasPrefix("content-length:") {
-                            let valStr = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                            expectedContentLength = Int(valStr) ?? 0
-                            break
-                        }
-                    }
+        case .posix(let fd, let queue):
+            queue.async { [weak self] in
+                guard let self = self else {
+                    completion?(false)
+                    return
                 }
-
-                if bodyCount < expectedContentLength {
-                    // Body is incomplete, continue receiving more chunks from this connection
-                    self.receiveRequest(connection: connection, accumulatedData: current)
+                self.lock.lock()
+                let closed = self.isClosed
+                self.lock.unlock()
+                guard !closed else {
+                    completion?(false)
                     return
                 }
 
-                // Complete HTTP request received!
-                self.processRequest(data: current, connection: connection)
-            } else {
-                // Headers still incomplete, continue receiving
-                self.receiveRequest(connection: connection, accumulatedData: current)
+                let ok = Self.writeAll(data, to: fd)
+                if closeAfter || !ok {
+                    self.close()
+                }
+                completion?(ok)
             }
         }
     }
 
-    nonisolated func processRequest(data: Data, connection: NWConnection) {
-        // Extract headers and body
-        guard let headerEndRange = data.range(of: Data("\r\n\r\n".utf8)) else {
-            sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Malformed HTTP request\",\"code\":\"MALFORMED_REQUEST\",\"success\":false}")
+    func close() {
+        lock.lock()
+        guard !isClosed else {
+            lock.unlock()
             return
+        }
+        isClosed = true
+        let handler = closeHandler
+        closeHandler = nil
+        lock.unlock()
+
+        switch kind {
+        case .network(let conn):
+            conn.cancel()
+        case .posix(let fd, _):
+            Darwin.close(fd)
+        }
+        handler?()
+    }
+
+    private static func writeAll(_ data: Data, to fd: Int32) -> Bool {
+        return data.withUnsafeBytes { ptr -> Bool in
+            guard let base = ptr.baseAddress else { return true }
+            var written = 0
+            while written < data.count {
+                let n = Darwin.write(fd, base + written, data.count - written)
+                if n > 0 {
+                    written += n
+                } else if n < 0 {
+                    if errno == EINTR { continue }
+                    if errno == EAGAIN || errno == EWOULDBLOCK {
+                        usleep(1000)
+                        continue
+                    }
+                    return false
+                } else {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+}
+
+/// Pure, bounded HTTP/1.1 request parser shared by TCP and AF_UNIX transports.
+nonisolated enum HTTPRequestParser {
+    static let maxBodyBytes = 16 * 1024 * 1024
+
+    struct ParsedRequest: Sendable {
+        let method: String
+        let path: String
+        let queryString: String
+        let headers: [String: String]
+        let bodyData: Data?
+    }
+
+    enum ParseError: Error, Equatable {
+        case malformedRequest
+        case invalidUTF8Headers
+        case emptyRequest
+        case malformedRequestLine
+        case invalidContentLength
+        case payloadTooLarge
+        case invalidHost(String)
+
+        var httpStatus: String {
+            switch self {
+            case .payloadTooLarge: return "413 Payload Too Large"
+            default: return "400 Bad Request"
+            }
+        }
+
+        var errorJSON: String {
+            switch self {
+            case .malformedRequest:
+                return "{\"error\":\"Malformed HTTP request\",\"code\":\"MALFORMED_REQUEST\",\"success\":false}"
+            case .invalidUTF8Headers:
+                return "{\"error\":\"Invalid UTF-8 in headers\",\"code\":\"INVALID_HEADERS\",\"success\":false}"
+            case .emptyRequest:
+                return "{\"error\":\"Empty request\",\"code\":\"EMPTY_REQUEST\",\"success\":false}"
+            case .malformedRequestLine:
+                return "{\"error\":\"Malformed HTTP request line\",\"code\":\"MALFORMED_REQUEST_LINE\",\"success\":false}"
+            case .invalidContentLength:
+                return "{\"error\":\"Invalid Content-Length header\",\"code\":\"INVALID_CONTENT_LENGTH\",\"success\":false}"
+            case .payloadTooLarge:
+                return "{\"error\":\"Request payload exceeds 16 MB limit\",\"code\":\"PAYLOAD_TOO_LARGE\",\"success\":false}"
+            case .invalidHost(let host):
+                return "{\"error\":\"Invalid Host header: '\(host)'\",\"code\":\"INVALID_HOST\",\"success\":false}"
+            }
+        }
+    }
+
+    static func parse(_ data: Data) -> Result<ParsedRequest, ParseError> {
+        guard let headerEndRange = data.range(of: Data("\r\n\r\n".utf8)) else {
+            return .failure(.malformedRequest)
         }
 
         let headerData = data.subdata(in: 0..<headerEndRange.lowerBound)
         let bodyData = headerEndRange.upperBound < data.count ? data.subdata(in: headerEndRange.upperBound..<data.count) : nil
 
         guard let headerString = String(data: headerData, encoding: .utf8) else {
-            sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Invalid UTF-8 in headers\",\"code\":\"INVALID_HEADERS\",\"success\":false}")
-            return
+            return .failure(.invalidUTF8Headers)
         }
 
         let lines = headerString.components(separatedBy: "\r\n")
         guard let requestLine = lines.first, !requestLine.isEmpty else {
-            sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Empty request\",\"code\":\"EMPTY_REQUEST\",\"success\":false}")
-            return
+            return .failure(.emptyRequest)
         }
 
         let parts = requestLine.components(separatedBy: " ")
         guard parts.count >= 2 else {
-            sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Malformed HTTP request line\",\"code\":\"MALFORMED_REQUEST_LINE\",\"success\":false}")
-            return
+            return .failure(.malformedRequestLine)
         }
 
         let method = parts[0].uppercased()
@@ -125,24 +237,142 @@ extension DinoAgentServer {
             }
         }
 
-        // Validate Host header to protect against DNS rebinding attacks on loopback
+        if let clRaw = headers["content-length"] {
+            guard let cl = Int(clRaw), cl >= 0 else {
+                return .failure(.invalidContentLength)
+            }
+            if cl > maxBodyBytes {
+                return .failure(.payloadTooLarge)
+            }
+        }
+
         if let hostHeader = headers["host"]?.lowercased().trimmingCharacters(in: .whitespaces), !hostHeader.isEmpty {
-            let hostClean = hostHeader.hasPrefix("[") ? (hostHeader.components(separatedBy: "]").first ?? "") + "]" : (hostHeader.components(separatedBy: ":").first ?? hostHeader)
+            let hostClean = hostHeader.hasPrefix("[")
+                ? (hostHeader.components(separatedBy: "]").first ?? "") + "]"
+                : (hostHeader.components(separatedBy: ":").first ?? hostHeader)
             guard ["127.0.0.1", "localhost", "::1", "[::1]"].contains(hostClean) else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Invalid Host header: '\(hostClean)'\",\"code\":\"INVALID_HOST\",\"success\":false}")
+                return .failure(.invalidHost(hostClean))
+            }
+        }
+
+        return .success(ParsedRequest(method: method, path: path, queryString: queryString, headers: headers, bodyData: bodyData))
+    }
+}
+
+extension DinoAgentServer {
+
+    // MARK: - HTTP Request Handling (Runs on serverQueue or Unix IPC worker)
+
+    nonisolated func handleIncomingConnection(_ nwConnection: NWConnection) {
+        DispatchQueue.main.async {
+            DinoHeadlessManager.shared.recordActivity()
+        }
+        // Enforce loopback check on incoming peer endpoint to prevent interface leakage
+        if case .hostPort(let host, _) = nwConnection.endpoint {
+            let hostStr = "\(host)"
+            if hostStr != "127.0.0.1" && hostStr != "::1" && hostStr != "localhost" {
+                print("[dino] Rejecting non-loopback connection from: \(hostStr)")
+                nwConnection.cancel()
                 return
             }
         }
 
-        Task { @MainActor in
-            self.requestCount += 1
-            await self.routeRequest(method: method, path: path, queryString: queryString, headers: headers, bodyData: bodyData, connection: connection)
+        nwConnection.start(queue: serverQueue)
+        let wrapped = DinoConnection(nwConnection: nwConnection)
+        self.receiveRequest(nwConnection: nwConnection, wrapped: wrapped, accumulatedData: Data())
+    }
+
+    /// Processes a complete HTTP request received directly over AF_UNIX IPC without a loopback TCP proxy hop.
+    nonisolated func handleUnixSocketRequest(data: Data, clientFd: Int32) {
+        let connection = DinoConnection(unixFd: clientFd)
+        processRequest(data: data, connection: connection)
+    }
+
+    nonisolated private func receiveRequest(nwConnection: NWConnection, wrapped: DinoConnection, accumulatedData: Data) {
+        nwConnection.receive(minimumIncompleteLength: 1, maximumLength: 1048576) { [weak self] data, _, _, error in
+            guard let self = self else {
+                wrapped.close()
+                return
+            }
+            if error != nil {
+                wrapped.close()
+                return
+            }
+            guard let data = data, !data.isEmpty else {
+                if !accumulatedData.isEmpty {
+                    self.processRequest(data: accumulatedData, connection: wrapped)
+                } else {
+                    wrapped.close()
+                }
+                return
+            }
+
+            var current = accumulatedData
+            current.append(data)
+
+            if current.count > HTTPRequestParser.maxBodyBytes + 65536 {
+                self.sendResponse(connection: wrapped, status: "413 Payload Too Large", body: HTTPRequestParser.ParseError.payloadTooLarge.errorJSON)
+                return
+            }
+
+            if let headerEndRange = current.range(of: Data("\r\n\r\n".utf8)) {
+                let headerData = current.subdata(in: 0..<headerEndRange.lowerBound)
+                let bodyCount = current.count - headerEndRange.upperBound
+
+                var expectedContentLength = 0
+                if let headerStr = String(data: headerData, encoding: .utf8) {
+                    for line in headerStr.components(separatedBy: "\r\n") {
+                        let lower = line.lowercased()
+                        if lower.hasPrefix("content-length:") {
+                            let valStr = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
+                            guard let parsed = Int(valStr), parsed >= 0 else {
+                                self.sendResponse(connection: wrapped, status: "400 Bad Request", body: HTTPRequestParser.ParseError.invalidContentLength.errorJSON)
+                                return
+                            }
+                            if parsed > HTTPRequestParser.maxBodyBytes {
+                                self.sendResponse(connection: wrapped, status: "413 Payload Too Large", body: HTTPRequestParser.ParseError.payloadTooLarge.errorJSON)
+                                return
+                            }
+                            expectedContentLength = parsed
+                            break
+                        }
+                    }
+                }
+
+                if bodyCount < expectedContentLength {
+                    self.receiveRequest(nwConnection: nwConnection, wrapped: wrapped, accumulatedData: current)
+                    return
+                }
+
+                self.processRequest(data: current, connection: wrapped)
+            } else {
+                self.receiveRequest(nwConnection: nwConnection, wrapped: wrapped, accumulatedData: current)
+            }
+        }
+    }
+
+    nonisolated func processRequest(data: Data, connection: DinoConnection) {
+        switch HTTPRequestParser.parse(data) {
+        case .failure(let err):
+            sendResponse(connection: connection, status: err.httpStatus, body: err.errorJSON)
+        case .success(let req):
+            Task { @MainActor in
+                self.requestCount += 1
+                await self.routeRequest(
+                    method: req.method,
+                    path: req.path,
+                    queryString: req.queryString,
+                    headers: req.headers,
+                    bodyData: req.bodyData,
+                    connection: connection
+                )
+            }
         }
     }
 
     // MARK: - HTTP Network Response Serialization
 
-    nonisolated func sendJSON(connection: NWConnection, status: String = "200 OK", object: Any, origin: String? = nil) {
+    nonisolated func sendJSON(connection: DinoConnection, status: String = "200 OK", object: Any, origin: String? = nil) {
         if let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted]) {
             sendRaw(connection: connection, status: status, contentType: "application/json; charset=utf-8", data: data, origin: origin)
         } else {
@@ -150,12 +380,12 @@ extension DinoAgentServer {
         }
     }
 
-    nonisolated func sendResponse(connection: NWConnection, status: String, body: String, origin: String? = nil) {
+    nonisolated func sendResponse(connection: DinoConnection, status: String, body: String, origin: String? = nil) {
         let bodyData = Data(body.utf8)
         sendRaw(connection: connection, status: status, contentType: "application/json; charset=utf-8", data: bodyData, origin: origin)
     }
 
-    nonisolated func sendRaw(connection: NWConnection, status: String = "200 OK", contentType: String, data: Data, origin: String? = nil) {
+    nonisolated func sendRaw(connection: DinoConnection, status: String = "200 OK", contentType: String, data: Data, origin: String? = nil) {
         var corsHeaders = ""
         if let origin = origin, !origin.isEmpty, Self.isAllowedOrigin(origin) {
             corsHeaders = """
@@ -174,8 +404,6 @@ extension DinoAgentServer {
         var responseData = Data(headers.utf8)
         responseData.append(data)
 
-        connection.send(content: responseData, completion: .contentProcessed { _ in
-            connection.cancel()
-        })
+        connection.send(responseData, closeAfter: true)
     }
 }

@@ -16,7 +16,8 @@ const DINO_VERSION = '0.67';
 const GITHUB_REPO = 'tarunbtw/dino';
 
 // Known release archive SHA-256 checksums to guard against unverified execution (CWE-494)
-const RELEASE_CHECKSUMS = {\n  '0.67': 'de54e53ddb226643f67b18cc66cb1b26e7621992ac721d5c4c19fefe1b328782',
+const RELEASE_CHECKSUMS = {
+  '0.67': 'de54e53ddb226643f67b18cc66cb1b26e7621992ac721d5c4c19fefe1b328782',
   '0.66': 'ba1c860a4cd1280b47fb2bd73b05280b6cb966c2df054bd399f04ab905272591'
 };
 
@@ -45,12 +46,15 @@ function downloadBinary(targetPath) {
     execSync(`curl -fsSL "${url}" -o "${zipPath}"`, { stdio: 'inherit' });
 
     const expectedHash = RELEASE_CHECKSUMS[DINO_VERSION];
-    if (expectedHash) {
+    if (!expectedHash) {
+      if (process.env.DINO_ALLOW_UNVERIFIED !== '1') {
+        throw new Error(`No SHA-256 checksum pinned for version ${DINO_VERSION}. Refusing unverified binary download.`);
+      }
+      console.warn(`\x1b[33m[dino]\x1b[0m Warning: DINO_ALLOW_UNVERIFIED=1 set; skipping checksum verification for v${DINO_VERSION}.`);
+    } else {
       console.log(`\x1b[36m[dino]\x1b[0m Verifying SHA-256 checksum...`);
       verifyChecksum(zipPath, expectedHash);
       console.log(`\x1b[32m[dino]\x1b[0m Checksum verified successfully.`);
-    } else {
-      console.warn(`\x1b[33m[dino]\x1b[0m Warning: No checksum pinned for version ${DINO_VERSION}.`);
     }
 
     fs.mkdirSync(extractDir, { recursive: true });

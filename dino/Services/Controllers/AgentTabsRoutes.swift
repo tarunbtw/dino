@@ -10,7 +10,7 @@ import Network
 import WebKit
 
 extension DinoAgentServer {
-    func handleTabsRoute(method: String, cleanPath: String, bodyData: Data?, queryItem: ((String) -> String?)? = nil, connection: NWConnection, origin: String?) async -> Bool {
+    func handleTabsRoute(method: String, cleanPath: String, bodyData: Data?, queryItem: ((String) -> String?)? = nil, connection: DinoConnection, origin: String?) async -> Bool {
         guard let store = self.store else { return false }
 
         let segments = cleanPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)

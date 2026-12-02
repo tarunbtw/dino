@@ -10,7 +10,7 @@ import Network
 import WebKit
 
 extension DinoAgentServer {
-    func executeClearCookies(tab: Tab, targetDomain: String?, allDomains: Bool, connection: NWConnection, origin: String?) async {
+    func executeClearCookies(tab: Tab, targetDomain: String?, allDomains: Bool, connection: DinoConnection, origin: String?) async {
         let cookieStore = tab.webView.configuration.websiteDataStore.httpCookieStore
         let host = (targetDomain?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? tab.url?.host ?? ""
         var deletedCount = 0
@@ -39,7 +39,7 @@ extension DinoAgentServer {
         sendJSON(connection: connection, object: ["success": true, "deletedCount": deletedCount, "domain": host], origin: origin)
     }
 
-    func executeGetCookies(tab: Tab, targetDomain: String?, allDomains: Bool, connection: NWConnection, origin: String?) async {
+    func executeGetCookies(tab: Tab, targetDomain: String?, allDomains: Bool, connection: DinoConnection, origin: String?) async {
         let cookieStore = tab.webView.configuration.websiteDataStore.httpCookieStore
         let allCookies = await cookieStore.allCookies()
         let host = (targetDomain?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? tab.url?.host ?? ""
@@ -65,7 +65,7 @@ extension DinoAgentServer {
         sendJSON(connection: connection, object: ["cookies": matched, "domain": host, "allDomains": allDomains], origin: origin)
     }
 
-    func handleTelemetryRoute(method: String, cleanPath: String, bodyData: Data?, queryItem: (String) -> String?, connection: NWConnection, origin: String?) async -> Bool {
+    func handleTelemetryRoute(method: String, cleanPath: String, bodyData: Data?, queryItem: (String) -> String?, connection: DinoConnection, origin: String?) async -> Bool {
         func queryBool(_ name: String, default defaultValue: Bool = false) -> Bool {
             Self.queryBool(name, from: queryItem, default: defaultValue)
         }

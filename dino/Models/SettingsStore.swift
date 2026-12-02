@@ -184,18 +184,6 @@ final class SettingsStore: ObservableObject {
     init() {
         loadBookmarks()
         applyTheme()
-
-        DistributedNotificationCenter.default().addObserver(
-            forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self = self, self.theme == "system" else { return }
-                self.applyTheme()
-                self.objectWillChange.send()
-            }
-        }
     }
 
     var currentAppearance: NSAppearance? {

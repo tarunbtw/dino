@@ -290,7 +290,12 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
     }
 
     private func handleClient(clientFd: Int32) {
-        defer { Darwin.close(clientFd) }
+        var handedOff = false
+        defer {
+            if !handedOff {
+                Darwin.close(clientFd)
+            }
+        }
 
         // Accepted socket inherits O_NONBLOCK from listening serverFd on BSD/Darwin.
         // Clear O_NONBLOCK on clientFd to prevent premature EAGAIN drops on large payloads.
@@ -313,7 +318,9 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
             let n = Darwin.read(clientFd, &buffer, buffer.count)
             if n > 0 {
                 requestData.append(buffer, count: n)
-                // If headers boundary \r\n\r\n is reached, determine if Content-Length requires more data
+                if requestData.count > HTTPRequestParser.maxBodyBytes + 65536 {
+                    break
+                }
                 if let headerEndRange = requestData.range(of: Data("\r\n\r\n".utf8)) {
                     let headerData = requestData.subdata(in: 0..<headerEndRange.lowerBound)
                     let bodyCount = requestData.count - headerEndRange.upperBound
@@ -323,7 +330,7 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
                             let lower = line.lowercased()
                             if lower.hasPrefix("content-length:") {
                                 let valStr = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                                expectedContentLength = Int(valStr) ?? 0
+                                expectedContentLength = max(0, Int(valStr) ?? 0)
                                 break
                             }
                         }
@@ -346,7 +353,7 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
 
         guard !requestData.isEmpty else { return }
 
-        // If client connected via Unix socket without Authorization, inject bearer token
+        // If client connected via AF_UNIX without Authorization, inject bearer token for same-user IPC
         var finalRequest = requestData
         if let headerString = String(data: requestData, encoding: .utf8),
            !headerString.lowercased().contains("authorization:") {
@@ -362,75 +369,8 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
             }
         }
 
-        // Connect to local DinoAgentServer at 127.0.0.1:targetPort
-        let tcpFd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard tcpFd >= 0 else { return }
-        defer { Darwin.close(tcpFd) }
-
-        var sin = sockaddr_in()
-        sin.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        sin.sin_family = sa_family_t(AF_INET)
-        sin.sin_port = targetPort.bigEndian
-        sin.sin_addr.s_addr = inet_addr("127.0.0.1")
-
-        let connRes = withUnsafePointer(to: &sin) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
-                Darwin.connect(tcpFd, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-
-        guard connRes == 0 else { return }
-
-        // Send modified request to TCP server in a robust write loop
-        finalRequest.withUnsafeBytes { ptr in
-            guard let base = ptr.baseAddress else { return }
-            var totalWritten = 0
-            while totalWritten < finalRequest.count {
-                let w = Darwin.write(tcpFd, base + totalWritten, finalRequest.count - totalWritten)
-                if w > 0 {
-                    totalWritten += w
-                } else if w < 0 {
-                    if errno == EINTR { continue }
-                    break
-                } else {
-                    break
-                }
-            }
-        }
-
-        // Read response from TCP server and stream back to clientFd
-        var respBuf = [UInt8](repeating: 0, count: 65536)
-        while true {
-            let bytesRead = Darwin.read(tcpFd, &respBuf, respBuf.count)
-            if bytesRead > 0 {
-                var bytesWritten = 0
-                while bytesWritten < bytesRead {
-                    let w = respBuf.withUnsafeBufferPointer { p in
-                        Darwin.write(clientFd, p.baseAddress! + bytesWritten, bytesRead - bytesWritten)
-                    }
-                    if w > 0 {
-                        bytesWritten += w
-                    } else if w < 0 {
-                        if errno == EINTR { continue }
-                        if errno == EAGAIN || errno == EWOULDBLOCK {
-                            usleep(1000)
-                            continue
-                        }
-                        break // Broken pipe or socket closed
-                    } else {
-                        break
-                    }
-                }
-                if bytesWritten < bytesRead {
-                    // Output socket closed by client
-                    break
-                }
-            } else if bytesRead == 0 {
-                break
-            } else {
-                if errno == EINTR { continue }
-                break
-            }
-        }
+        // Dispatch straight into DinoAgentServer in-process without a loopback TCP proxy hop.
+        handedOff = true
+        DinoAgentServer.shared.handleUnixSocketRequest(data: finalRequest, clientFd: clientFd)
     }
 }

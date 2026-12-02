@@ -10,7 +10,7 @@ import Network
 import WebKit
 
 extension DinoAgentServer {
-    func handleNavAction(_ action: String, tab: Tab, connection: NWConnection, origin: String?) {
+    func handleNavAction(_ action: String, tab: Tab, connection: DinoConnection, origin: String?) {
         switch action {
         case "back":
             if !tab.canGoBack {
@@ -34,7 +34,7 @@ extension DinoAgentServer {
         }
     }
 
-    func handleNavigationRoute(method: String, cleanPath: String, bodyData: Data?, queryItem: (String) -> String?, connection: NWConnection, origin: String?) async -> Bool {
+    func handleNavigationRoute(method: String, cleanPath: String, bodyData: Data?, queryItem: (String) -> String?, connection: DinoConnection, origin: String?) async -> Bool {
         switch (method, cleanPath) {
         case ("POST", "/navigate"):
             guard let bodyData = bodyData, !bodyData.isEmpty else {

@@ -107,20 +107,23 @@ extension Tab: WKScriptMessageHandler {
                 let fid = (dict["frameId"] as? String) ?? "f1"
                 let urlStr = (dict["url"] as? String) ?? ""
                 let titleStr = (dict["title"] as? String) ?? ""
-                if let data = try? JSONSerialization.data(withJSONObject: els),
-                   let elsJSON = String(data: data, encoding: .utf8) {
-                    let updateScript = """
-                    if (!window.__dino_frames) window.__dino_frames = {};
-                    window.__dino_frames['\(fid)'] = {
-                        frameId: '\(fid)',
-                        url: '\(urlStr)',
-                        title: '\(titleStr)',
-                        elements: \(elsJSON),
-                        updatedAt: Date.now()
-                    };
-                    """
-                    self.webView.evaluateJavaScript(updateScript, in: nil, in: .defaultClient, completionHandler: nil)
-                }
+                let updateScript = """
+                if (!window.__dino_frames) window.__dino_frames = {};
+                window.__dino_frames[fid] = {
+                    frameId: fid,
+                    url: urlStr,
+                    title: titleStr,
+                    elements: els,
+                    updatedAt: Date.now()
+                };
+                """
+                self.webView.callAsyncJavaScript(
+                    updateScript,
+                    arguments: ["fid": fid, "urlStr": urlStr, "titleStr": titleStr, "els": els],
+                    in: nil,
+                    in: .defaultClient,
+                    completionHandler: nil
+                )
             }
         } else if name == "dinoLinkHover", let dict = body as? [String: Any] {
             self.hoveredLink = dict["url"] as? String

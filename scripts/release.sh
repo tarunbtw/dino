@@ -63,8 +63,11 @@ rollback_on_failure() {
 
 trap rollback_on_failure EXIT
 
-# 1. Version Detection & Determination
+# 1. Version & Monotonic Build Determination
 CURRENT_VERSION=$(grep 'version "' packaging/homebrew/dino.rb | head -n1 | sed -E 's/.*version "([^"]+)".*/\1/')
+CURRENT_BUILD=$(grep 'public static let build' dino/Services/DinoVersion.swift | head -n1 | sed -E 's/.*"([0-9]+)".*/\1/')
+CURRENT_BUILD="${CURRENT_BUILD:-0}"
+NEW_BUILD=$((CURRENT_BUILD + 1))
 
 if [ -n "${1:-}" ]; then
   NEW_VERSION="$1"
@@ -78,8 +81,8 @@ else
 fi
 
 echo "=========================================================="
-echo "  Dino Release Pipeline: v${NEW_VERSION}"
-echo "  Previous Version:      v${CURRENT_VERSION}"
+echo "  Dino Release Pipeline: v${NEW_VERSION} (build ${NEW_BUILD})"
+echo "  Previous Version:      v${CURRENT_VERSION} (build ${CURRENT_BUILD})"
 echo "=========================================================="
 
 # 2. Pre-flight Validation
@@ -105,12 +108,13 @@ if [ -n "$(cd "$TAP_DIR" && git status --porcelain)" ]; then
   exit 1
 fi
 
-# 3. Version Update in project.pbxproj, DinoVersion.swift, local packaging, tap, and SDKs
-echo "==> Updating version numbers to ${NEW_VERSION}..."
+# 3. Version & Build Update in project.pbxproj, DinoVersion.swift, local packaging, tap, and SDKs
+echo "==> Updating version numbers to ${NEW_VERSION} (build ${NEW_BUILD})..."
 sed -i '' -E "s/MARKETING_VERSION = [0-9.]+;/MARKETING_VERSION = ${NEW_VERSION};/g" dino.xcodeproj/project.pbxproj
+sed -i '' -E "s/CURRENT_PROJECT_VERSION = [0-9]+;/CURRENT_PROJECT_VERSION = ${NEW_BUILD};/g" dino.xcodeproj/project.pbxproj
 sed -i '' -E "s/static let version = \"[0-9.]+\"/static let version = \"${NEW_VERSION}\"/g" dino/Services/DinoVersion.swift
+sed -i '' -E "s/static let build = \"[0-9]+\"/static let build = \"${NEW_BUILD}\"/g" dino/Services/DinoVersion.swift
 sed -i '' -E "s/version \"[0-9.]+\"/version \"${NEW_VERSION}\"/g" packaging/homebrew/dino.rb
-sed -i '' -E "s/version \"[0-9.]+\"/version \"${NEW_VERSION}\"/g" "$TAP_DIR/Casks/dino.rb"
 
 # SDK versions (standardize to SemVer for npm and pip)
 if [[ "$NEW_VERSION" =~ \.[0-9]+\.[0-9]+ ]]; then
@@ -140,6 +144,7 @@ xcodebuild -project dino.xcodeproj \
   -destination "generic/platform=macOS" \
   -derivedDataPath "$BUILD_DIR" \
   MARKETING_VERSION="${NEW_VERSION}" \
+  CURRENT_PROJECT_VERSION="${NEW_BUILD}" \
   SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
   GCC_TREAT_WARNINGS_AS_ERRORS=YES \
   build > "$BUILD_LOG" 2>&1
@@ -203,14 +208,19 @@ echo "==> Unregistering intermediate build artifacts and deleting build director
 cleanup_build_artifacts
 
 # 9. Update Checksums in Casks, Sync appcast.json & Pin SDK Checksum
-echo "==> Updating checksum in packaging/homebrew/dino.rb and tap..."
+echo "==> Updating checksum in packaging/homebrew/dino.rb and syncing tap..."
 sed -i '' -E "s/sha256 .*/sha256 \"${SHA256}\"/g" packaging/homebrew/dino.rb
-sed -i '' -E "s/sha256 .*/sha256 \"${SHA256}\"/g" "$TAP_DIR/Casks/dino.rb"
+cp packaging/homebrew/dino.rb "$TAP_DIR/Casks/dino.rb"
 
-# Strict verification: Ensure neither cask uses :no_check and both match exact SHA-256
+# Strict verification: Valid Ruby syntax, no :no_check or legacy postflight, exact SHA-256
 for cask_file in "packaging/homebrew/dino.rb" "$TAP_DIR/Casks/dino.rb"; do
+  ruby -c "$cask_file" >/dev/null
   if grep -q ":no_check" "$cask_file"; then
     echo "❌ Security Error: ':no_check' found in $cask_file. Releases must have pinned cryptographic hashes." >&2
+    exit 1
+  fi
+  if grep -qE '^\s*postflight\b' "$cask_file"; then
+    echo "❌ DSL Error: Legacy 'postflight' found in $cask_file. Use 'postflight_steps' instead." >&2
     exit 1
   fi
   if ! grep -q "sha256 \"${SHA256}\"" "$cask_file"; then
@@ -220,23 +230,33 @@ for cask_file in "packaging/homebrew/dino.rb" "$TAP_DIR/Casks/dino.rb"; do
 done
 
 echo "==> Pinning SHA-256 checksum in TypeScript SDK..."
-node -e "
-  const fs = require('fs');
-  const p = 'sdks/typescript/bin/dino.js';
-  let content = fs.readFileSync(p, 'utf8');
-  if (content.includes(\"'${NEW_VERSION}':\")) {
-    content = content.replace(new RegExp(\"'\" + '${NEW_VERSION}' + \"': '[a-f0-9]{64}'\"), \"'${NEW_VERSION}': '${SHA256}'\");
-  } else {
-    content = content.replace(/const RELEASE_CHECKSUMS = \\{/, \`const RELEASE_CHECKSUMS = {\\\\n  '${NEW_VERSION}': '${SHA256}',\`);
-  }
-  fs.writeFileSync(p, content);
-"
+node - "$NEW_VERSION" "$SHA256" <<'NODE'
+const fs = require('fs');
+const [ver, sha] = process.argv.slice(2);
+const p = 'sdks/typescript/bin/dino.js';
+let content = fs.readFileSync(p, 'utf8');
+const match = content.match(/const RELEASE_CHECKSUMS = (\{[\s\S]*?\n\});/);
+if (!match) {
+  throw new Error('Could not locate RELEASE_CHECKSUMS block in ' + p);
+}
+const map = {};
+for (const line of match[1].split('\n')) {
+  const m = line.match(/^\s*'([^']+)'\s*:\s*'([a-f0-9]{64})'/);
+  if (m) map[m[1]] = m[2];
+}
+map[ver] = sha;
+const entries = Object.entries(map).map(([k, v]) => `  '${k}': '${v}'`).join(',\n');
+const replacement = `const RELEASE_CHECKSUMS = {\n${entries}\n};`;
+content = content.replace(match[0], replacement);
+fs.writeFileSync(p, content);
+NODE
+node --check sdks/typescript/bin/dino.js
 
 echo "==> Updating appcast.json for auto-updater..."
 cat <<EOF > "$PROJECT_ROOT/appcast.json"
 {
   "version": "${NEW_VERSION}",
-  "build": 1,
+  "build": ${NEW_BUILD},
   "url": "https://github.com/tarunbtw/dino/releases/download/v${NEW_VERSION}/Dino-${NEW_VERSION}.zip",
   "sha256": "${SHA256}",
   "notes": "Dino ${NEW_VERSION} release.",

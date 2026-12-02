@@ -9,6 +9,39 @@ import PDFKit
 
 @MainActor
 extension TabAutomationDriver {
+    // MARK: - Virtual Cursor & Element Geometry Helpers
+
+    private func updateVirtualCursor(at pt: CGPoint) async {
+        _ = await tryCallAsyncIsolated(
+            "if (window.__dino && window.__dino.updateVirtualCursor) window.__dino.updateVirtualCursor(x, y);",
+            arguments: ["x": pt.x, "y": pt.y]
+        )
+    }
+
+    private func pulseVirtualCursor(at pt: CGPoint) async {
+        _ = await tryCallAsyncIsolated(
+            "if (window.__dino && window.__dino.pulseVirtualCursor) window.__dino.pulseVirtualCursor(x, y); else if (window.__dino && window.__dino.updateVirtualCursor) window.__dino.updateVirtualCursor(x, y);",
+            arguments: ["x": pt.x, "y": pt.y]
+        )
+    }
+
+    private func viewportCenter(for target: String) async -> CGPoint? {
+        guard let rectStr = try? await callAsyncIsolated(
+            "return JSON.stringify(window.__dino.getElementViewportRect(target));",
+            arguments: ["target": target]
+        ) as? String,
+        let rectData = rectStr.data(using: .utf8),
+        let rect = try? JSONSerialization.jsonObject(with: rectData) as? [String: Any],
+        let x = (rect["left"] as? NSNumber)?.doubleValue,
+        let y = (rect["top"] as? NSNumber)?.doubleValue,
+        let w = (rect["width"] as? NSNumber)?.doubleValue,
+        let h = (rect["height"] as? NSNumber)?.doubleValue,
+        (w > 0 || h > 0) else {
+            return nil
+        }
+        return CGPoint(x: x + w / 2.0, y: y + h / 2.0)
+    }
+
     // MARK: - Native Hardware Input (AppKit & CoreGraphics isTrusted: true)
 
     /// Synthesizes native AppKit and CoreGraphics input events delivering true OS-level user gestures (isTrusted: true).
@@ -111,7 +144,7 @@ extension TabAutomationDriver {
                 pressure: 0.0
             )
             if let move = moveEvent { webView.mouseMoved(with: move) }
-            await tryEvalIsolated("window.__dino && window.__dino.updateVirtualCursor && window.__dino.updateVirtualCursor(\(pt.x), \(pt.y));")
+            await updateVirtualCursor(at: pt)
             try? await Task.sleep(nanoseconds: 12_000_000)
 
             let downEvent = NSEvent.mouseEvent(
@@ -142,7 +175,7 @@ extension TabAutomationDriver {
             if let down = downEvent { webView.mouseDown(with: down) }
             try? await Task.sleep(nanoseconds: 35_000_000)
             if let up = upEvent { webView.mouseUp(with: up) }
-            await tryEvalIsolated("if (window.__dino && window.__dino.pulseVirtualCursor) window.__dino.pulseVirtualCursor(\(pt.x), \(pt.y)); else if (window.__dino && window.__dino.updateVirtualCursor) window.__dino.updateVirtualCursor(\(pt.x), \(pt.y));")
+            await pulseVirtualCursor(at: pt)
             try? await Task.sleep(nanoseconds: 30_000_000)
 
             return DinoActionResult(
@@ -181,7 +214,7 @@ extension TabAutomationDriver {
             if let up2 = NSEvent.mouseEvent(with: .leftMouseUp, location: winPoint, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 2, pressure: 0.0) {
                 webView.mouseUp(with: up2)
             }
-            await tryEvalIsolated("if (window.__dino && window.__dino.pulseVirtualCursor) window.__dino.pulseVirtualCursor(\(pt.x), \(pt.y)); else if (window.__dino && window.__dino.updateVirtualCursor) window.__dino.updateVirtualCursor(\(pt.x), \(pt.y));")
+            await pulseVirtualCursor(at: pt)
             try? await Task.sleep(nanoseconds: 30_000_000)
 
             return DinoActionResult(
@@ -215,7 +248,7 @@ extension TabAutomationDriver {
                 pressure: 0.0
             )
             if let move = moveEvent { webView.mouseMoved(with: move) }
-            await tryEvalIsolated("window.__dino && window.__dino.updateVirtualCursor && window.__dino.updateVirtualCursor(\(pt.x), \(pt.y));")
+            await updateVirtualCursor(at: pt)
             try? await Task.sleep(nanoseconds: 12_000_000)
 
             let downEvent = NSEvent.mouseEvent(
@@ -244,7 +277,7 @@ extension TabAutomationDriver {
             if let down = downEvent { webView.rightMouseDown(with: down) }
             try? await Task.sleep(nanoseconds: 35_000_000)
             if let up = upEvent { webView.rightMouseUp(with: up) }
-            await tryEvalIsolated("if (window.__dino && window.__dino.pulseVirtualCursor) window.__dino.pulseVirtualCursor(\(pt.x), \(pt.y)); else if (window.__dino && window.__dino.updateVirtualCursor) window.__dino.updateVirtualCursor(\(pt.x), \(pt.y));")
+            await pulseVirtualCursor(at: pt)
             try? await Task.sleep(nanoseconds: 30_000_000)
 
             return DinoActionResult(
@@ -292,42 +325,48 @@ extension TabAutomationDriver {
             }
 
             // Also dispatch synthetic pointer & mouse events and apply :hover CSS state emulation
-            let escapedTarget = (action.target ?? "").replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
             let jsDispatch = """
-            (function() {
-                try {
-                    var el = null;
-                    if ("\(escapedTarget)") {
-                        el = (window.__dino && window.__dino.elements && window.__dino.elements["\(escapedTarget)"]) || (window.__dino && window.__dino.findInTree && window.__dino.findInTree(document, "\(escapedTarget)")) || document.querySelector("[data-dino-id='\(escapedTarget)']") || document.querySelector("\(escapedTarget)");
-                    }
-                    if (!el) {
-                        el = document.elementFromPoint(\(pt.x), \(pt.y));
-                    }
-                    if (el) {
-                        var elDoc = el.ownerDocument || document;
-                        var elWin = elDoc.defaultView || window;
-                        var rect = el.getBoundingClientRect();
-                        var cx = Math.round(rect.left + rect.width / 2) || \(Int(pt.x));
-                        var cy = Math.round(rect.top + rect.height / 2) || \(Int(pt.y));
-                        var evOpts = { bubbles: true, cancelable: true, view: elWin, clientX: cx, clientY: cy, screenX: \(Int(screenPoint.x)), screenY: \(Int(screenPoint.y)), pointerId: 1, pointerType: 'mouse', isPrimary: true };
-                        var enterOpts = { bubbles: false, cancelable: false, view: elWin, clientX: cx, clientY: cy, screenX: \(Int(screenPoint.x)), screenY: \(Int(screenPoint.y)), pointerId: 1, pointerType: 'mouse', isPrimary: true };
-                        el.dispatchEvent(new elWin.PointerEvent('pointerover', evOpts));
-                        el.dispatchEvent(new elWin.PointerEvent('pointerenter', enterOpts));
-                        el.dispatchEvent(new elWin.PointerEvent('pointermove', evOpts));
-                        el.dispatchEvent(new elWin.MouseEvent('mouseover', evOpts));
-                        el.dispatchEvent(new elWin.MouseEvent('mouseenter', enterOpts));
-                        el.dispatchEvent(new elWin.MouseEvent('mousemove', evOpts));
+            try {
+                var el = null;
+                if (target) {
+                    el = (window.__dino && window.__dino.elements && window.__dino.elements[target]) ||
+                         (window.__dino && window.__dino.findInTree && window.__dino.findInTree(document, target)) ||
+                         document.querySelector('[data-dino-id="' + target.replace(/"/g, '\\"') + '"]') ||
+                         document.querySelector(target);
+                }
+                if (!el) {
+                    el = document.elementFromPoint(ptX, ptY);
+                }
+                if (el) {
+                    var elDoc = el.ownerDocument || document;
+                    var elWin = elDoc.defaultView || window;
+                    var rect = el.getBoundingClientRect();
+                    var cx = Math.round(rect.left + rect.width / 2) || Math.round(ptX);
+                    var cy = Math.round(rect.top + rect.height / 2) || Math.round(ptY);
+                    var evOpts = { bubbles: true, cancelable: true, view: elWin, clientX: cx, clientY: cy, screenX: screenX, screenY: screenY, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+                    var enterOpts = { bubbles: false, cancelable: false, view: elWin, clientX: cx, clientY: cy, screenX: screenX, screenY: screenY, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+                    el.dispatchEvent(new elWin.PointerEvent('pointerover', evOpts));
+                    el.dispatchEvent(new elWin.PointerEvent('pointerenter', enterOpts));
+                    el.dispatchEvent(new elWin.PointerEvent('pointermove', evOpts));
+                    el.dispatchEvent(new elWin.MouseEvent('mouseover', evOpts));
+                    el.dispatchEvent(new elWin.MouseEvent('mouseenter', enterOpts));
+                    el.dispatchEvent(new elWin.MouseEvent('mousemove', evOpts));
 
-                        if (window.__dino && window.__dino.emulateHover) {
-                            window.__dino.emulateHover(el, cx, cy);
-                        } else if (window.__dino && window.__dino.updateVirtualCursor) {
-                            window.__dino.updateVirtualCursor(cx, cy);
-                        }
+                    if (window.__dino && window.__dino.emulateHover) {
+                        window.__dino.emulateHover(el, cx, cy);
+                    } else if (window.__dino && window.__dino.updateVirtualCursor) {
+                        window.__dino.updateVirtualCursor(cx, cy);
                     }
-                } catch(e) {}
-            })()
+                }
+            } catch(e) {}
             """
-            _ = await tryEvalIsolated(jsDispatch)
+            _ = await tryCallAsyncIsolated(jsDispatch, arguments: [
+                "target": action.target ?? "",
+                "ptX": pt.x,
+                "ptY": pt.y,
+                "screenX": Int(screenPoint.x),
+                "screenY": Int(screenPoint.y)
+            ])
 
             try? await Task.sleep(nanoseconds: 30_000_000)
 
@@ -351,17 +390,8 @@ extension TabAutomationDriver {
             if let tx = action.toX, let ty = action.toY {
                 destPoint = CGPoint(x: tx, y: ty)
             } else if let toTarget = (action.toTarget ?? action.toElementId ?? action.toSelector)?.trimmingCharacters(in: .whitespacesAndNewlines), !toTarget.isEmpty {
-                let escaped = toTarget.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-                let script = "JSON.stringify(window.__dino.getElementViewportRect(\"\(escaped)\"))"
-                if let rectStr = try? await evalIsolatedString(script),
-                   let rectData = rectStr.data(using: .utf8),
-                   let rect = try? JSONSerialization.jsonObject(with: rectData) as? [String: Any],
-                   let x = (rect["left"] as? NSNumber)?.doubleValue,
-                   let y = (rect["top"] as? NSNumber)?.doubleValue,
-                   let w = (rect["width"] as? NSNumber)?.doubleValue,
-                   let h = (rect["height"] as? NSNumber)?.doubleValue,
-                   (w > 0 || h > 0) {
-                    destPoint = CGPoint(x: x + w / 2.0, y: y + h / 2.0)
+                if let center = await viewportCenter(for: toTarget) {
+                    destPoint = center
                 } else {
                     return DinoActionResult(success: false, message: "Cannot execute native drag: destination element '\(toTarget)' not found or has zero geometry in viewport.", elementId: toTarget, code: "DESTINATION_NOT_FOUND")
                 }
@@ -385,7 +415,7 @@ extension TabAutomationDriver {
                 if let drag = NSEvent.mouseEvent(with: .leftMouseDragged, location: intermediateWin, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1.0) {
                     webView.mouseDragged(with: drag)
                 }
-                await tryEvalIsolated("if (window.__dino && window.__dino.updateVirtualCursor) window.__dino.updateVirtualCursor(\(intermediate.x), \(intermediate.y));")
+                await updateVirtualCursor(at: intermediate)
                 try? await Task.sleep(nanoseconds: 15_000_000)
             }
 
@@ -504,17 +534,17 @@ extension TabAutomationDriver {
             let (keyCode, charStr, modFlags) = Self.parseKeyChord(rawChord, explicitModifiers: action.modifiers)
 
             if hasTarget, let target = action.target {
-                let escapedTarget = target.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
                 let focusScript = """
-                (function() {
-                    var el = (window.__dino && window.__dino.elements && window.__dino.elements["\(escapedTarget)"]) || (window.__dino && window.__dino.findInTree && window.__dino.findInTree(document, "\(escapedTarget)")) || document.querySelector("[data-dino-id='\(escapedTarget)']") || document.querySelector("\(escapedTarget)");
-                    if (el) {
-                        try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch(e) {}
-                        try { el.focus(); } catch(e) {}
-                    }
-                })()
+                var el = (window.__dino && window.__dino.elements && window.__dino.elements[target]) ||
+                         (window.__dino && window.__dino.findInTree && window.__dino.findInTree(document, target)) ||
+                         document.querySelector('[data-dino-id="' + target.replace(/"/g, '\\"') + '"]') ||
+                         document.querySelector(target);
+                if (el) {
+                    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch(e) {}
+                    try { el.focus(); } catch(e) {}
+                }
                 """
-                _ = await tryEvalIsolated(focusScript)
+                _ = await tryCallAsyncIsolated(focusScript, arguments: ["target": target])
                 try? await Task.sleep(nanoseconds: 15_000_000)
             }
 
@@ -532,21 +562,21 @@ extension TabAutomationDriver {
             }
 
             if hasTarget, let target = action.target {
-                let escapedTarget = target.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
                 let stepScript = """
-                (function() {
-                    var el = (window.__dino && window.__dino.elements && window.__dino.elements["\(escapedTarget)"]) || (window.__dino && window.__dino.findInTree && window.__dino.findInTree(document, "\(escapedTarget)")) || document.querySelector("[data-dino-id='\(escapedTarget)']") || document.querySelector("\(escapedTarget)");
-                    if (el && el.tagName === 'INPUT' && (el.type === 'range' || el.type === 'number')) {
-                        var k = "\(rawChord)".toLowerCase();
-                        if (k.indexOf('right') !== -1 || k.indexOf('up') !== -1) {
-                            try { el.stepUp(); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); } catch(e) {}
-                        } else if (k.indexOf('left') !== -1 || k.indexOf('down') !== -1) {
-                            try { el.stepDown(); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); } catch(e) {}
-                        }
+                var el = (window.__dino && window.__dino.elements && window.__dino.elements[target]) ||
+                         (window.__dino && window.__dino.findInTree && window.__dino.findInTree(document, target)) ||
+                         document.querySelector('[data-dino-id="' + target.replace(/"/g, '\\"') + '"]') ||
+                         document.querySelector(target);
+                if (el && el.tagName === 'INPUT' && (el.type === 'range' || el.type === 'number')) {
+                    var k = String(rawChord || '').toLowerCase();
+                    if (k.indexOf('right') !== -1 || k.indexOf('up') !== -1) {
+                        try { el.stepUp(); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); } catch(e) {}
+                    } else if (k.indexOf('left') !== -1 || k.indexOf('down') !== -1) {
+                        try { el.stepDown(); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); } catch(e) {}
                     }
-                })()
+                }
                 """
-                _ = await tryEvalIsolated(stepScript)
+                _ = await tryCallAsyncIsolated(stepScript, arguments: ["target": target, "rawChord": rawChord])
             }
             return DinoActionResult(success: true, message: "Native keypress '\(rawChord)' dispatched with isTrusted: true", elementId: action.target, code: "SUCCESS", native: true, isTrusted: true)
 
@@ -587,16 +617,14 @@ extension TabAutomationDriver {
 
             // 2. Fallback DOM scroll & in-app virtual cursor tracking in isolated world
             let jsScroll = """
-            (function() {
-                try {
-                    window.scrollBy(\(rawDeltaX), \(rawDeltaY));
-                    if (window.__dino && window.__dino.updateVirtualCursor) {
-                        window.__dino.updateVirtualCursor(\(pt.x), \(pt.y));
-                    }
-                } catch(e) {}
-            })()
+            try {
+                window.scrollBy(dx, dy);
+                if (window.__dino && window.__dino.updateVirtualCursor) {
+                    window.__dino.updateVirtualCursor(ptX, ptY);
+                }
+            } catch(e) {}
             """
-            _ = await tryEvalIsolated(jsScroll)
+            _ = await tryCallAsyncIsolated(jsScroll, arguments: ["dx": rawDeltaX, "dy": rawDeltaY, "ptX": pt.x, "ptY": pt.y])
             try? await Task.sleep(nanoseconds: 20_000_000)
 
             return DinoActionResult(

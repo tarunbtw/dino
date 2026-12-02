@@ -32,12 +32,7 @@ enum DinoCLIManager {
 
     static var dinoDirectory: String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let dinoDir = "\(home)/.dino"
-        let legacyDir = "\(home)/.dino"
-        if !FileManager.default.fileExists(atPath: dinoDir) && FileManager.default.fileExists(atPath: legacyDir) {
-            try? FileManager.default.copyItem(atPath: legacyDir, toPath: dinoDir)
-        }
-        return dinoDir
+        return "\(home)/.dino"
     }
 
     static var workersDirectory: String {
@@ -139,13 +134,7 @@ enum DinoCLIManager {
     /// Returns the PID of the active Dino GUI browser if running.
     static func getRunningGUIPID() -> pid_t? {
         let currentPid = getpid()
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let candidatePaths = [
-            guiPidFilePath,
-            "\(dinoDirectory)/dino-gui.pid",
-            "\(home)/.dino/dino-gui.pid"
-        ]
-        for path in candidatePaths {
+        for path in [guiPidFilePath] {
             guard let content = try? String(contentsOfFile: path, encoding: .utf8),
                   let pid = Int32(content.trimmingCharacters(in: .whitespacesAndNewlines)) else {
                 continue
@@ -312,10 +301,30 @@ enum DinoCLIManager {
     /// Returns false if execution should proceed to regular AppKit / SwiftUI lifecycle (GUI or headless).
     @MainActor
     static func run() -> Bool {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            return false
+        }
+
         setlinebuf(stdout)
         setlinebuf(stderr)
 
-        let rawArgs = Array(CommandLine.arguments.dropFirst())
+        // Strip macOS LaunchServices / AppKit system arguments (e.g. -psn_..., -NSTreatUnknownArgumentsAsOpen YES)
+        let allArgs = Array(CommandLine.arguments.dropFirst())
+        var rawArgs: [String] = []
+        var argIdx = 0
+        while argIdx < allArgs.count {
+            let arg = allArgs[argIdx]
+            if arg.lowercased().hasPrefix("-psn_") {
+                argIdx += 1
+                continue
+            }
+            if arg.hasPrefix("-NS") || arg.hasPrefix("-Apple") {
+                argIdx += (argIdx + 1 < allArgs.count && !allArgs[argIdx + 1].hasPrefix("-")) ? 2 : 1
+                continue
+            }
+            rawArgs.append(arg)
+            argIdx += 1
+        }
 
         // 1. No arguments: launch native GUI browser (or activate existing GUI instance)
         if rawArgs.isEmpty {
@@ -331,22 +340,8 @@ enum DinoCLIManager {
             return false
         }
 
-        // 2. macOS LaunchServices / Finder process serial number argument
-        if rawArgs.count == 1 && rawArgs[0].lowercased().hasPrefix("-psn_") {
-            return false
-        }
-
-        // 3. Intercept browser automation driver subcommands (snap, click, type, etc.)
-        let driverCommands: Set<String> = [
-            "snap", "snapshot", "diff", "open", "nav", "navigate", "goto",
-            "back", "forward", "reload", "click", "dblclick", "double-click", "type",
-            "press", "drag", "hover", "select", "scroll",
-            "wait", "tabs", "tab", "eval", "evaluate",
-            "shot", "screenshot", "pdf", "upload", "find", "dialog",
-            "ext", "extensions", "storage", "session", "extract", "console", "network",
-            "cookies", "cookie",
-            "downloads", "download", "token", "playbook", "hitl", "route"
-        ]
+        // 2. Intercept browser automation driver subcommands (snap, click, type, etc.)
+        let driverCommands = DinoCLIClient.driverCommandNames
 
         var driverCmdIndex: Int? = nil
         var scanIdx = 0
