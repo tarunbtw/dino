@@ -148,4 +148,32 @@ final class WebKitIntegrationTests: XCTestCase {
         _ = await (first.value, second.value)
         XCTAssertEqual(box.entries, [1, 2])
     }
+
+    func testDriverThrowsCleanlyAfterTabDeallocation() async {
+        weak var weakTab: Tab?
+        let driver: TabAutomationDriver = {
+            let tab = Tab(initialURL: nil, isIncognito: true, isGhost: true)
+            weakTab = tab
+            return tab.driver
+        }()
+        XCTAssertNil(weakTab)
+        do {
+            _ = try await driver.evalIsolated("1 + 1")
+            XCTFail("Expected driver call after Tab deallocation to throw cleanly")
+        } catch {
+            // Clean error throw without unowned crash
+        }
+    }
+
+    func testTabCleanupCancelsActionQueueWaiters() async {
+        let tab = Tab(initialURL: nil, isIncognito: true, isGhost: true)
+        await tab.actionQueue.acquire()
+        let waiter = Task { @MainActor in
+            await tab.actionQueue.acquire()
+            await tab.actionQueue.release()
+        }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        tab.cleanup()
+        await waiter.value
+    }
 }

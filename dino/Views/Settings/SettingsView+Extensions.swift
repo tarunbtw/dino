@@ -188,7 +188,8 @@ extension SettingsView {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
 
-        if panel.runModal() == .OK, let folderURL = panel.url {
+        let handlePanel: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let folderURL = panel.url else { return }
             isInstallingExtension = true
             extensionErrorMessage = nil
             Task {
@@ -200,6 +201,11 @@ extension SettingsView {
                     isInstallingExtension = false
                 }
             }
+        }
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: window, completionHandler: handlePanel)
+        } else {
+            panel.begin(completionHandler: handlePanel)
         }
     }
 }

@@ -106,6 +106,14 @@ final class DinoCDPSessionManager {
         sessions.removeValue(forKey: ObjectIdentifier(session))
     }
 
+    func closeAllSessions() {
+        let activeSessions = Array(sessions.values)
+        sessions.removeAll()
+        for session in activeSessions {
+            session.close()
+        }
+    }
+
     func notifyTargetCreated(tab: Tab, serverPort: UInt16) {
         let info = cdpTargetInfo(for: tab, serverPort: serverPort)
         for session in sessions.values where session.discoveryEnabled {

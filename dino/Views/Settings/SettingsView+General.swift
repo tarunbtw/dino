@@ -268,8 +268,15 @@ extension SettingsView {
         panel.allowedContentTypes = [.image, .gif]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url {
-            settings.setCustomBackdrop(from: url)
+        let handlePanel: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .OK, let url = panel.url {
+                settings.setCustomBackdrop(from: url)
+            }
+        }
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: window, completionHandler: handlePanel)
+        } else {
+            panel.begin(completionHandler: handlePanel)
         }
     }
 }

@@ -18,7 +18,7 @@ final class Updater: ObservableObject {
     static let shared = Updater()
 
     /// A release described by the remote feed.
-    struct Release: Codable, Equatable {
+    nonisolated struct Release: Codable, Equatable, Sendable {
         let version: String
         let build: Int
         let archive: URL
@@ -69,11 +69,11 @@ final class Updater: ObservableObject {
     @Published private(set) var lastChecked: Date? = nil
     @Published private(set) var statusMessage: String = ""
 
-    static var currentVersion: String {
+    nonisolated static var currentVersion: String {
         DinoVersion.currentVersion
     }
 
-    static var currentBuild: Int {
+    nonisolated static var currentBuild: Int {
         DinoVersion.currentBuild
     }
 
@@ -90,13 +90,21 @@ final class Updater: ObservableObject {
     }
 
     /// Feed URL to query for new releases.
-    static var feedURL: URL {
-        if let env = ProcessInfo.processInfo.environment["DINO_FEED_URL"], let url = URL(string: env) {
+    nonisolated static var feedURL: URL {
+        #if DEBUG
+        if let env = ProcessInfo.processInfo.environment["DINO_FEED_URL"],
+           let url = URL(string: env),
+           let scheme = url.scheme?.lowercased(),
+           scheme == "https" || scheme == "http" {
             return url
         }
-        if let overrideStr = UserDefaults.standard.string(forKey: "dino.update.feedURL"), let url = URL(string: overrideStr) {
+        if let overrideStr = UserDefaults.standard.string(forKey: "dino.update.feedURL"),
+           let url = URL(string: overrideStr),
+           let scheme = url.scheme?.lowercased(),
+           scheme == "https" || scheme == "http" {
             return url
         }
+        #endif
         return URL(string: "https://raw.githubusercontent.com/tarunbtw/dino/main/appcast.json")!
     }
 
@@ -141,6 +149,15 @@ final class Updater: ObservableObject {
         #endif
     }
 
+    private func presentAlert(_ alert: NSAlert, onDismiss: @escaping (NSApplication.ModalResponse) -> Void = { _ in }) {
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            alert.beginSheetModal(for: window, completionHandler: onDismiss)
+        } else {
+            let response = alert.runModal()
+            onDismiss(response)
+        }
+    }
+
     /// Manual user action (menu bar or settings).
     func checkByHand(showAlerts: Bool = true) {
         if case .ready(let next) = stage {
@@ -152,8 +169,10 @@ final class Updater: ObservableObject {
                 alert.alertStyle = .informational
                 alert.addButton(withTitle: "Relaunch Now")
                 alert.addButton(withTitle: "Later")
-                if alert.runModal() == .alertFirstButtonReturn {
-                    relaunch()
+                presentAlert(alert) { [weak self] response in
+                    if response == .alertFirstButtonReturn {
+                        self?.relaunch()
+                    }
                 }
             }
             return
@@ -167,7 +186,7 @@ final class Updater: ObservableObject {
                 alert.informativeText = "An update is currently being downloaded in the background (\(Int(progress * 100))%)."
                 alert.alertStyle = .informational
                 alert.addButton(withTitle: "OK")
-                alert.runModal()
+                presentAlert(alert)
             }
             return
         }
@@ -192,8 +211,10 @@ final class Updater: ObservableObject {
                     alert.alertStyle = .informational
                     alert.addButton(withTitle: "Download & Install")
                     alert.addButton(withTitle: "Later")
-                    if alert.runModal() == .alertFirstButtonReturn {
-                        self.take(release)
+                    self.presentAlert(alert) { [weak self] response in
+                        if response == .alertFirstButtonReturn {
+                            self?.take(release)
+                        }
                     }
                 }
             } else {
@@ -208,7 +229,7 @@ final class Updater: ObservableObject {
                     alert.informativeText = msg
                     alert.alertStyle = .informational
                     alert.addButton(withTitle: "OK")
-                    alert.runModal()
+                    self.presentAlert(alert)
                 }
             }
         }
@@ -335,7 +356,7 @@ final class Updater: ObservableObject {
 
 // MARK: - Atomic Swap Engine
 
-private enum Swap {
+private nonisolated enum Swap {
     enum Refused: LocalizedError {
         case readOnly
         case insecureTransport
@@ -517,7 +538,7 @@ private enum Swap {
 
         let currentId = Bundle.main.bundleIdentifier ?? "tarun.dino"
         let incomingId = (info["CFBundleIdentifier"] as? String) ?? ""
-        guard incomingId == currentId || currentId.isEmpty else {
+        guard !currentId.isEmpty, incomingId == currentId else {
             throw Refused.wrongApp(expected: currentId, got: incomingId)
         }
 
@@ -541,12 +562,25 @@ private enum Swap {
             guard status == errSecSuccess, let code = staticCode else {
                 throw Refused.signatureInvalid("Incoming bundle is unsigned (status \(status))")
             }
-            let validity = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSBasicValidateOnly), nil)
+            var hostStaticCode: SecStaticCode?
+            _ = SecCodeCopyStaticCode(hostCode!, [], &hostStaticCode)
+            var hostInfo: CFDictionary?
+            let hostTeam = hostStaticCode.flatMap { hCode -> String? in
+                guard SecCodeCopySigningInformation(hCode, SecCSFlags(rawValue: kSecCSSigningInformation), &hostInfo) == errSecSuccess else {
+                    return nil
+                }
+                return (hostInfo as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+            }
+            var requirement: SecRequirement?
+            if hostTeam != nil, let hCode = hostStaticCode {
+                _ = SecCodeCopyDesignatedRequirement(hCode, [], &requirement)
+            }
+            let validity = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), requirement)
             guard validity == errSecSuccess else {
                 throw Refused.signatureInvalid("Code signature check failed (status \(validity))")
             }
         } else if status == errSecSuccess, let code = staticCode {
-            let validity = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSBasicValidateOnly), nil)
+            let validity = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), nil)
             guard validity == errSecSuccess else {
                 throw Refused.signatureInvalid("Code signature check failed (status \(validity))")
             }
@@ -561,17 +595,14 @@ private enum Swap {
         }
 
         do {
-            try files.moveItem(at: target, to: aside)
+            _ = try files.replaceItemAt(
+                target,
+                withItemAt: fresh,
+                backupItemName: aside.lastPathComponent,
+                options: .withoutDeletingBackupItem
+            )
         } catch {
-            throw Refused.moveFailed("Could not move current bundle aside: \(error.localizedDescription)")
-        }
-
-        do {
-            try files.moveItem(at: fresh, to: target)
-        } catch {
-            // Instant automatic rollback
-            try? files.moveItem(at: aside, to: target)
-            throw Refused.moveFailed("Could not place new bundle: \(error.localizedDescription)")
+            throw Refused.moveFailed("Could not replace bundle atomically: \(error.localizedDescription)")
         }
     }
 

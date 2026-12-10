@@ -57,17 +57,34 @@ final class AgentPlaybookManager: ObservableObject {
         return actions
     }
 
+    func playbookFileURL(for name: String) -> URL? {
+        guard !name.contains("/"), !name.contains("\\") else { return nil }
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean != ".", clean != ".." else {
+            return nil
+        }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_. "))
+        guard clean.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
+            return nil
+        }
+        let candidate = playbooksDir.appendingPathComponent("\(clean).json").standardizedFileURL
+        let rootPath = playbooksDir.resolvingSymlinksInPath().standardizedFileURL.path
+        let resolvedParent = candidate.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+        guard resolvedParent == rootPath else { return nil }
+        return candidate
+    }
+
     func save(name: String, actions: [DinoAction]) {
-        let fileURL = playbooksDir.appendingPathComponent("\(name).json")
+        guard let fileURL = playbookFileURL(for: name) else { return }
         if let data = try? JSONEncoder().encode(actions) {
-            try? data.write(to: fileURL)
+            try? data.write(to: fileURL, options: .atomic)
             refreshSavedList()
         }
     }
 
     func load(name: String) -> [DinoAction]? {
-        let fileURL = playbooksDir.appendingPathComponent("\(name).json")
-        guard let data = try? Data(contentsOf: fileURL),
+        guard let fileURL = playbookFileURL(for: name),
+              let data = try? Data(contentsOf: fileURL),
               let actions = try? JSONDecoder().decode([DinoAction].self, from: data) else {
             return nil
         }
@@ -75,7 +92,7 @@ final class AgentPlaybookManager: ObservableObject {
     }
 
     func delete(name: String) {
-        let fileURL = playbooksDir.appendingPathComponent("\(name).json")
+        guard let fileURL = playbookFileURL(for: name) else { return }
         try? FileManager.default.removeItem(at: fileURL)
         refreshSavedList()
     }

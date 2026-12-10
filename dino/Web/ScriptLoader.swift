@@ -79,11 +79,13 @@ nonisolated enum ScriptLoader {
         // Hardcoded standard installation paths
         searchRoots.append(URL(fileURLWithPath: "/Applications/Dino.app/Contents/Resources"))
 
+        #if DEBUG
         // Development & current working directory fallbacks
         let currentDir = URL(fileURLWithPath: fileManager.currentDirectoryPath)
         searchRoots.append(currentDir.appendingPathComponent("dino/Resources"))
         searchRoots.append(currentDir.appendingPathComponent("Resources"))
         searchRoots.append(currentDir)
+        #endif
 
         for root in searchRoots {
             let candidates = [

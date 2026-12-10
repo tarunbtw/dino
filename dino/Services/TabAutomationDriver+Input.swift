@@ -46,6 +46,7 @@ extension TabAutomationDriver {
 
     /// Synthesizes native AppKit and CoreGraphics input events delivering true OS-level user gestures (isTrusted: true).
     func performNativeAction(_ action: DinoAction) async throws -> DinoActionResult {
+        let (tab, webView) = try requireTab()
         if let dp = action.dialogPolicy {
             tab.dialogPolicy = dp
         }

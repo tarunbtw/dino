@@ -558,11 +558,7 @@ extension DinoAgentServer {
             await activeTab.driver.ensureDinoScriptInjected()
             let selArg = selector ?? ""
             let script = "return window.__dino && window.__dino.extract ? window.__dino.extract(selector || null, mode) : null;"
-            let res = try? await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Any, Error>) in
-                activeTab.webView.callAsyncJavaScript(script, arguments: ["selector": selArg, "mode": mode], in: nil, in: .defaultClient) { result in
-                    continuation.resume(with: result)
-                }
-            }
+            let res = try? await activeTab.driver.callAsyncIsolatedWithTimeout(script, arguments: ["selector": selArg, "mode": mode], timeoutSeconds: 10.0)
 
             if let dict = res as? [String: Any], let success = dict["success"] as? Bool, success {
                 sendJSON(connection: connection, object: dict, origin: origin)
@@ -622,22 +618,16 @@ extension DinoAgentServer {
                 return true
             }
             connection.send(Data(initialHeaders.utf8)) { [weak activeTab] ok in
-                guard ok, let tab = activeTab else {
+                guard ok, activeTab != nil else {
                     connection.close()
                     return
                 }
-                Task { @MainActor in
-                    while connection.isReady {
+                Task { @MainActor [weak activeTab] in
+                    while connection.isReady, let tab = activeTab {
                         let config = WKSnapshotConfiguration()
                         let viewWidth = tab.webView.frame.width > 0 ? tab.webView.frame.width : 1280
                         config.snapshotWidth = NSNumber(value: Double(viewWidth))
-                        if let img = try? await withCheckedThrowingContinuation({ (c: CheckedContinuation<NSImage, Error>) in
-                            tab.webView.takeSnapshot(with: config) { i, e in
-                                if let e = e { c.resume(throwing: e) }
-                                else if let i = i { c.resume(returning: i) }
-                                else { c.resume(throwing: NSError(domain: "Dino", code: -1)) }
-                            }
-                        }),
+                        if let img = try? await tab.driver.takeSnapshotWithTimeout(config: config, timeoutSeconds: 3.0),
                            let tiff = img.tiffRepresentation,
                            let rep = NSBitmapImageRep(data: tiff),
                            let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.6]) {

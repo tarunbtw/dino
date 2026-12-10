@@ -11,26 +11,113 @@ import AppKit
 import WebKit
 import PDFKit
 
+/// Thread-safe single-shot guard ensuring CheckedContinuation resumes at most once.
+nonisolated final class ResumeOnce<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var settled = false
+    private var throwingContinuation: CheckedContinuation<Value, Error>?
+    private var nonThrowingContinuation: CheckedContinuation<Value, Never>?
+
+    init(_ continuation: CheckedContinuation<Value, Error>) {
+        self.throwingContinuation = continuation
+    }
+
+    init(_ continuation: CheckedContinuation<Value, Never>) {
+        self.nonThrowingContinuation = continuation
+    }
+
+    var isSettled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return settled
+    }
+
+    @discardableResult
+    func resume(returning value: Value) -> Bool {
+        lock.lock()
+        guard !settled else {
+            lock.unlock()
+            return false
+        }
+        settled = true
+        let tc = throwingContinuation
+        let ntc = nonThrowingContinuation
+        throwingContinuation = nil
+        nonThrowingContinuation = nil
+        lock.unlock()
+        tc?.resume(returning: value)
+        ntc?.resume(returning: value)
+        return true
+    }
+
+    @discardableResult
+    func resume(throwing error: Error) -> Bool {
+        lock.lock()
+        guard !settled else {
+            lock.unlock()
+            return false
+        }
+        settled = true
+        let tc = throwingContinuation
+        throwingContinuation = nil
+        nonThrowingContinuation = nil
+        lock.unlock()
+        tc?.resume(throwing: error)
+        return true
+    }
+}
+
 /// Dedicated automation driver executing DOM perception, synthetic OS events,
 /// screenshot capture, and action dispatch for a specific Tab.
 @MainActor
 final class TabAutomationDriver {
-    unowned let tab: Tab
-    var webView: WKWebView { tab.webView }
+    private weak var _tab: Tab?
+    var tab: Tab? { _tab }
+
+    func requireTab() throws -> (tab: Tab, webView: WKWebView) {
+        guard let tab = _tab else {
+            throw NSError(domain: "DinoAgent", code: -10, userInfo: [NSLocalizedDescriptionKey: "Tab was closed"])
+        }
+        return (tab, tab.webView)
+    }
 
     init(tab: Tab) {
-        self.tab = tab
+        self._tab = tab
     }
 
     // MARK: - Isolated Content World Execution Helpers (Ponytail: immune to in-page tampering and bot detection)
 
     @discardableResult
     func callAsyncIsolated(_ script: String, arguments: [String: Any] = [:]) async throws -> Any? {
-        try await withCheckedThrowingContinuation { continuation in
+        let (_, webView) = try requireTab()
+        return try await withCheckedThrowingContinuation { continuation in
             webView.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .defaultClient) { result in
                 switch result {
                 case .success(let val): continuation.resume(returning: val)
                 case .failure(let err): continuation.resume(throwing: err)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func callAsyncIsolatedWithTimeout(_ script: String, arguments: [String: Any] = [:], timeoutSeconds: TimeInterval = 10.0) async throws -> Any? {
+        let (_, webView) = try requireTab()
+        return try await withCheckedThrowingContinuation { continuation in
+            let once = ResumeOnce(continuation)
+            let timerTask = Task {
+                try? await Task.sleep(nanoseconds: UInt64(max(0.05, timeoutSeconds) * 1_000_000_000))
+                once.resume(throwing: NSError(
+                    domain: "DinoAgent",
+                    code: -6,
+                    userInfo: [NSLocalizedDescriptionKey: "JavaScript evaluation timed out after \(String(format: "%.1f", timeoutSeconds))s"]
+                ))
+            }
+            webView.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .defaultClient) { result in
+                timerTask.cancel()
+                switch result {
+                case .success(let val): once.resume(returning: val)
+                case .failure(let err): once.resume(throwing: err)
                 }
             }
         }
@@ -43,7 +130,8 @@ final class TabAutomationDriver {
 
     @discardableResult
     func evalIsolated(_ script: String) async throws -> Any? {
-        try await withCheckedThrowingContinuation { continuation in
+        let (_, webView) = try requireTab()
+        return try await withCheckedThrowingContinuation { continuation in
             webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
                 switch result {
                 case .success(let val): continuation.resume(returning: val)
@@ -51,6 +139,17 @@ final class TabAutomationDriver {
                 }
             }
         }
+    }
+
+    /// Synchronizes subframes in `.defaultClient` with a bounded timeout so hung subframes cannot wedge callers.
+    func syncSubframesIfNeeded(timeoutSeconds: TimeInterval = 1.0) async {
+        let syncScript = """
+        if (window.__dino && window.__dino.syncSubframes) {
+            return await window.__dino.syncSubframes(250);
+        }
+        return { count: 0 };
+        """
+        _ = try? await callAsyncIsolatedWithTimeout(syncScript, arguments: [:], timeoutSeconds: timeoutSeconds)
     }
 
     @discardableResult
@@ -91,6 +190,7 @@ final class TabAutomationDriver {
     /// Checks and synchronizes HITL state on the tab (triggering the in-app banner if active).
     @discardableResult
     func updateHitlState() async -> Bool {
+        guard let tab = _tab else { return false }
         let (detected, type, resolved) = await checkHitlStatus()
         if detected && !resolved {
             tab.isHitlActive = true
@@ -107,12 +207,12 @@ final class TabAutomationDriver {
     /// Waits for in-flight web view navigation to settle up to a given timeout.
     @discardableResult
     func waitForNavigationSettled(timeout: TimeInterval = 4.0, pollIntervalMs: UInt64 = 25) async -> Bool {
-        guard webView.isLoading else { return true }
+        guard let webView = _tab?.webView, webView.isLoading else { return true }
         let deadline = Date().addingTimeInterval(timeout)
-        while webView.isLoading && Date() < deadline {
+        while let currentWebView = _tab?.webView, currentWebView.isLoading && Date() < deadline {
             try? await Task.sleep(nanoseconds: pollIntervalMs * 1_000_000)
         }
-        return !webView.isLoading
+        return !(_tab?.webView.isLoading ?? false)
     }
 
     // MARK: - Perception
@@ -147,17 +247,7 @@ final class TabAutomationDriver {
         }
 
         // Actively synchronize sub-frames before taking semantic snapshot
-        let syncScript = """
-        if (window.__dino && window.__dino.syncSubframes) {
-            return await window.__dino.syncSubframes(250);
-        }
-        return { count: 0 };
-        """
-        await withCheckedContinuation { continuation in
-            webView.callAsyncJavaScript(syncScript, arguments: [:], in: nil, in: .defaultClient) { _ in
-                continuation.resume()
-            }
-        }
+        await syncSubframesIfNeeded()
 
         var opts: [String: Any] = ["limit": limit, "offset": offset, "viewportOnly": viewportOnly, "includeText": includeText]
         if includeCoords { opts["coords"] = true }
@@ -176,7 +266,7 @@ final class TabAutomationDriver {
 
         // Self-healing retry: if snapshot returned 0 elements immediately following a navigation,
         // retry once after 80ms to catch DOM construction if HTML parsing just completed.
-        if snapshot.elements.isEmpty && (tab.url?.absoluteString != "about:blank") && role == nil && text == nil {
+        if snapshot.elements.isEmpty && (_tab?.url?.absoluteString != "about:blank") && role == nil && text == nil {
             try? await Task.sleep(nanoseconds: 80_000_000)
             await ensureDinoScriptInjected()
             if let retryJSON = try? await evalIsolatedString("JSON.stringify(window.__dino.getSemanticTree(\(optsJSON)))"),
@@ -232,6 +322,7 @@ final class TabAutomationDriver {
     /// Dispatches a browser action (click, hover, type, clear, scroll, keypress, select, highlight) on the active page.
     /// Actions on the same tab are serialized through `tab.actionQueue` to prevent focus/input collisions.
     func performAction(_ action: DinoAction) async throws -> DinoActionResult {
+        let (tab, _) = try requireTab()
         await tab.actionQueue.acquire()
         do {
             let result = try await executeAction(action)
@@ -244,6 +335,7 @@ final class TabAutomationDriver {
     }
 
     private func executeAction(_ action: DinoAction) async throws -> DinoActionResult {
+        let (tab, webView) = try requireTab()
         tab.lastActionTime = Date()
         if let dp = action.dialogPolicy {
             tab.dialogPolicy = dp
@@ -324,40 +416,45 @@ final class TabAutomationDriver {
         }
 
         return await withCheckedContinuation { continuation in
-            var resumed = false
-            let lock = NSLock()
+            let once = ResumeOnce(continuation)
 
-            let safeResume: (DinoActionResult) -> Void = { res in
-                lock.lock()
-                defer { lock.unlock() }
-                if !resumed {
-                    resumed = true
-                    self.tab.onDialogAppeared = nil
-                    continuation.resume(returning: res)
-                }
+            let safeResume: (DinoActionResult) -> Void = { [weak tab, once] res in
+                tab?.onDialogAppeared = nil
+                once.resume(returning: res)
             }
 
             // If dialogPolicy is "wait" and a dialog appears while executing the action,
             // immediately unblock the HTTP client so it can inspect and respond via /dialog!
-            tab.onDialogAppeared = { [weak self] pending in
-                guard let self = self else { return }
+            tab.onDialogAppeared = { [weak tab] pending in
                 let dialogResult = DinoActionResult(
                     success: true,
                     message: "Action triggered a JavaScript dialog: [\(pending.type.rawValue)] \"\(pending.message)\". Awaiting response via /dialog.",
                     elementId: action.target,
                     code: "PENDING_DIALOG",
-                    lastDialog: self.tab.lastDialog,
+                    lastDialog: tab?.lastDialog,
                     hasPendingDialog: true
                 )
                 safeResume(dialogResult)
             }
 
-            Task { @MainActor [weak self] in
-                guard let self = self else { return }
+            Task { @MainActor [weak self, weak tab] in
+                guard let self = self, let tab = tab else {
+                    safeResume(DinoActionResult(
+                        success: false,
+                        message: "Tab was closed during action execution",
+                        elementId: action.target,
+                        code: "TAB_CLOSED"
+                    ))
+                    return
+                }
                 do {
-                    let resultString = (try? await self.evalIsolatedString("JSON.stringify(window.__dino.performAction(\(actionJSON)))")) ?? "{}"
+                    let resultString = (try await self.callAsyncIsolatedWithTimeout(
+                        "return JSON.stringify(window.__dino.performAction(JSON.parse(actionJson)));",
+                        arguments: ["actionJson": actionJSON],
+                        timeoutSeconds: 30.0
+                    ) as? String) ?? "{}"
                     guard let resultData = resultString.data(using: .utf8) else {
-                        safeResume(DinoActionResult(success: false, message: "Failed to parse action result JSON", elementId: action.target, code: "ACTION_PARSE_ERROR", lastDialog: self.tab.lastDialog, hasPendingDialog: self.tab.pendingDialog != nil))
+                        safeResume(DinoActionResult(success: false, message: "Failed to parse action result JSON", elementId: action.target, code: "ACTION_PARSE_ERROR", lastDialog: tab.lastDialog, hasPendingDialog: tab.pendingDialog != nil))
                         return
                     }
                     var res = try JSONDecoder().decode(DinoActionResult.self, from: resultData)
@@ -367,37 +464,37 @@ final class TabAutomationDriver {
                             res.count = action.resolvedPaths.count
                             res.message = "Successfully uploaded \(res.count ?? 1) file(s) to \(action.target ?? "element")"
                         } else {
-                            self.tab.clearStagedUpload()
+                            tab.clearStagedUpload()
                         }
                     }
                     if res.success {
-                        if action.action.lowercased() == "hover" {
+                        if action.action.lowercased() == "hover", let currentWebView = self._tab?.webView {
                             if let coords = res.centerCoordinates, let cx = coords["x"], let cy = coords["y"] {
                                 let pt = CGPoint(x: cx, y: cy)
-                                let winPoint = self.webView.convert(pt, to: nil)
+                                let winPoint = currentWebView.convert(pt, to: nil)
                                 if let moveEvent = NSEvent.mouseEvent(
                                     with: .mouseMoved,
                                     location: winPoint,
                                     modifierFlags: [],
                                     timestamp: ProcessInfo.processInfo.systemUptime,
-                                    windowNumber: self.webView.window?.windowNumber ?? 0,
+                                    windowNumber: currentWebView.window?.windowNumber ?? 0,
                                     context: nil,
                                     eventNumber: 0,
                                     clickCount: 0,
                                     pressure: 0.0
                                 ) {
                                     let sel = NSSelectorFromString("_simulateMouseMove:")
-                                    if self.webView.responds(to: sel) {
-                                        self.webView.perform(sel, with: moveEvent)
+                                    if currentWebView.responds(to: sel) {
+                                        currentWebView.perform(sel, with: moveEvent)
                                     }
                                 }
                             }
                         }
                         if res.obscured == true || res.isObscured == true {
                             let tag = (res.interceptedBy ?? res.occludedBy).map { "<\($0)>" } ?? "overlay"
-                            DinoRouteCache.shared.record(eventType: "action", message: "Action '\(action.action)' on \(action.target ?? "element") was obscured (intercepted by \(tag))", tabId: self.tab.id.uuidString)
+                            DinoRouteCache.shared.record(eventType: "action", message: "Action '\(action.action)' on \(action.target ?? "element") was obscured (intercepted by \(tag))", tabId: tab.id.uuidString)
                         } else {
-                            DinoRouteCache.shared.record(eventType: "action", message: "Action '\(action.action)' succeeded on \(action.target ?? "element")", tabId: self.tab.id.uuidString)
+                            DinoRouteCache.shared.record(eventType: "action", message: "Action '\(action.action)' succeeded on \(action.target ?? "element")", tabId: tab.id.uuidString)
                         }
                     } else {
                         if (res.code == "STALE_REF" || res.code == "ELEMENT_NOT_FOUND" || res.code == "SELECTOR_NOT_FOUND"),
@@ -410,26 +507,26 @@ final class TabAutomationDriver {
                                 return
                             }
                         }
-                        DinoRouteCache.shared.record(eventType: "actionError", message: "Action '\(action.action)' failed on \(action.target ?? "element"): \(res.message)", tabId: self.tab.id.uuidString)
+                        DinoRouteCache.shared.record(eventType: "actionError", message: "Action '\(action.action)' failed on \(action.target ?? "element"): \(res.message)", tabId: tab.id.uuidString)
                     }
-                    res.lastDialog = self.tab.lastDialog
-                    if self.tab.pendingDialog != nil {
+                    res.lastDialog = tab.lastDialog
+                    if tab.pendingDialog != nil {
                         res.hasPendingDialog = true
                     }
                     safeResume(res)
                 } catch let decodeErr as DecodingError {
-                    if action.action.lowercased() == "upload" { self.tab.clearStagedUpload() }
-                    safeResume(DinoActionResult(success: false, message: "Failed to decode action result: \(decodeErr.localizedDescription)", elementId: action.target, code: "ACTION_DECODE_ERROR", lastDialog: self.tab.lastDialog, hasPendingDialog: self.tab.pendingDialog != nil))
+                    if action.action.lowercased() == "upload" { tab.clearStagedUpload() }
+                    safeResume(DinoActionResult(success: false, message: "Failed to decode action result: \(decodeErr.localizedDescription)", elementId: action.target, code: "ACTION_DECODE_ERROR", lastDialog: tab.lastDialog, hasPendingDialog: tab.pendingDialog != nil))
                 } catch {
-                    if action.action.lowercased() == "upload" { self.tab.clearStagedUpload() }
+                    if action.action.lowercased() == "upload" { tab.clearStagedUpload() }
                     safeResume(DinoActionResult(
                         success: false,
                         message: "JavaScript evaluation failed: \(error.localizedDescription)",
                         elementId: action.target,
                         code: "ACTION_EVALUATION_ERROR",
                         error: error.localizedDescription,
-                        lastDialog: self.tab.lastDialog,
-                        hasPendingDialog: self.tab.pendingDialog != nil
+                        lastDialog: tab.lastDialog,
+                        hasPendingDialog: tab.pendingDialog != nil
                     ))
                 }
             }
@@ -438,13 +535,14 @@ final class TabAutomationDriver {
 
     /// Waits for DOM mutation quiescence (stability) on the active page.
     func waitForStability(quietMs: Int = 250, timeoutMs: Int = 5000) async throws -> [String: Any] {
+        _ = try requireTab()
         let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
         // 1. Wait for webView provisional or active navigation to complete
         await waitForNavigationSettled(timeout: max(0.0, deadline.timeIntervalSinceNow), pollIntervalMs: 50)
 
         // 2. Wait for HTML document to finish parsing
         while Date() < deadline {
-            let readyState = (try? await webView.evaluateJavaScript("document.readyState")) as? String
+            let readyState = (try? await evalIsolated("document.readyState")) as? String
             if readyState != "loading" {
                 break
             }
@@ -466,36 +564,32 @@ final class TabAutomationDriver {
             return await window.__dino.waitForStability(quietMs, timeoutMs);
         })();
         """
-        return try await withThrowingTaskGroup(of: [String: Any].self) { group in
-            group.addTask { @MainActor in
-                try await withCheckedThrowingContinuation { continuation in
-                    self.webView.callAsyncJavaScript(script, arguments: ["quietMs": quietMs, "timeoutMs": remainingTimeoutMs], in: nil, in: .defaultClient) { result in
-                        switch result {
-                        case .success(let val):
-                            if let dict = val as? [String: Any] {
-                                continuation.resume(returning: dict)
-                            } else {
-                                continuation.resume(returning: ["success": true, "message": "DOM stabilized"])
-                            }
-                        case .failure(let error):
-                            let nsErr = error as NSError
-                            if nsErr.domain == "WKErrorDomain" && nsErr.code == 4 { // WKErrorJavaScriptExceptionOccurred during page navigation
-                                continuation.resume(returning: ["success": false, "reason": "navigation_occurred", "message": "Document navigated during wait for stability"])
-                            } else {
-                                continuation.resume(throwing: error)
-                            }
-                        }
+        let (_, webView) = try requireTab()
+        return try await withCheckedThrowingContinuation { continuation in
+            let once = ResumeOnce(continuation)
+            let timeoutTask = Task {
+                let sleepTime = max(0.1, remainingSeconds + 0.3)
+                try? await Task.sleep(nanoseconds: UInt64(sleepTime * 1_000_000_000))
+                once.resume(returning: ["success": false, "reason": "timeout", "message": "Exceeded max wait of \(timeoutMs)ms"])
+            }
+            webView.callAsyncJavaScript(script, arguments: ["quietMs": quietMs, "timeoutMs": remainingTimeoutMs], in: nil, in: .defaultClient) { result in
+                timeoutTask.cancel()
+                switch result {
+                case .success(let val):
+                    if let dict = val as? [String: Any] {
+                        once.resume(returning: dict)
+                    } else {
+                        once.resume(returning: ["success": true, "message": "DOM stabilized"])
+                    }
+                case .failure(let error):
+                    let nsErr = error as NSError
+                    if nsErr.domain == "WKErrorDomain" && nsErr.code == 4 { // WKErrorJavaScriptExceptionOccurred during page navigation
+                        once.resume(returning: ["success": false, "reason": "navigation_occurred", "message": "Document navigated during wait for stability"])
+                    } else {
+                        once.resume(throwing: error)
                     }
                 }
             }
-            group.addTask {
-                let sleepTime = max(0.1, remainingSeconds + 0.3)
-                try await Task.sleep(nanoseconds: UInt64(sleepTime * 1_000_000_000))
-                return ["success": false, "reason": "timeout", "message": "Exceeded max wait of \(timeoutMs)ms"]
-            }
-            let firstResult = try await group.next()!
-            group.cancelAll()
-            return firstResult
         }
     }
 

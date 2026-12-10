@@ -105,8 +105,10 @@ final class ContentBlockerService: ObservableObject {
                     self?.applyCompiledRuleList(list)
                 }
             } else {
-                // Compile the curated rule set
-                self?.compileRules(store: store)
+                // Compile the curated rule set on the main actor
+                Task { @MainActor [weak self] in
+                    self?.compileRules(store: store)
+                }
             }
         }
     }

@@ -222,14 +222,17 @@ private struct PasswordsSectionView: View {
     }
 
     private func copyPassword(for cred: StoredCredential) {
-        if let password = KeychainVault.shared.readPassword(for: cred) {
-            let pasteboard = NSPasteboard.general
-            pasteboard.clearContents()
-            pasteboard.setString(password, forType: .string)
-            copiedId = cred.id
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                if copiedId == cred.id {
-                    copiedId = nil
+        Task.detached(priority: .userInitiated) {
+            guard let password = KeychainVault.shared.readPassword(for: cred) else { return }
+            await MainActor.run {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(password, forType: .string)
+                copiedId = cred.id
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    if copiedId == cred.id {
+                        copiedId = nil
+                    }
                 }
             }
         }

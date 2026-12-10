@@ -94,6 +94,15 @@ actor TabActionQueue {
             isExecuting = false
         }
     }
+
+    func cancelAll() {
+        let pending = waiters
+        waiters.removeAll()
+        isExecuting = false
+        for waiter in pending {
+            waiter.resume()
+        }
+    }
 }
 
 /// Lifecycle execution tier for tabs under the memory governor.
@@ -367,8 +376,7 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         self.isBlank = (initialURL == nil || initialURL?.absoluteString == "about:blank")
         
         let baseConfig = configuration ?? ExtensionManager.shared.configuration(for: initialURL) ?? WebKitPool.makeConfiguration(profile: effectiveProfile, isIncognito: isIncognito)
-        // ponytail: Clone WKWebViewConfiguration and give this tab a dedicated WKUserContentController
-        // so child/popup tabs never mutate or steal script message handlers from their parent tab.
+        // Clone configuration so each tab owns isolated script message handlers while keeping WebExtensions and content blocker rules.
         let effectiveConfig = (baseConfig.copy() as? WKWebViewConfiguration) ?? baseConfig
         let ucc = WKUserContentController()
         for script in baseConfig.userContentController.userScripts {
@@ -386,9 +394,6 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         if #available(macOS 13.3, *) {
             webView.isInspectable = true
         }
-        if #available(macOS 14.0, *) {
-            webView.configuration.preferences.inactiveSchedulingPolicy = .none
-        }
         self.webView = webView
         
         super.init()
@@ -396,30 +401,7 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         webView.tab = self
         self.webView.navigationDelegate = self
         self.webView.uiDelegate = self
-        
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoConsole")
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoInspect")
-        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .page, name: "dinoNetwork")
-        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoNetwork")
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoZapper")
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoFrameBridge")
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoLinkHover")
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoAutofill")
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoMedia")
-
-        let linkScript = WKUserScript(
-            source: TabScripts.linkHoverAndAutofillScript,
-            injectionTime: .atDocumentEnd,
-            forMainFrameOnly: false
-        )
-        ucc.addUserScript(linkScript)
-
-        let mediaScript = WKUserScript(
-            source: TabScripts.mediaPlaybackScript,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: false
-        )
-        ucc.addUserScript(mediaScript)
+        attachContentHandlers(to: ucc)
 
         setupObservers()
 
@@ -497,24 +479,76 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         }
     }
 
+    private func attachContentHandlers(to ucc: WKUserContentController) {
+        ContentBlockerService.shared.attach(to: ucc)
+
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .page, name: "dinoConsole")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .page, name: "dinoNetwork")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoNetwork")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoInspect")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoZapper")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoFrameBridge")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoLinkHover")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoAutofill")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoMedia")
+
+        let linkScript = WKUserScript(
+            source: TabScripts.linkHoverAndAutofillScript,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: false,
+            in: .defaultClient
+        )
+        ucc.addUserScript(linkScript)
+
+        let mediaScript = WKUserScript(
+            source: TabScripts.mediaPlaybackScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false,
+            in: .defaultClient
+        )
+        ucc.addUserScript(mediaScript)
+    }
+
+    private func detachContentHandlers(from ucc: WKUserContentController) {
+        ContentBlockerService.shared.detach(from: ucc)
+        ucc.removeScriptMessageHandler(forName: "dinoConsole", contentWorld: .page)
+        ucc.removeScriptMessageHandler(forName: "dinoNetwork", contentWorld: .page)
+        ucc.removeScriptMessageHandler(forName: "dinoNetwork", contentWorld: .defaultClient)
+        ucc.removeScriptMessageHandler(forName: "dinoInspect", contentWorld: .defaultClient)
+        ucc.removeScriptMessageHandler(forName: "dinoZapper", contentWorld: .defaultClient)
+        ucc.removeScriptMessageHandler(forName: "dinoFrameBridge", contentWorld: .defaultClient)
+        ucc.removeScriptMessageHandler(forName: "dinoLinkHover", contentWorld: .defaultClient)
+        ucc.removeScriptMessageHandler(forName: "dinoAutofill", contentWorld: .defaultClient)
+        ucc.removeScriptMessageHandler(forName: "dinoMedia", contentWorld: .defaultClient)
+    }
+
     /// Tear down observers and script handlers when tab is explicitly closed
     func cleanup() {
         observers.forEach { $0.invalidate() }
         observers.removeAll()
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoConsole")
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoInspect")
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoNetwork", contentWorld: .page)
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoNetwork", contentWorld: .defaultClient)
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoZapper")
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoFrameBridge")
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoLinkHover")
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoAutofill")
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoMedia")
+        dialogTimeoutTask?.cancel()
+        dialogTimeoutTask = nil
+        if let pending = pendingDialog {
+            pendingDialog = nil
+            pending.resolve(nil)
+        }
+        onDialogAppeared = nil
+        clearStagedUpload()
+        detachContentHandlers(from: webView.configuration.userContentController)
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.tab = nil
+        Task { [actionQueue] in
+            await actionQueue.cancelAll()
+        }
     }
 
     deinit {
         observers.forEach { $0.invalidate() }
         observers.removeAll()
+        dialogTimeoutTask?.cancel()
+        stagedUploadTimeoutTimer?.invalidate()
     }
 
     var isInternalPage: Bool {
@@ -585,16 +619,16 @@ final class Tab: NSObject, Identifiable, ObservableObject {
             self.allowNextFileNavigation = true
             let ext = resolved.pathExtension.lowercased()
             let isWebDocument = ["html", "htm", "xhtml", "svg", "pdf"].contains(ext)
-            let readDir = resolved.pathComponents.count > 2 ? resolved.deletingLastPathComponent() : URL(fileURLWithPath: "/")
+            let readTarget = isWebDocument && resolved.pathComponents.count > 3 ? resolved.deletingLastPathComponent() : resolved
             self.url = resolved
             if isWebDocument {
-                self.currentNavigation = webView.loadFileURL(resolved, allowingReadAccessTo: readDir)
+                self.currentNavigation = webView.loadFileURL(resolved, allowingReadAccessTo: readTarget)
             } else {
                 if let data = try? Data(contentsOf: resolved) {
                     let mimeType = UTType(filenameExtension: ext)?.preferredMIMEType ?? "text/plain"
                     self.currentNavigation = webView.load(data, mimeType: mimeType, characterEncodingName: "utf-8", baseURL: resolved)
                 } else {
-                    self.currentNavigation = webView.loadFileURL(resolved, allowingReadAccessTo: readDir)
+                    self.currentNavigation = webView.loadFileURL(resolved, allowingReadAccessTo: readTarget)
                 }
             }
         } else {
@@ -617,20 +651,31 @@ final class Tab: NSObject, Identifiable, ObservableObject {
 
         observers.forEach { $0.invalidate() }
         observers.removeAll()
+        detachContentHandlers(from: webView.configuration.userContentController)
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         webView.tab = nil
 
-        let newWebView = BrowserWebView(frame: NSRect(x: 0, y: 0, width: 1180, height: 730), configuration: targetConfig)
+        let clonedConfig = (targetConfig.copy() as? WKWebViewConfiguration) ?? targetConfig
+        let newUCC = WKUserContentController()
+        for script in targetConfig.userContentController.userScripts {
+            newUCC.addUserScript(script)
+        }
+        clonedConfig.userContentController = newUCC
+
+        let newWebView = BrowserWebView(frame: NSRect(x: 0, y: 0, width: 1180, height: 730), configuration: clonedConfig)
         newWebView.appearance = SettingsStore.shared.currentAppearance
         newWebView.customUserAgent = WebKitPool.customUserAgent
         newWebView.allowsBackForwardNavigationGestures = false
         newWebView.allowsMagnification = false
         newWebView.setMagnification(1.0, centeredAt: .zero)
         newWebView.pageZoom = 1.0
+        newWebView.isInspectable = true
         newWebView.tab = self
         newWebView.navigationDelegate = self
         newWebView.uiDelegate = self
+        attachContentHandlers(to: newUCC)
+        objectWillChange.send()
         self.webView = newWebView
         setupObservers()
 
@@ -912,12 +957,12 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     func startElementInspector() {
         guard !isInternalPage && !isBlank else { return }
         isInspectorActive = true
-        webView.evaluateJavaScript(TabScripts.startInspector, completionHandler: nil)
+        webView.evaluateJavaScript(TabScripts.startInspector, in: nil, in: .defaultClient, completionHandler: nil)
     }
 
     func highlightInspectedElement() {
         guard let selector = inspectedElementInfo?.selector, !selector.isEmpty else { return }
-        webView.evaluateJavaScript(TabScripts.highlightElement(selector: selector), completionHandler: nil)
+        webView.evaluateJavaScript(TabScripts.highlightElement(selector: selector), in: nil, in: .defaultClient, completionHandler: nil)
     }
 
     // MARK: - Element Zapper (Hide Anything ⇧⌘H)
@@ -934,21 +979,21 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         guard !isInternalPage && !isBlank else { return }
         isZapperActive = true
         NSCursor.crosshair.set()
-        webView.evaluateJavaScript(TabScripts.startZapper, completionHandler: nil)
+        webView.evaluateJavaScript(TabScripts.startZapper, in: nil, in: .defaultClient, completionHandler: nil)
     }
 
     func stopElementZapper() {
         isZapperActive = false
         objectWillChange.send()
         NSCursor.arrow.set()
-        webView.evaluateJavaScript(TabScripts.stopZapper, completionHandler: nil)
+        webView.evaluateJavaScript(TabScripts.stopZapper, in: nil, in: .defaultClient, completionHandler: nil)
     }
 
     /// Clears all zapped selectors for current host and restores hidden elements on the page immediately
     func unhideAllZappedElements() {
         guard let host = url?.host ?? webView.url?.host else { return }
         ZapperStore.shared.clearSelectors(for: host)
-        webView.evaluateJavaScript("document.getElementById('dino-zapped-rules')?.remove()", completionHandler: nil)
+        webView.evaluateJavaScript("document.getElementById('dino-zapped-rules')?.remove()", in: nil, in: .defaultClient, completionHandler: nil)
     }
 
     // MARK: - Reading Mode (⇧⌘R)

@@ -319,10 +319,13 @@ extension DinoAgentServer {
                 let target = ((json["type"] as? String) ?? (json["target"] as? String) ?? "localStorage").lowercased()
                 let isSession = (target == "sessionstorage" || target == "session")
                 let storeName = isSession ? "sessionStorage" : "localStorage"
-                let escapedKey = key.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-                let escapedVal = val.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-                let script = "\(storeName).setItem(\"\(escapedKey)\", \"\(escapedVal)\")"
-                _ = try? await activeTab.webView.evaluateJavaScript(script)
+                let script = "window[storeName].setItem(key, val);"
+                _ = try? await activeTab.webView.callAsyncJavaScript(
+                    script,
+                    arguments: ["storeName": storeName, "key": key, "val": val],
+                    in: nil,
+                    contentWorld: .page
+                )
                 if !updated.contains(storeName) { updated.append(storeName) }
             }
 
@@ -393,27 +396,30 @@ extension DinoAgentServer {
                 targetType = t.lowercased()
             }
             if let k = (queryItem("key") ?? (bodyJSON?["key"] as? String)), !k.isEmpty {
-                let esc = k.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
                 let script = """
-                (() => {
-                    var t = '\(targetType)';
-                    if (t === 'all' || t === 'local' || t === 'localstorage') { try { localStorage.removeItem("\(esc)"); } catch(e) {} }
-                    if (t === 'all' || t === 'session' || t === 'sessionstorage') { try { sessionStorage.removeItem("\(esc)"); } catch(e) {} }
-                })()
+                if (t === 'all' || t === 'local' || t === 'localstorage') { try { localStorage.removeItem(k); } catch(e) {} }
+                if (t === 'all' || t === 'session' || t === 'sessionstorage') { try { sessionStorage.removeItem(k); } catch(e) {} }
                 """
-                _ = try? await activeTab.webView.evaluateJavaScript(script)
+                _ = try? await activeTab.webView.callAsyncJavaScript(
+                    script,
+                    arguments: ["t": targetType, "k": k],
+                    in: nil,
+                    contentWorld: .page
+                )
                 sendJSON(connection: connection, object: ["success": true, "removed": k], origin: origin)
                 return true
             }
 
             let script = """
-            (() => {
-                var t = '\(targetType)';
-                if (t === 'all' || t === 'local') { try { localStorage.clear(); } catch(e) {} }
-                if (t === 'all' || t === 'session') { try { sessionStorage.clear(); } catch(e) {} }
-            })()
+            if (t === 'all' || t === 'local' || t === 'localstorage') { try { localStorage.clear(); } catch(e) {} }
+            if (t === 'all' || t === 'session' || t === 'sessionstorage') { try { sessionStorage.clear(); } catch(e) {} }
             """
-            _ = try? await activeTab.webView.evaluateJavaScript(script)
+            _ = try? await activeTab.webView.callAsyncJavaScript(
+                script,
+                arguments: ["t": targetType],
+                in: nil,
+                contentWorld: .page
+            )
 
             if targetType == "all" || targetType == "cookies" {
                 let host = activeTab.url?.host ?? ""

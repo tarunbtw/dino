@@ -182,8 +182,9 @@ extension Tab: WKUIDelegate {
                 completionHandler(response == .OK ? panel.urls : nil)
             }
         } else {
-            let response = panel.runModal()
-            completionHandler(response == .OK ? panel.urls : nil)
+            panel.begin { response in
+                completionHandler(response == .OK ? panel.urls : nil)
+            }
         }
     }
 }

@@ -247,4 +247,41 @@ final class CoreUnitTests: XCTestCase {
         XCTAssertTrue(shims.contains("__dinoShim"))
         XCTAssertFalse(shims.contains("__searchShim"))
     }
+
+    func testAllowedOriginAndSensitivePathHardening() {
+        XCTAssertTrue(DinoAgentServer.isAllowedOrigin("http://localhost:3000"))
+        XCTAssertTrue(DinoAgentServer.isAllowedOrigin("http://127.0.0.1:9222"))
+        XCTAssertTrue(DinoAgentServer.isAllowedOrigin("https://localhost"))
+        XCTAssertFalse(DinoAgentServer.isAllowedOrigin("http://localhost\r\nX-Injected: 1"))
+        XCTAssertFalse(DinoAgentServer.isAllowedOrigin("http://localhost.evil.com"))
+        XCTAssertFalse(DinoAgentServer.isAllowedOrigin("ftp://localhost:21"))
+
+        XCTAssertTrue(DinoAgentServer.isSensitivePath("/Users/test/.ssh/id_rsa"))
+        XCTAssertTrue(DinoAgentServer.isSensitivePath("/Users/test/Library/Application Support/dino/agent_vault.json"))
+        XCTAssertTrue(DinoAgentServer.isSensitivePath("/Users/test/.cursor/mcp.json"))
+        XCTAssertFalse(DinoAgentServer.isSensitivePath("/Users/test/Downloads/report.pdf"))
+    }
+
+    func testPlaybookPathJailRejectsTraversal() {
+        XCTAssertNil(AgentPlaybookManager.shared.playbookFileURL(for: "../escape"))
+        XCTAssertNil(AgentPlaybookManager.shared.playbookFileURL(for: "foo/bar"))
+        XCTAssertNil(AgentPlaybookManager.shared.playbookFileURL(for: ".."))
+        XCTAssertNotNil(AgentPlaybookManager.shared.playbookFileURL(for: "safe_playbook"))
+    }
+
+    func testSSEBroadcasterCloseAllDoesNotDeadlock() {
+        let broadcaster = EventStreamBroadcaster()
+        broadcaster.closeAll()
+        XCTAssertEqual(broadcaster.connectionCount, 0)
+    }
+
+    func testResumeOnceGuaranteesSingleSettlement() async {
+        let value = await withCheckedContinuation { (continuation: CheckedContinuation<Int, Never>) in
+            let once = ResumeOnce<Int>(continuation)
+            XCTAssertTrue(once.resume(returning: 42))
+            XCTAssertFalse(once.resume(returning: 99))
+            XCTAssertTrue(once.isSettled)
+        }
+        XCTAssertEqual(value, 42)
+    }
 }

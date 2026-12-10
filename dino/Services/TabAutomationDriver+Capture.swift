@@ -11,22 +11,39 @@ import PDFKit
 extension TabAutomationDriver {
     // MARK: - Screenshot & PDF
 
+    /// Captures a snapshot with a bounded timeout so hung renderers cannot leak continuations or wedge streams.
+    func takeSnapshotWithTimeout(config: WKSnapshotConfiguration, timeoutSeconds: TimeInterval = 5.0) async throws -> NSImage {
+        let (_, webView) = try requireTab()
+        return try await withCheckedThrowingContinuation { continuation in
+            let once = ResumeOnce(continuation)
+            let timerTask = Task {
+                try? await Task.sleep(nanoseconds: UInt64(max(0.1, timeoutSeconds) * 1_000_000_000))
+                once.resume(throwing: NSError(
+                    domain: "DinoAgent",
+                    code: -7,
+                    userInfo: [NSLocalizedDescriptionKey: "Snapshot timed out after \(String(format: "%.1f", timeoutSeconds))s"]
+                ))
+            }
+            webView.takeSnapshot(with: config) { img, err in
+                timerTask.cancel()
+                if let err = err {
+                    once.resume(throwing: err)
+                } else if let img = img {
+                    once.resume(returning: img)
+                } else {
+                    once.resume(throwing: NSError(domain: "DinoAgent", code: -4, userInfo: [NSLocalizedDescriptionKey: "Snapshot returned nil"]))
+                }
+            }
+        }
+    }
+
     /// Captures a crisp screenshot directly from WebKit's in-memory compositing buffer (GPU RAM).
     func captureScreenshot(labeled: Bool = false, elementId: String? = nil, clip: CGRect? = nil, somCrop: Bool = false, fullPage: Bool = false) async throws -> NSImage {
+        let (_, webView) = try requireTab()
         await ensureDinoScriptInjected()
 
         if labeled || (elementId != nil && elementId?.contains("f") == true) {
-            let syncScript = """
-            if (window.__dino && window.__dino.syncSubframes) {
-                return await window.__dino.syncSubframes(250);
-            }
-            return { count: 0 };
-            """
-            await withCheckedContinuation { continuation in
-                webView.callAsyncJavaScript(syncScript, arguments: [:], in: nil, in: .defaultClient) { _ in
-                    continuation.resume()
-                }
-            }
+            await syncSubframesIfNeeded()
         }
 
         var targetRect: CGRect? = clip
@@ -187,17 +204,7 @@ extension TabAutomationDriver {
         }
 
         do {
-            let image = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<NSImage, Error>) in
-                self.webView.takeSnapshot(with: config) { img, err in
-                    if let err = err {
-                        continuation.resume(throwing: err)
-                    } else if let img = img {
-                        continuation.resume(returning: img)
-                    } else {
-                        continuation.resume(throwing: NSError(domain: "DinoAgent", code: -4, userInfo: [NSLocalizedDescriptionKey: "Snapshot returned nil"]))
-                    }
-                }
-            }
+            let image = try await takeSnapshotWithTimeout(config: config, timeoutSeconds: 10.0)
 
             // In displayless sessions (remote SSH, display asleep), WindowServer has no hardware framebuffer,
             // producing a blank/transparent frame. Fall back to WebKit vector PDF layout rendering.
@@ -232,11 +239,25 @@ extension TabAutomationDriver {
         }
     }
 
-    func generatePDF(configuration: WKPDFConfiguration? = nil) async throws -> Data {
+    func generatePDF(configuration: WKPDFConfiguration? = nil, timeoutSeconds: TimeInterval = 15.0) async throws -> Data {
+        let (_, webView) = try requireTab()
         let config = configuration ?? WKPDFConfiguration()
         return try await withCheckedThrowingContinuation { continuation in
-            self.webView.createPDF(configuration: config) { result in
-                continuation.resume(with: result)
+            let once = ResumeOnce(continuation)
+            let timerTask = Task {
+                try? await Task.sleep(nanoseconds: UInt64(max(0.5, timeoutSeconds) * 1_000_000_000))
+                once.resume(throwing: NSError(
+                    domain: "DinoAgent",
+                    code: -8,
+                    userInfo: [NSLocalizedDescriptionKey: "PDF generation timed out after \(String(format: "%.1f", timeoutSeconds))s"]
+                ))
+            }
+            webView.createPDF(configuration: config) { result in
+                timerTask.cancel()
+                switch result {
+                case .success(let data): once.resume(returning: data)
+                case .failure(let err): once.resume(throwing: err)
+                }
             }
         }
     }

@@ -7,7 +7,7 @@
 
 import Foundation
 
-public enum DinoVersion {
+public nonisolated enum DinoVersion {
     public static let appName = "Dino"
     public static let version = "0.67"
     public static let build = "1"

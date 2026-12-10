@@ -176,57 +176,44 @@ extension DinoAgentServer {
                 }
             }
 
-            enum EvalRaceResult {
+            enum EvalRaceResult: @unchecked Sendable {
                 case evaluated(Any?)
                 case dialogAppeared(Tab.PendingDialog)
             }
 
             do {
                 let raceResult: EvalRaceResult = try await withCheckedThrowingContinuation { continuation in
-                    var resumed = false
-                    let lock = NSLock()
+                    let guardOnce = ResumeOnce(continuation)
 
                     activeTab.onDialogAppeared = { pending in
-                        lock.lock()
-                        defer { lock.unlock() }
-                        if !resumed {
-                            resumed = true
+                        if guardOnce.resume(returning: .dialogAppeared(pending)) {
                             activeTab.onDialogAppeared = nil
-                            continuation.resume(returning: .dialogAppeared(pending))
                         }
                     }
 
                     activeTab.webView.callAsyncJavaScript(scriptToRun, arguments: [:], in: nil, in: contentWorld) { result in
-                        lock.lock()
-                        defer { lock.unlock() }
-                        if !resumed {
-                            switch result {
-                            case .success(let val):
-                                resumed = true
-                                activeTab.onDialogAppeared = nil
-                                continuation.resume(returning: .evaluated(val))
-                            case .failure(let error):
-                                let nsErr = error as NSError
-                                let isSyntax = (nsErr.userInfo["WKJavaScriptExceptionMessage"] as? String ?? "").contains("SyntaxError")
-                                if isSyntax && scriptToRun != trimmed {
-                                    activeTab.webView.callAsyncJavaScript(trimmed, arguments: [:], in: nil, in: contentWorld) { retryResult in
-                                        lock.lock()
-                                        defer { lock.unlock() }
-                                        resumed = true
-                                        activeTab.onDialogAppeared = nil
-                                        switch retryResult {
-                                        case .success(let rVal):
-                                            continuation.resume(returning: .evaluated(rVal))
-                                        case .failure(let rErr):
-                                            continuation.resume(throwing: rErr)
-                                        }
+                        switch result {
+                        case .success(let val):
+                            activeTab.onDialogAppeared = nil
+                            guardOnce.resume(returning: .evaluated(val))
+                        case .failure(let error):
+                            let nsErr = error as NSError
+                            let isSyntax = (nsErr.userInfo["WKJavaScriptExceptionMessage"] as? String ?? "").contains("SyntaxError")
+                            if isSyntax && scriptToRun != trimmed {
+                                guard !guardOnce.isSettled else { return }
+                                activeTab.webView.callAsyncJavaScript(trimmed, arguments: [:], in: nil, in: contentWorld) { retryResult in
+                                    activeTab.onDialogAppeared = nil
+                                    switch retryResult {
+                                    case .success(let rVal):
+                                        guardOnce.resume(returning: .evaluated(rVal))
+                                    case .failure(let rErr):
+                                        guardOnce.resume(throwing: rErr)
                                     }
-                                    return
                                 }
-                                resumed = true
-                                activeTab.onDialogAppeared = nil
-                                continuation.resume(throwing: error)
+                                return
                             }
+                            activeTab.onDialogAppeared = nil
+                            guardOnce.resume(throwing: error)
                         }
                     }
                 }

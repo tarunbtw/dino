@@ -90,11 +90,18 @@ final class DinoAgentServer: ObservableObject {
             // Local CLI, curl, Node.js, Python, or MCP servers emit no Origin header
             return true
         }
-        let lower = origin.lowercased()
-        if lower.hasPrefix("chrome-extension://") || lower.hasPrefix("dino://") { return true }
-        guard let url = URL(string: origin),
-              let scheme = url.scheme?.lowercased(), (scheme == "http" || scheme == "https"),
-              let host = url.host?.lowercased() else {
+        if origin.contains("\r") || origin.contains("\n") {
+            return false
+        }
+        guard let components = URLComponents(string: origin),
+              let scheme = components.scheme?.lowercased() else {
+            return false
+        }
+        if scheme == "chrome-extension" || scheme == "dino" {
+            return components.host?.isEmpty == false
+        }
+        guard scheme == "http" || scheme == "https",
+              let host = components.host?.lowercased() else {
             return false
         }
         return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
@@ -125,7 +132,10 @@ final class DinoAgentServer: ObservableObject {
         // 2. Block sensitive user credential and dotfile directories
         let sensitiveDirTokens = [
             "/.ssh", "/.dino", "/.aws", "/.azure", "/.config/gcloud",
-            "/.gnupg", "/.kube", "/library/keychains", "/keychains"
+            "/.gnupg", "/.kube", "/.cursor", "/.codeium",
+            "/library/keychains", "/keychains",
+            "/library/application support/dino",
+            "/library/application support/claude"
         ]
         for p in pathsToCheck {
             if sensitiveDirTokens.contains(where: { p.contains($0) }) {
@@ -138,6 +148,7 @@ final class DinoAgentServer: ObservableObject {
             "passwd", "shadow", "master.passwd", "sudoers",
             "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
             "known_hosts", "authorized_keys",
+            "agent_vault.json", "session.json",
             ".env", ".gitconfig", ".netrc", ".dockercfg"
         ]
         let lastComponent = canonicalURL.lastPathComponent.lowercased()
@@ -356,6 +367,7 @@ final class DinoAgentServer: ObservableObject {
         isRunning = false
         DinoUnixSocketBridge.shared.stop()
         eventBroadcaster.closeAll()
+        DinoCDPSessionManager.shared.closeAllSessions()
 
         listener?.cancel()
         listener = nil
@@ -497,12 +509,20 @@ nonisolated final class EventStreamBroadcaster: @unchecked Sendable {
         }
     }
 
+    var connectionCount: Int {
+        eventLock.lock()
+        defer { eventLock.unlock() }
+        return eventConnections.count
+    }
+
     func closeAll() {
         eventLock.lock()
-        for conn in eventConnections.values {
-            conn.close()
-        }
+        let conns = Array(eventConnections.values)
         eventConnections.removeAll()
         eventLock.unlock()
+
+        for conn in conns {
+            conn.close()
+        }
     }
 }
