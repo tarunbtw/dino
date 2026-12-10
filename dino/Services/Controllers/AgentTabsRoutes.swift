@@ -29,6 +29,55 @@ extension DinoAgentServer {
         }
 
         switch (method, cleanPath) {
+        case ("GET", "/windows"):
+            let coordinator = AppWindowCoordinator.shared
+            let activeId = coordinator.activeWindowId
+            let list: [[String: Any]] = coordinator.allStores.map { winStore in
+                [
+                    "windowId": winStore.windowId.uuidString,
+                    "active": winStore.windowId == activeId,
+                    "tabCount": winStore.tabs.count,
+                    "activeTabId": winStore.activeTabId?.uuidString ?? "",
+                    "activeURL": (winStore.activeTab?.webView.url?.absoluteString ?? winStore.activeTab?.url?.absoluteString) ?? ""
+                ]
+            }
+            sendJSON(connection: connection, object: [
+                "success": true,
+                "windows": list,
+                "count": list.count,
+                "activeWindowId": activeId?.uuidString ?? ""
+            ], origin: origin)
+            return true
+
+        case ("POST", "/windows/new"):
+            let newId = AppWindowCoordinator.shared.requestNewWindow()
+            sendJSON(connection: connection, object: [
+                "success": true,
+                "windowId": newId.uuidString
+            ], origin: origin)
+            return true
+
+        case ("POST", "/windows/focus"):
+            let json = bodyData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            guard let idStr = (json?["windowId"] as? String) ?? queryItem?("windowId"),
+                  let uuid = UUID(uuidString: idStr),
+                  AppWindowCoordinator.shared.focusWindow(id: uuid) else {
+                sendError(connection: connection, status: "404 Not Found", code: "WINDOW_NOT_FOUND", message: "Window not found", origin: origin)
+                return true
+            }
+            sendJSON(connection: connection, object: ["success": true, "windowId": uuid.uuidString], origin: origin)
+            return true
+
+        case ("POST", "/windows/close"):
+            let json = bodyData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let uuid = ((json?["windowId"] as? String) ?? queryItem?("windowId")).flatMap(UUID.init(uuidString:)) ?? AppWindowCoordinator.shared.activeWindowId
+            guard let uuid, AppWindowCoordinator.shared.closeWindow(id: uuid) else {
+                sendError(connection: connection, status: "404 Not Found", code: "WINDOW_NOT_FOUND", message: "Window not found", origin: origin)
+                return true
+            }
+            sendJSON(connection: connection, object: ["success": true, "closedWindowId": uuid.uuidString], origin: origin)
+            return true
+
         case ("GET", "/tabs"), ("GET", "/tab"):
             let hotCount = store.tabs.filter { $0.tier == .hot }.count
             let warmCount = store.tabs.filter { $0.tier == .warm }.count

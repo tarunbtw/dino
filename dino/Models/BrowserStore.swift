@@ -292,6 +292,9 @@ final class BrowserStore: ObservableObject {
     }
 
     /// Suppresses per-tab disk writes during multi-tab startup restore or bulk import.
+    let windowId: UUID
+    private let managedByCoordinator: Bool
+    @Published var windowCornerRadius: CGFloat? = nil
     var isBatchUpdating: Bool = false
     nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
 
@@ -301,9 +304,62 @@ final class BrowserStore: ObservableObject {
         }
     }
 
-    init(headless: Bool? = nil) {
+    func cleanup() {
+        for tab in tabs {
+            tab.cleanup()
+            ExtensionManager.shared.didCloseTab(id: tab.id)
+        }
+        tabs.removeAll()
+        activeTabId = nil
+        ExtensionManager.shared.didCloseWindow(windowId: windowId)
+    }
+
+    init(
+        headless: Bool? = nil,
+        windowId: UUID = UUID(),
+        restoredWindow: StoredWindowSession? = nil,
+        sharedSpaces: [Space]? = nil,
+        managedByCoordinator: Bool = false
+    ) {
+        self.windowId = windowId
+        self.managedByCoordinator = managedByCoordinator
         let isHeadlessMode = headless ?? DinoHeadlessManager.isHeadless
-        if !isHeadlessMode, let session = SessionManager.shared.restoreSession() {
+
+        if let sharedSpaces, !sharedSpaces.isEmpty {
+            self.spaces = sharedSpaces
+        }
+
+        if let restoredWindow {
+            isBatchUpdating = true
+            if let restoredActiveSpace = restoredWindow.activeSpaceId,
+               self.spaces.contains(where: { $0.id == restoredActiveSpace }) {
+                self.activeSpaceId = restoredActiveSpace
+            }
+            self.tabGroups = restoredWindow.groups
+            if !restoredWindow.tabs.isEmpty {
+                var selectedActive = false
+                for (idx, record) in restoredWindow.tabs.enumerated() {
+                    let targetSpace = record.spaceId ?? activeSpaceId
+                    let shouldSelect = (restoredWindow.activeTabIndex == idx) || (!selectedActive && restoredWindow.activeTabIndex == nil && targetSpace == activeSpaceId)
+                    if shouldSelect { selectedActive = true }
+                    let tab = newTab(
+                        url: record.url,
+                        select: shouldSelect,
+                        lazy: !shouldSelect,
+                        spaceId: targetSpace
+                    )
+                    tab.place = record.place
+                    tab.isPinned = (record.place == .basecamp)
+                    tab.groupId = record.groupId
+                    tab.homeURL = record.homeURL
+                }
+                if !selectedActive, let first = tabs.first {
+                    selectTab(id: first.id)
+                }
+            }
+            pruneEmptyGroups()
+            isBatchUpdating = false
+        } else if !managedByCoordinator && !isHeadlessMode, let session = SessionManager.shared.restoreSession() {
             isBatchUpdating = true
             if let restoredSpaces = session.spaces, !restoredSpaces.isEmpty {
                 self.spaces = restoredSpaces
@@ -341,7 +397,7 @@ final class BrowserStore: ObservableObject {
             }
             pruneEmptyGroups()
             isBatchUpdating = false
-        } else if !isHeadlessMode {
+        } else if !managedByCoordinator && !isHeadlessMode {
             isBatchUpdating = true
             let restoredURLs = SessionManager.shared.restore()
             if !restoredURLs.isEmpty {
@@ -368,7 +424,12 @@ final class BrowserStore: ObservableObject {
 
     /// Persists open session tabs, spaces, and groups to disk (excluding background ghost tabs and incognito tabs).
     func persistSession() {
-        guard !isBatchUpdating else { return }
+        guard !isBatchUpdating,
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        if managedByCoordinator {
+            AppWindowCoordinator.shared.persistAllWindows()
+            return
+        }
         let persistentTabs = tabs.filter { !$0.isGhost && !$0.isIncognito }
         SessionManager.shared.save(
             tabs: persistentTabs,

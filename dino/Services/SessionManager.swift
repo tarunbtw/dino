@@ -29,18 +29,35 @@ struct StoredTabRecord: Codable {
     let homeURL: URL?
 }
 
+/// Persisted state for a single browser window.
+struct StoredWindowSession: Codable {
+    let id: UUID
+    let tabs: [StoredTabRecord]
+    let groups: [TabGroup]
+    let activeSpaceId: UUID?
+    let activeTabIndex: Int?
+}
+
 /// Structured session container.
 struct StoredSession: Codable {
     let tabs: [StoredTabRecord]
     let groups: [TabGroup]
     let spaces: [Space]?
     let activeSpaceId: UUID?
+    let windows: [StoredWindowSession]?
 
-    init(tabs: [StoredTabRecord], groups: [TabGroup], spaces: [Space]? = nil, activeSpaceId: UUID? = nil) {
+    init(
+        tabs: [StoredTabRecord],
+        groups: [TabGroup],
+        spaces: [Space]? = nil,
+        activeSpaceId: UUID? = nil,
+        windows: [StoredWindowSession]? = nil
+    ) {
         self.tabs = tabs
         self.groups = groups
         self.spaces = spaces
         self.activeSpaceId = activeSpaceId
+        self.windows = windows
     }
 }
 
@@ -86,6 +103,45 @@ final class SessionManager {
             spaces: spaces.isEmpty ? nil : spaces,
             activeSpaceId: activeSpaceId
         )
+        writeSession(session)
+    }
+
+    /// Saves all open multi-window sessions atomically alongside backwards-compatible primary window fields.
+    func saveWindows(
+        _ windows: [StoredWindowSession],
+        primaryTabs: [Tab],
+        primaryGroups: [TabGroup],
+        spaces: [Space],
+        activeSpaceId: UUID?
+    ) {
+        let primaryRecords = primaryTabs.compactMap { tab -> StoredTabRecord? in
+            guard !tab.isIncognito, let url = tab.url, url.scheme == "http" || url.scheme == "https" else { return nil }
+            return StoredTabRecord(
+                url: url,
+                spaceId: tab.spaceId,
+                place: tab.place,
+                groupId: tab.groupId,
+                homeURL: tab.homeURL
+            )
+        }
+        let hasCustomSpaces = spaces != Space.defaultSpaces && !spaces.isEmpty
+        let hasAnyTabs = windows.contains { !$0.tabs.isEmpty }
+        guard hasAnyTabs || windows.count > 1 || hasCustomSpaces || activeSpaceId != Space.defaultFirstID else {
+            try? FileManager.default.removeItem(at: SessionManager.sessionFileURL)
+            return
+        }
+
+        let session = StoredSession(
+            tabs: primaryRecords,
+            groups: primaryGroups,
+            spaces: spaces.isEmpty ? nil : spaces,
+            activeSpaceId: activeSpaceId,
+            windows: windows
+        )
+        writeSession(session)
+    }
+
+    private func writeSession(_ session: StoredSession) {
         let url = SessionManager.sessionFileURL
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(session) {

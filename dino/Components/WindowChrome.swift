@@ -19,9 +19,16 @@ final class WindowCorners: ObservableObject {
 
 final class DinoMainWindowDelegate: NSObject, NSWindowDelegate {
     static let shared = DinoMainWindowDelegate()
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        sender.orderOut(nil)
-        return false
+        true
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        MainActor.assumeIsolated {
+            AppWindowCoordinator.shared.handleWindowClosed(window)
+        }
     }
 }
 
@@ -84,8 +91,9 @@ struct WindowSetup: NSViewRepresentable {
             hideRealLights()
             readMenuBarHeight()
             readCornerRadius()
+            AppWindowCoordinator.shared.registerWindow(window, for: store.windowId)
             if window.isKeyWindow {
-                ExtensionManager.shared.didFocusWindow()
+                ExtensionManager.shared.didFocusWindow(for: store, nsWindow: window)
             }
 
             DispatchQueue.main.async {
@@ -132,9 +140,11 @@ struct WindowSetup: NSViewRepresentable {
 
             observers.append(NotificationCenter.default.addObserver(
                 forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
-            ) { _ in
+            ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    ExtensionManager.shared.didFocusWindow()
+                    guard let self else { return }
+                    AppWindowCoordinator.shared.didBecomeKey(self.store.windowId)
+                    self.readCornerRadius()
                 }
             })
         }
@@ -154,7 +164,10 @@ struct WindowSetup: NSViewRepresentable {
             else { return }
             let radius = CGFloat(value.doubleValue)
             guard (8...40).contains(radius) else { return }
-            if WindowCorners.shared.radius != radius {
+            if store.windowCornerRadius != radius {
+                store.windowCornerRadius = radius
+            }
+            if window.isKeyWindow, WindowCorners.shared.radius != radius {
                 WindowCorners.shared.radius = radius
             }
         }

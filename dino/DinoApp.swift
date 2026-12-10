@@ -25,10 +25,10 @@ struct DinoApp: App {
     }
 
     var body: some Scene {
-        Window("Dino", id: "main") {
-            if !DinoHeadlessManager.isHeadless {
-                ContentView()
-            }
+        WindowGroup("Dino", id: "browser", for: UUID.self) { $windowId in
+            ContentView(windowId: windowId)
+        } defaultValue: {
+            AppWindowCoordinator.shared.nextLaunchWindowID()
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 780)
@@ -41,7 +41,12 @@ struct DinoApp: App {
             CommandGroup(replacing: .printItem) {
                 // Replaces standard Print and Page Setup so ⌘P belongs directly to browser view and ⇧⌘P belongs to Picture-in-Picture
             }
-            CommandGroup(after: .newItem) {
+            CommandGroup(replacing: .newItem) {
+                Button("New Window") {
+                    AppWindowCoordinator.shared.requestNewWindow()
+                }
+                .keyboardShortcut("n", modifiers: .command)
+
                 Button("Bring Things Over...") {
                     SettingsStore.shared.promptBringThingsOver()
                 }
@@ -53,6 +58,8 @@ struct DinoApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
+
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
             NSApplication.shared.setActivationPolicy(.prohibited)
             return
@@ -78,6 +85,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         Updater.shared.checkIfDue()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -120,17 +131,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 sender.activate(ignoringOtherApps: true)
                 return true
             }
-            let appURL = DinoCLIManager.appBundleURL
-            let config = NSWorkspace.OpenConfiguration()
-            config.arguments = []
-            config.activates = true
-            NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, _ in }
+            if AppWindowCoordinator.shared.windowCount == 0 {
+                _ = AppWindowCoordinator.shared.requestNewWindow()
+            } else {
+                let appURL = DinoCLIManager.appBundleURL
+                let config = NSWorkspace.OpenConfiguration()
+                config.arguments = []
+                config.activates = true
+                NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, _ in }
+            }
         }
         sender.activate(ignoringOtherApps: true)
         return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if !DinoHeadlessManager.isHeadless {
+            AppWindowCoordinator.shared.persistAllWindows()
+        }
         DinoAgentServer.shared.stop()
         DinoCLIManager.cleanupOnExit()
     }

@@ -623,4 +623,38 @@ final class CoreUnitTests: XCTestCase {
         XCTAssertTrue(reloaded.unlock(passphrase: "correct-horse-battery"))
         XCTAssertEqual(reloaded.key(for: .openai), "sk-secret-value-1234")
     }
+
+    func testMultiWindowCoordinatorIsolationAndPersistenceModel() throws {
+        let coord = AppWindowCoordinator.shared
+        let id1 = coord.createWindowID()
+        let id2 = coord.createWindowID()
+        let s1 = coord.store(for: id1)
+        let s2 = coord.store(for: id2)
+        XCTAssertNotIdentical(s1, s2)
+        XCTAssertEqual(s1.windowId, id1)
+        XCTAssertEqual(s2.windowId, id2)
+
+        _ = s1.newTab(url: URL(string: "https://example.com"), select: true)
+        _ = s2.newTab(url: URL(string: "https://apple.com"), select: true)
+        XCTAssertEqual(s1.tabs.count, 1)
+        XCTAssertEqual(s2.tabs.count, 1)
+
+        coord.didBecomeKey(id2)
+        XCTAssertEqual(coord.activeWindowId, id2)
+        XCTAssertIdentical(coord.activeStore, s2)
+        s1.cleanup()
+        s2.cleanup()
+
+        let winSession = StoredWindowSession(
+            id: id1,
+            tabs: [StoredTabRecord(url: URL(string: "https://example.com")!, spaceId: nil, place: .open, groupId: nil, homeURL: nil)],
+            groups: [],
+            activeSpaceId: Space.defaultFirstID,
+            activeTabIndex: 0
+        )
+        let session = StoredSession(tabs: winSession.tabs, groups: [], spaces: Space.defaultSpaces, activeSpaceId: Space.defaultFirstID, windows: [winSession])
+        let decoded = try JSONDecoder().decode(StoredSession.self, from: JSONEncoder().encode(session))
+        XCTAssertEqual(decoded.windows?.count, 1)
+        XCTAssertEqual(decoded.windows?.first?.id, id1)
+    }
 }

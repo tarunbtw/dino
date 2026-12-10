@@ -118,10 +118,26 @@ final class ExtensionManager: NSObject, ObservableObject {
         controller.didFocusWindow(currentWindow)
     }
 
+    func didFocusWindow(for store: BrowserStore?, nsWindow: NSWindow? = nil) {
+        if let store {
+            self.store = store
+        }
+        didFocusWindow()
+    }
+
     func didCloseWindow() {
         guard hasNotifiedOpenWindow else { return }
         hasNotifiedOpenWindow = false
         controller.didCloseWindow(currentWindow)
+    }
+
+    func didCloseWindow(windowId: UUID) {
+        if let next = AppWindowCoordinator.shared.activeStore {
+            self.store = next
+        } else {
+            self.store = nil
+            didCloseWindow()
+        }
     }
 
     // MARK: - Startup & Lifecycle

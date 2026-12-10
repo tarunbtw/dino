@@ -166,7 +166,12 @@ final class DinoAgentServer: ObservableObject {
     /// Secure local authentication token loaded from ~/.dino/agent-token or DINO_TOKEN environment variable.
     let token: String = DinoAgentServer.loadOrCreateAgentToken()
 
-    weak var store: BrowserStore?
+    private weak var explicitStore: BrowserStore?
+
+    var store: BrowserStore? {
+        get { explicitStore ?? AppWindowCoordinator.shared.activeStore }
+        set { explicitStore = newValue }
+    }
 
     private var listener: NWListener?
     nonisolated let serverQueue = DispatchQueue(label: "dino.agent.server", qos: .userInitiated)
@@ -451,17 +456,35 @@ final class DinoAgentServer: ObservableObject {
     }
 
     func resolveTab(id: String?) -> Tab? {
-        let tab: Tab?
+        let storesToSearch: [BrowserStore] = {
+            if let explicitStore { return [explicitStore] }
+            var list: [BrowserStore] = []
+            if let active = AppWindowCoordinator.shared.activeStore { list.append(active) }
+            for s in AppWindowCoordinator.shared.allStores where s !== list.first {
+                list.append(s)
+            }
+            return list
+        }()
+
+        var tab: Tab? = nil
         if let id = id, !id.isEmpty {
             if let uuid = UUID(uuidString: id) {
-                tab = store?.tabs.first(where: { $0.id == uuid })
+                for s in storesToSearch {
+                    if let found = s.tabs.first(where: { $0.id == uuid }) {
+                        tab = found
+                        break
+                    }
+                }
             } else if let idx = Int(id), let tabs = store?.tabs, !tabs.isEmpty {
                 // Consistent 1-based index targeting matching CLI `dino tabs` output
                 tab = (idx >= 1 && idx <= tabs.count) ? tabs[idx - 1] : nil
-            } else if let tabs = store?.tabs {
-                tab = tabs.first(where: { $0.id.uuidString.lowercased().hasPrefix(id.lowercased()) })
             } else {
-                tab = nil
+                for s in storesToSearch {
+                    if let found = s.tabs.first(where: { $0.id.uuidString.lowercased().hasPrefix(id.lowercased()) }) {
+                        tab = found
+                        break
+                    }
+                }
             }
         } else {
             tab = store?.activeTab

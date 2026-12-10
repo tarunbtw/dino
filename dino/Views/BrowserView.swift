@@ -12,9 +12,12 @@ import AppKit
 struct BrowserView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject private var settings = SettingsStore.shared
-    @ObservedObject private var windowCorners = WindowCorners.shared
     @State private var isCommandPaletteVisible: Bool = false
     @State private var isSidebarPeeking: Bool = false
+
+    private var pageRadius: CGFloat {
+        Theme.pageCornerRadius(for: store.windowCornerRadius)
+    }
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -43,14 +46,14 @@ struct BrowserView: View {
                                         store.commitSplitPickWithNewTab(selectAnchor: true)
                                     }
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Theme.pageCornerRadius, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
                             .frame(maxWidth: .infinity)
 
                             ZStack {
-                                RoundedRectangle(cornerRadius: Theme.pageCornerRadius, style: .continuous)
+                                RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
                                     .fill(Theme.page)
                                     .overlay {
-                                        RoundedRectangle(cornerRadius: Theme.pageCornerRadius, style: .continuous)
+                                        RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
                                             .strokeBorder(Theme.activeTabHairline, lineWidth: 0.5)
                                     }
                             }
@@ -61,10 +64,10 @@ struct BrowserView: View {
                             }
                         } else {
                             ZStack {
-                                RoundedRectangle(cornerRadius: Theme.pageCornerRadius, style: .continuous)
+                                RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
                                     .fill(Theme.page)
                                     .overlay {
-                                        RoundedRectangle(cornerRadius: Theme.pageCornerRadius, style: .continuous)
+                                        RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
                                             .strokeBorder(Theme.activeTabHairline, lineWidth: 0.5)
                                     }
                             }
@@ -82,7 +85,7 @@ struct BrowserView: View {
                                         store.commitSplitPickWithNewTab(selectAnchor: true)
                                     }
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Theme.pageCornerRadius, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
                             .frame(maxWidth: .infinity)
                         }
                     }
@@ -106,10 +109,10 @@ struct BrowserView: View {
                     .transition(.opacity)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: Theme.pageCornerRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
             .overlay {
                 if store.activeTab?.isAgentDriving == true {
-                    RoundedRectangle(cornerRadius: Theme.pageCornerRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
                         .strokeBorder(Theme.accent.opacity(0.85), lineWidth: 2.0)
                         .shadow(color: Theme.accent.opacity(0.35), radius: 8)
                         .allowsHitTesting(false)
@@ -295,6 +298,8 @@ struct BrowserView: View {
     @ViewBuilder
     private var keyboardShortcutBridge: some View {
         Group {
+            Button("New Window") { AppWindowCoordinator.shared.requestNewWindow() }.keyboardShortcut("n", modifiers: .command)
+            Button("Close Window") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w", modifiers: [.command, .shift])
             Button("New Tab") { store.openNewTabOmnibox() }.keyboardShortcut("t", modifiers: .command)
             Button("Reopen Closed Tab") { store.reopenLastClosedTab() }.keyboardShortcut("t", modifiers: [.command, .shift])
             Button("New Incognito") { store.newIncognitoTab() }.keyboardShortcut("n", modifiers: [.command, .shift])
