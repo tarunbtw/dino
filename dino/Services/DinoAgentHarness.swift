@@ -20,7 +20,10 @@ enum DinoAgentHarness {
         - new_tab(url: string): Opens a new browser tab with the specified URL and switches focus to it. ALWAYS use this when opening another website while media (e.g. YouTube, music) is playing in the current tab, or for multi-site workflows.
         - click(ref: string): Clicks an interactive element tagged with a reference ID (e.g. 'e1', 'e2'). Do NOT put brackets around the ref ID (use 'e4', not '[e4]').
         - type(ref: string, text: string, pressEnter: boolean): Types text into an input field or search bar. ALWAYS set pressEnter: true when typing into search bars to trigger the search.
+        - press_key(key: string): Dispatches a keyboard key or shortcut chord (e.g. "Enter", "Escape", "Meta+A", "Tab").
+        - hover(ref: string): Moves the pointer over an interactive element to trigger hover menus or tooltips.
         - scroll(direction: "up" | "down", amount: integer): Scrolls the page viewport up or down by pixels (default 400).
+        - wait(seconds: number): Waits up to 10 seconds for asynchronous page content to load or settle.
         - ask_user(question: string): Pauses execution and asks the human user a question (for OTP, 2FA, login, or clarification).
         - complete(summary: string): Marks the task completed and summarizes the final outcome.
 
@@ -50,7 +53,7 @@ enum DinoAgentHarness {
            - Do NOT attempt to navigate, search, or loop.
 
         5. WEB PORTALS, DASHBOARDS & WEB APPS (SIDEBAR & MENU NAVIGATION):
-           When operating on college portals, LMS, AMS, SaaS dashboards, intranets, or web applications (e.g. Linways, Canvas, Jira, GitHub, Blackboard):
+           When operating on portals, LMS, SaaS dashboards, intranets, or web applications (e.g. Canvas, Jira, GitHub, Blackboard, Linear):
            - Specific features and sub-pages (e.g. Attendance, Marks, Grades, Timetable, Profile, Settings, Fees, Exams, Billing, Courses, Reports) reside inside the navigation drawer or sidebar menu.
            - They are almost NEVER in the home page vertical feed.
            - If the requested section or link is not immediately visible, your FIRST step must be to find and click the navigation menu button (e.g. hamburger button '☰', 'Navigation Menu (☰)', 'Menu', or sidebar toggle).

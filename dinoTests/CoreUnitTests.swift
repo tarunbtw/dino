@@ -383,4 +383,67 @@ final class CoreUnitTests: XCTestCase {
         DinoUnixSocketBridge.safeUnlinkSocket(symlinkPath)
         XCTAssertNotEqual(lstat(symlinkPath, &st), 0)
     }
+
+    func testHighStakesWordBoundariesAndPromptSanitization() {
+        XCTAssertFalse(DinoDOMSanitizer.isHighStakesAction(elementText: "Display Settings"))
+        XCTAssertFalse(DinoDOMSanitizer.isHighStakesAction(elementText: "Border Radius"))
+        XCTAssertFalse(DinoDOMSanitizer.isHighStakesAction(elementText: "Reorder items"))
+        XCTAssertTrue(DinoDOMSanitizer.isHighStakesAction(elementText: "Pay $20 Now"))
+        XCTAssertTrue(DinoDOMSanitizer.isHighStakesAction(elementText: "Delete Account"))
+        XCTAssertFalse(DinoAgentHarness.systemPrompt.contains("Linways"))
+    }
+
+    func testBrowserStoreVisibleNavigationAndSpaceSwitching() {
+        let store = BrowserStore(headless: true)
+        let space1 = store.spaces[0].id
+        let space2 = store.spaces[1].id
+
+        let t1 = store.newTab(url: URL(string: "https://example.com/1"), isIncognito: true, select: true)
+        let t2 = store.newTab(url: URL(string: "https://example.com/2"), isIncognito: true, select: false)
+        store.switchSpace(id: space2)
+        let t3 = store.newTab(url: URL(string: "https://example.com/3"), isIncognito: true, select: true)
+
+        XCTAssertEqual(store.activeSpaceId, space2)
+        XCTAssertEqual(store.activeTabId, t3.id)
+
+        store.switchPreviousSpace()
+        XCTAssertEqual(store.activeSpaceId, space1)
+        XCTAssertEqual(store.activeTabId, t1.id)
+
+        store.selectNextTab()
+        XCTAssertEqual(store.activeTabId, t2.id)
+
+        store.selectPreviousTab()
+        XCTAssertEqual(store.activeTabId, t1.id)
+
+        store.closeTab(id: t1.id)
+        XCTAssertEqual(store.activeTabId, t2.id)
+
+        store.closeTab(id: t2.id)
+        store.closeTab(id: t3.id)
+    }
+
+    func testStoredSessionRoundTripWithSpaces() throws {
+        let space = Space(id: UUID(), name: "Research", icon: "book", colorHex: "#8AB4F8")
+        let record = StoredTabRecord(
+            url: URL(string: "https://example.com")!,
+            spaceId: space.id,
+            place: .open,
+            groupId: nil,
+            homeURL: nil
+        )
+        let session = StoredSession(tabs: [record], groups: [], spaces: [space], activeSpaceId: space.id)
+        let encoded = try JSONEncoder().encode(session)
+        let decoded = try JSONDecoder().decode(StoredSession.self, from: encoded)
+        XCTAssertEqual(decoded.spaces?.count, 1)
+        XCTAssertEqual(decoded.spaces?.first?.name, "Research")
+        XCTAssertEqual(decoded.activeSpaceId, space.id)
+    }
+
+    func testAgentPauseCancelsAndResumeRequiresPausedState() {
+        let runtime = DinoAgentRuntime.shared
+        runtime.abort()
+        runtime.resume()
+        XCTAssertEqual(runtime.status, .idle)
+    }
 }

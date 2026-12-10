@@ -449,7 +449,7 @@ final class TabAutomationDriver {
                 }
                 do {
                     let resultString = (try await self.callAsyncIsolatedWithTimeout(
-                        "return JSON.stringify(window.__dino.performAction(JSON.parse(actionJson)));",
+                        "return JSON.stringify(await window.__dino.performAction(JSON.parse(actionJson)));",
                         arguments: ["actionJson": actionJSON],
                         timeoutSeconds: 30.0
                     ) as? String) ?? "{}"

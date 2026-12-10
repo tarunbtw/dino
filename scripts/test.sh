@@ -133,6 +133,7 @@ cat \
   "$PROJECT_ROOT/dino/Resources/Scripts/dino-dom-02-tree.js" \
   "$PROJECT_ROOT/dino/Resources/Scripts/dino-dom-03-actions.js" \
   "$PROJECT_ROOT/dino/Resources/Scripts/dino-dom-04-perception.js" | node --check
+node --test "$PROJECT_ROOT/dinoTests/dom_bundle_test.mjs"
 
 echo "==> Validating Homebrew Cask DSL..."
 ruby -c "$PROJECT_ROOT/packaging/homebrew/dino.rb" >/dev/null

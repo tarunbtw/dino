@@ -27,13 +27,23 @@ extension BrowserStore {
         guard spaces.contains(where: { $0.id == id }), activeSpaceId != id else { return }
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             activeSpaceId = id
-            let spaceTabs = tabs.filter { $0.spaceId == id }
-            if let first = spaceTabs.first {
-                activeTabId = first.id
-            } else {
-                activeTabId = nil
-            }
         }
+        let target = tabs.first(where: {
+            $0.spaceId == id && !$0.isGhost && $0.place != .drifted
+        }) ?? visibleTabs.first
+        if let target {
+            selectTab(id: target.id)
+        } else {
+            activeTabId = nil
+            persistSession()
+        }
+    }
+
+    /// Cycles to the previous space (or loops around).
+    func switchPreviousSpace() {
+        guard spaces.count > 1, let currentIndex = spaces.firstIndex(where: { $0.id == activeSpaceId }) else { return }
+        let prevIndex = (currentIndex - 1 + spaces.count) % spaces.count
+        switchSpace(id: spaces[prevIndex].id)
     }
 
     /// Cycles to the next space (or loops around).
@@ -56,22 +66,34 @@ extension BrowserStore {
         let newSpace = Space(id: UUID(), name: finalName, icon: icon, colorHex: colorHex, sharesWithId: sharesWithId)
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             spaces.append(newSpace)
-            switchSpace(id: newSpace.id)
         }
+        switchSpace(id: newSpace.id)
     }
 
     /// Removes a workspace and reparents its tabs to the first space.
     func deleteSpace(id: UUID) {
         guard spaces.count > 1, let idx = spaces.firstIndex(where: { $0.id == id }) else { return }
+        let wasActive = (activeSpaceId == id)
+        let remainingSpaces = spaces.filter { $0.id != id }
+        guard let fallbackId = remainingSpaces.first?.id else { return }
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             spaces.remove(at: idx)
-            let fallbackId = spaces[0].id
             for tab in tabs where tab.spaceId == id {
                 tab.spaceId = fallbackId
             }
-            if activeSpaceId == id {
-                switchSpace(id: fallbackId)
+            for gIdx in tabGroups.indices where tabGroups[gIdx].spaceId == id {
+                tabGroups[gIdx] = TabGroup(
+                    id: tabGroups[gIdx].id,
+                    spaceId: fallbackId,
+                    name: tabGroups[gIdx].name,
+                    isFolded: tabGroups[gIdx].isFolded
+                )
             }
+        }
+        if wasActive {
+            switchSpace(id: fallbackId)
+        } else {
+            persistSession()
         }
     }
 }

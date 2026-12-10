@@ -72,6 +72,7 @@
                                     };
                                     tgt.ifr.contentWindow.postMessage({
                                         type: '__dino_frame_request_scan',
+                                        __nonce: window.__dino_bridge_nonce || '',
                                         frameId: tgt.frameId
                                     }, '*', [ch.port2]);
                                 })(target);
@@ -381,10 +382,19 @@
                 var targetFilter = options.target ? String(options.target).trim() : null;
                 var depthLimit = (options.depth !== undefined && options.depth !== null) ? Number(options.depth) : null;
                 var trackMutations = Boolean(options.track);
+                var isolateState = Boolean(options.isolateState);
+
+                var savedLastResults = isolateState ? this.lastResults : null;
+                var savedElementsBounds = isolateState ? this.elementsBounds : null;
+                var savedLastTracked = isolateState ? this._lastTrackedIds : null;
 
                 if (!this.elements) this.elements = {};
                 if (!this.elementSignatures) this.elementSignatures = {};
-                this.elementsBounds = {};
+                if (!isolateState) {
+                    this.elementsBounds = {};
+                } else if (!this.elementsBounds) {
+                    this.elementsBounds = {};
+                }
                 for (var oldId in this.elements) {
                     if (!this.isNodeConnected(this.elements[oldId])) {
                         delete this.elements[oldId];
@@ -393,7 +403,6 @@
                 var results = [];
                 var counter = 1;
 
-                if (document.body) { void document.body.offsetHeight; }
                 var vpW = window.innerWidth;
                 var vpH = window.innerHeight;
 
@@ -401,18 +410,12 @@
                 var scopeRoot = document;
                 var resolvedTargetEl = null;
                 if (targetFilter) {
-                    if (this.elements && this.elements[targetFilter] && this.isNodeConnected(this.elements[targetFilter])) {
-                        resolvedTargetEl = this.elements[targetFilter];
-                    } else {
-                        try {
-                            resolvedTargetEl = (this.findInTree ? this.findInTree(document, targetFilter) : null) || document.querySelector(targetFilter);
-                        } catch(e) {}
-                    }
+                    resolvedTargetEl = resolveLiveElement(this, targetFilter);
                     if (resolvedTargetEl) {
                         scopeRoot = resolvedTargetEl;
                     } else {
-                        var notFoundOrigin = window.location.href || '';
-                        var notFoundSummary = '<!-- BEGIN UNTRUSTED WEB CONTENT (origin: ' + notFoundOrigin + ') -->\\n[Page: ' + (document.title || 'Untitled') + ' | Target: ' + targetFilter + ' (not found) | URL: ' + notFoundOrigin + ']\\nInteractive Elements (0 of 0):\\n<!-- Target not found in DOM -->\\n<!-- END UNTRUSTED WEB CONTENT -->';
+                        var notFoundOrigin = stripBreakoutTokens(window.location.href || '');
+                        var notFoundSummary = '<!-- BEGIN UNTRUSTED WEB CONTENT (origin: ' + notFoundOrigin + ') -->\n[Page: ' + stripBreakoutTokens(document.title || 'Untitled') + ' | Target: ' + targetFilter + ' (not found) | URL: ' + notFoundOrigin + ']\nInteractive Elements (0 of 0):\n<!-- Target not found in DOM -->\n<!-- END UNTRUSTED WEB CONTENT -->';
                         return {
                             title: document.title || '',
                             url: notFoundOrigin,
@@ -431,31 +434,46 @@
                     }
                 }
 
-                // Relative tree depth calculator
+                // Relative tree depth calculator with WeakMap cache
+                var depthCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
                 function getNodeDepth(node, root) {
                     if (!node || node === root) return 0;
+                    if (depthCache && depthCache.has(node)) return depthCache.get(node);
                     var d = 0;
                     var cur = node;
                     while (cur && cur !== root && cur !== document.documentElement && cur !== document.body) {
                         d++;
                         cur = cur.parentNode || (cur.getRootNode && cur.getRootNode().host);
                     }
+                    if (depthCache) depthCache.set(node, d);
                     return d;
                 }
 
-                // Recursive collector penetrating open Shadow DOM roots and same-origin / srcdoc iframes
+                // Recursive collector penetrating open Shadow DOM roots using O(1) Set dedup
+                var seenNodes = typeof Set !== 'undefined' ? new Set() : null;
+                function addUniqueNode(list, node) {
+                    if (seenNodes) {
+                        if (!seenNodes.has(node)) {
+                            seenNodes.add(node);
+                            list.push(node);
+                        }
+                    } else if (list.indexOf(node) === -1) {
+                        list.push(node);
+                    }
+                }
+
                 function collectNodes(root, list) {
                     if (!root) return;
                     if (root.shadowRoot) {
                         collectNodes(root.shadowRoot, list);
                     }
-                    var selector = 'a, button, input, textarea, select, details, summary, h1, h2, h3, h4, h5, h6, img, li, p, td, th, pre, code, blockquote, canvas, [draggable], [ondragstart], [ondrop], [id*="hit"], [id*="drag"], [id*="drop"], [class*="drag"], [class*="drop"], [class*="dropzone"], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="combobox"], [role="menuitem"], [role="tab"], [role="switch"], [role="option"], [role="heading"], [role="listitem"], [role="status"], [role="alert"], [role="cell"], [tabindex]:not([tabindex="-1"]), [contenteditable="true"], [oncontextmenu], [data-contextmenu], [data-context-menu], [contextmenu], [aria-haspopup="menu"], [onclick], [data-toggle], [data-action], [data-target], [data-pages], [class*="sidebar"], [class*="hamburger"], [class*="nav-toggle"], [class*="menu-toggle"], [class*="navbar-toggler"], iframe';
+                    var selector = INTERACTIVE_SELECTOR + ', iframe';
                     try {
                         var found = root.querySelectorAll(selector);
                         for (var i = 0; i < found.length; i++) {
                             var fn = found[i];
                             if (depthLimit !== null && getNodeDepth(fn, scopeRoot) > depthLimit) continue;
-                            if (list.indexOf(fn) === -1) list.push(fn);
+                            addUniqueNode(list, fn);
                         }
                         var all = root.querySelectorAll('*');
                         for (var j = 0; j < all.length; j++) {
@@ -464,7 +482,7 @@
                             if (n.shadowRoot) {
                                 collectNodes(n.shadowRoot, list);
                             } else if (n.tagName === 'CANVAS' || n.draggable === true || n.id === 'hit' || (n.id && (n.id.indexOf('hit') !== -1 || n.id.indexOf('drag') !== -1 || n.id.indexOf('drop') !== -1)) || isMeaningfulTextLeaf(n) || isDropzone(n)) {
-                                if (list.indexOf(n) === -1) list.push(n);
+                                addUniqueNode(list, n);
                             }
                         }
                     } catch(e) {}
@@ -665,7 +683,7 @@
                             if (el.getAttribute('aria-label')) return el.getAttribute('aria-label').trim();
                             if (el.placeholder) return el.placeholder.trim();
                             if (el.id) {
-                                var pwL = document.querySelector('label[for="' + el.id + '"]');
+                                var pwL = document.querySelector('label[for="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.id) : el.id) + '"]');
                                 if (pwL) return (pwL.innerText || pwL.textContent || '').trim();
                             }
                             return '';
@@ -676,11 +694,19 @@
                         }
                         var labelledBy = el.getAttribute('aria-labelledby');
                         if (labelledBy) {
-                            var ref = document.getElementById(labelledBy);
-                            if (ref) return (ref.innerText || ref.textContent || '').trim();
+                            var lblIds = labelledBy.trim().split(/\s+/);
+                            var lblParts = [];
+                            for (var li = 0; li < lblIds.length; li++) {
+                                var ref = lblIds[li] ? document.getElementById(lblIds[li]) : null;
+                                if (ref) {
+                                    var rt = (ref.innerText || ref.textContent || '').trim();
+                                    if (rt) lblParts.push(rt);
+                                }
+                            }
+                            if (lblParts.length > 0) return lblParts.join(' ');
                         }
                         if (el.id && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
-                            var l = document.querySelector('label[for="' + el.id + '"]');
+                            var l = document.querySelector('label[for="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.id) : el.id) + '"]');
                             if (l) return (l.innerText || l.textContent || '').trim();
                         }
                         var parentLabel = el.closest('label');
@@ -729,7 +755,7 @@
                         if (!item) return null;
                         var r = item.querySelector('.rank, [class*="rank"], [class*="index"]');
                         if (r) {
-                            var num = (r.innerText || r.textContent || '').replace(/\\D/g, '');
+                            var num = (r.innerText || r.textContent || '').replace(/\D/g, '');
                             if (num) return num;
                         }
                         if (item.tagName === 'LI' && item.parentElement && item.parentElement.tagName === 'OL') {
@@ -742,9 +768,8 @@
 
                 var allInteractive = [];
                 if (scopeRoot !== document) {
-                    var rootSel = 'a, button, input, textarea, select, details, summary, h1, h2, h3, h4, h5, h6, img, li, p, td, th, pre, code, blockquote, canvas, [draggable], [ondragstart], [ondrop], [id*="hit"], [id*="drag"], [id*="drop"], [class*="drag"], [class*="drop"], [class*="dropzone"], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="combobox"], [role="menuitem"], [role="tab"], [role="switch"], [role="option"], [role="heading"], [role="listitem"], [role="status"], [role="alert"], [role="cell"], [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
-                    if (scopeRoot.matches && (scopeRoot.matches(rootSel) || isMeaningfulTextLeaf(scopeRoot) || isDropzone(scopeRoot))) {
-                        allInteractive.push(scopeRoot);
+                    if (scopeRoot.matches && (scopeRoot.matches(INTERACTIVE_SELECTOR) || isMeaningfulTextLeaf(scopeRoot) || isDropzone(scopeRoot))) {
+                        addUniqueNode(allInteractive, scopeRoot);
                     }
                 }
                 collectNodes(scopeRoot, allInteractive);
@@ -797,7 +822,7 @@
                     var isTextNode = (tag === 'li' || tag === 'p' || tag === 'td' || tag === 'th' || tag === 'blockquote' || tag === 'pre' || tag === 'code' || tag === 'article' || role === 'listitem' || role === 'status' || role === 'alert' || role === 'cell' || role === 'text' || role === 'paragraph' || isMeaningfulTextLeaf(el));
                     var maxLabelLen = isTextNode ? 600 : 120;
 
-                    var text = getAccessibleLabel(el).replace(/\\s+/g, ' ').substring(0, maxLabelLen);
+                    var text = stripBreakoutTokens(getAccessibleLabel(el).replace(/\s+/g, ' ')).substring(0, maxLabelLen);
                     if (isSensitiveValue(text)) {
                         text = '[REDACTED]';
                     }
@@ -809,13 +834,12 @@
                         if (isSensitive) {
                             if (el.value) val = '[REDACTED]';
                         } else if (el.value !== undefined && el.value !== '') {
-                            val = String(el.value).substring(0, 50);
+                            val = stripBreakoutTokens(String(el.value)).substring(0, 50);
                         }
                     }
 
                     var isHeading = (role === 'heading' || tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6');
                     var isImg = (role === 'img' || tag === 'img');
-                    var isTextNode = (tag === 'li' || tag === 'p' || tag === 'td' || tag === 'th' || role === 'listitem' || role === 'status' || role === 'alert' || role === 'cell' || role === 'text' || role === 'paragraph' || isMeaningfulTextLeaf(el));
 
                     // Filter out meaningless whitespace links or empty non-interactive anchors
                     var hasActionableAffordance = Boolean(
@@ -906,7 +930,7 @@
                         } catch(e) {}
                     }
 
-                    var cls = (el.className && typeof el.className === 'string') ? el.className.trim().split(/\\s+/).slice(0, 2).join('.') : null;
+                    var cls = (el.className && typeof el.className === 'string') ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : null;
                     var itemRank = getItemRank(el);
 
                     var disabled = Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true');
@@ -999,7 +1023,7 @@
                     ifr.setAttribute('data-dino-frame', frameId);
 
                     try {
-                        ifr.contentWindow.postMessage({ type: '__dino_frame_request_scan', frameId: frameId }, '*');
+                        ifr.contentWindow.postMessage({ type: '__dino_frame_request_scan', __nonce: window.__dino_bridge_nonce || '', frameId: frameId }, '*');
                     } catch(err) {}
 
                     var frameData = window.__dino_frames && window.__dino_frames[frameId];
@@ -1019,13 +1043,19 @@
                                     var sid = se.getAttribute('data-dino-id') || ('e' + (si + 1));
                                     se.setAttribute('data-dino-id', sid);
                                     var sTag = se.tagName.toLowerCase();
-                                    var sText = (se.getAttribute('aria-label') || se.placeholder || se.innerText || se.textContent || '').trim().replace(/\\s+/g, ' ').substring(0, 120);
+                                    var sSens = isSensitiveField(se) || isSensitiveValue(se.value);
+                                    var sRawText = sSens
+                                        ? (se.getAttribute('aria-label') || se.placeholder || '')
+                                        : (se.getAttribute('aria-label') || se.placeholder || se.innerText || se.textContent || '');
+                                    var sText = stripBreakoutTokens(String(sRawText)).trim().replace(/\s+/g, ' ').substring(0, 120);
+                                    if (isSensitiveValue(sText)) sText = '[REDACTED]';
+                                    var sVal = sSens ? (se.value ? '[REDACTED]' : null) : ((se.value !== undefined && se.value !== '') ? stripBreakoutTokens(String(se.value)).substring(0, 50) : null);
                                     subEls.push({
                                         id: sid,
                                         tag: sTag,
                                         role: se.getAttribute('role') || sTag,
                                         text: sText,
-                                        value: se.value || null,
+                                        value: sVal,
                                         type: se.type || null,
                                         bounds: {
                                             x: Math.round(sRect.left),
@@ -1119,8 +1149,7 @@
                     if (rItem && rItem.id && rItem.bounds) {
                         var rTag = (rItem.tag || '').toLowerCase();
                         var rType = (rItem.type || 'text').toLowerCase();
-                        var nonText = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color', 'hidden'];
-                        var rEditable = (rTag === 'textarea' || (rTag === 'input' && nonText.indexOf(rType) === -1)) && !rItem.readOnly && !rItem.disabled;
+                        var rEditable = (rTag === 'textarea' || (rTag === 'input' && !NON_TEXT_INPUT_TYPES[rType])) && !rItem.readOnly && !rItem.disabled;
                         if (this.elements && this.elements[rItem.id]) {
                             rEditable = isTextEditable(this.elements[rItem.id]);
                         }
@@ -1171,8 +1200,7 @@
                             if (r === 'textbox' || r === 'searchbox') return true;
                             if (tg === 'textarea') return true;
                             if (tg === 'input') {
-                                var nonText = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color', 'hidden'];
-                                if (tp && nonText.indexOf(tp) !== -1) return false;
+                                if (tp && NON_TEXT_INPUT_TYPES[tp]) return false;
                                 return true;
                             }
                             return false;
@@ -1217,7 +1245,9 @@
                         if (!curTrackedIds[prevKey]) removedCount++;
                     }
                 }
-                this._lastTrackedIds = curTrackedIds;
+                if (!isolateState) {
+                    this._lastTrackedIds = curTrackedIds;
+                }
 
                 var trackedInfo = null;
                 if (trackMutations) {
@@ -1229,15 +1259,18 @@
                 }
 
                 // Build compact markdown semantic summary for LLM prompt ingestion
-                var headerParts = ['Page: ' + (document.title || 'Untitled')];
+                var safeTitle = stripBreakoutTokens(document.title || 'Untitled');
+                var safeDisplayUrl = stripBreakoutTokens(displayUrl);
+                var headerParts = ['Page: ' + safeTitle];
                 if (targetFilter && resolvedTargetEl) headerParts.push('Target: ' + targetFilter);
                 if (depthLimit !== null) headerParts.push('MaxDepth: ' + depthLimit);
                 if (trackedInfo) headerParts.push('Tracked: +' + trackedInfo.added + ' -' + trackedInfo.removed);
-                headerParts.push('URL: ' + displayUrl);
+                headerParts.push('URL: ' + safeDisplayUrl);
 
+                var hasMoreBeyondLimit = (limit >= 0 && offset + limit < totalCount);
                 var summaryLines = [
                     '[' + headerParts.join(' | ') + ']',
-                    'Interactive Elements (' + pagedItems.length + ' of ' + totalCount + (totalCount > limit ? ' | pass limit/offset for more' : '') + '):'
+                    'Interactive Elements (' + pagedItems.length + ' of ' + totalCount + (hasMoreBeyondLimit ? ' | pass limit/offset for more' : '') + '):'
                 ];
 
                 var includeCoords = Boolean(options.coords || options.includeCoords);
@@ -1284,14 +1317,21 @@
                     summaryLines.push(desc);
                 }
 
-                if (offset + limit < totalCount) {
+                if (hasMoreBeyondLimit) {
                     summaryLines.push('[... and ' + (totalCount - (offset + limit)) + ' more elements. Use offset=' + (offset + limit) + ']');
                 }
 
-                var bodyText = summaryLines.join('\\n');
-                var fullSummary = '<!-- BEGIN UNTRUSTED WEB CONTENT (origin: ' + displayUrl + ') -->\\n' + bodyText + '\\n<!-- END UNTRUSTED WEB CONTENT -->';
+                var bodyText = summaryLines.join('\n');
+                var fullSummary = '<!-- BEGIN UNTRUSTED WEB CONTENT (origin: ' + safeDisplayUrl + ') -->\n' + bodyText + '\n<!-- END UNTRUSTED WEB CONTENT -->';
                 var tokenEst = Math.round(fullSummary.length / 4);
-                this.lastResults = results;
+                if (isolateState) {
+                    this.lastResults = savedLastResults;
+                    this.elementsBounds = savedElementsBounds;
+                    this._lastTrackedIds = savedLastTracked;
+                    window.__dino_elements_bounds = savedElementsBounds;
+                } else {
+                    this.lastResults = results;
+                }
 
                 return {
                     title: document.title || '',
@@ -1350,7 +1390,7 @@
                 var name = (sig && sig.name) || (oldEl && oldEl.getAttribute && oldEl.getAttribute('name')) || null;
                 var testId = (sig && sig.testId) || (oldEl && oldEl.getAttribute && oldEl.getAttribute('data-testid')) || null;
                 var ariaLabel = (sig && sig.ariaLabel) || (oldEl && oldEl.getAttribute && oldEl.getAttribute('aria-label')) || null;
-                var text = (sig && sig.text) || (oldEl && (oldEl.innerText || oldEl.textContent || '').trim().replace(/\\s+/g, ' ')) || null;
+                var text = (sig && sig.text) || (oldEl && (oldEl.innerText || oldEl.textContent || '').trim().replace(/\s+/g, ' ')) || null;
                 var placeholder = (sig && sig.placeholder) || (oldEl && oldEl.placeholder) || null;
                 var type = (sig && sig.type) || (oldEl && oldEl.getAttribute && oldEl.getAttribute('type')) || null;
                 var role = (sig && sig.role) || (oldEl && oldEl.getAttribute && oldEl.getAttribute('role')) || null;
@@ -1365,8 +1405,7 @@
                     var isSigEditable = (tag === 'input' || tag === 'textarea' || (sig && sig.isContentEditable));
                     if (!isSigEditable) return null;
                     if (tag === 'input' && type) {
-                        var nonText = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color', 'hidden'];
-                        if (nonText.indexOf(type.toLowerCase()) !== -1) return null;
+                        if (NON_TEXT_INPUT_TYPES[type.toLowerCase()]) return null;
                     }
                 }
                 if (requiresSelect && tag && tag !== 'select') {
@@ -1459,7 +1498,7 @@
                     if (placeholder && c.placeholder === placeholder) score += 25;
                     if (ariaLabel && c.getAttribute('aria-label') === ariaLabel) score += 30;
 
-                    var cText = (c.innerText || c.textContent || '').trim().replace(/\\s+/g, ' ');
+                    var cText = (c.innerText || c.textContent || '').trim().replace(/\s+/g, ' ');
                     if (text && cText === text) {
                         score += 40;
                     } else if (text && cText && (cText.indexOf(text) !== -1 || text.indexOf(cText) !== -1)) {

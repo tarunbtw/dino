@@ -290,30 +290,70 @@ final class BrowserStore: ObservableObject {
         tabs.filter { $0.isGhost }
     }
 
+    /// Suppresses per-tab disk writes during multi-tab startup restore or bulk import.
+    var isBatchUpdating: Bool = false
+    nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
+
+    deinit {
+        if let themeObserver {
+            NotificationCenter.default.removeObserver(themeObserver)
+        }
+    }
+
     init(headless: Bool? = nil) {
         let isHeadlessMode = headless ?? DinoHeadlessManager.isHeadless
-        if let session = isHeadlessMode ? nil : SessionManager.shared.restoreSession(), !session.tabs.isEmpty {
-            self.tabGroups = session.groups
-            for (idx, record) in session.tabs.enumerated() {
-                let tab = newTab(url: record.url, select: idx == 0, lazy: idx != 0)
-                tab.spaceId = record.spaceId
-                tab.place = record.place
-                tab.isPinned = (record.place == .basecamp)
-                tab.groupId = record.groupId
-                tab.homeURL = record.homeURL
+        if !isHeadlessMode, let session = SessionManager.shared.restoreSession() {
+            isBatchUpdating = true
+            if let restoredSpaces = session.spaces, !restoredSpaces.isEmpty {
+                self.spaces = restoredSpaces
             }
-        } else {
-            let restoredURLs = isHeadlessMode ? [] : SessionManager.shared.restore()
+            if let restoredActiveSpace = session.activeSpaceId,
+               self.spaces.contains(where: { $0.id == restoredActiveSpace }) {
+                self.activeSpaceId = restoredActiveSpace
+            }
+            self.tabGroups = session.groups
+            if !session.tabs.isEmpty {
+                var selectedActive = false
+                for record in session.tabs {
+                    let targetSpace = record.spaceId ?? activeSpaceId
+                    let shouldSelect = !selectedActive && targetSpace == activeSpaceId
+                    if shouldSelect { selectedActive = true }
+                    let tab = newTab(
+                        url: record.url,
+                        select: shouldSelect,
+                        lazy: !shouldSelect,
+                        spaceId: targetSpace
+                    )
+                    tab.place = record.place
+                    tab.isPinned = (record.place == .basecamp)
+                    tab.groupId = record.groupId
+                    tab.homeURL = record.homeURL
+                }
+                if !selectedActive, let first = tabs.first {
+                    selectTab(id: first.id)
+                }
+            } else {
+                let restoredURLs = SessionManager.shared.restore()
+                for (idx, url) in restoredURLs.enumerated() {
+                    _ = newTab(url: url, select: idx == 0, lazy: idx != 0)
+                }
+            }
+            pruneEmptyGroups()
+            isBatchUpdating = false
+        } else if !isHeadlessMode {
+            isBatchUpdating = true
+            let restoredURLs = SessionManager.shared.restore()
             if !restoredURLs.isEmpty {
                 for (idx, url) in restoredURLs.enumerated() {
                     _ = newTab(url: url, select: idx == 0, lazy: idx != 0)
                 }
             }
             pruneEmptyGroups()
+            isBatchUpdating = false
         }
         ExtensionManager.shared.start(with: self)
 
-        NotificationCenter.default.addObserver(
+        themeObserver = NotificationCenter.default.addObserver(
             forName: .dinoThemeDidChange,
             object: nil,
             queue: .main
@@ -325,42 +365,23 @@ final class BrowserStore: ObservableObject {
         }
     }
 
-    /// Persists open session tabs to disk (excluding background ghost tabs and incognito tabs).
+    /// Persists open session tabs, spaces, and groups to disk (excluding background ghost tabs and incognito tabs).
     func persistSession() {
+        guard !isBatchUpdating else { return }
         let persistentTabs = tabs.filter { !$0.isGhost && !$0.isIncognito }
-        SessionManager.shared.save(tabs: persistentTabs, groups: tabGroups, activeTabId: activeTabId)
+        SessionManager.shared.save(
+            tabs: persistentTabs,
+            groups: tabGroups,
+            spaces: spaces,
+            activeSpaceId: activeSpaceId,
+            activeTabId: activeTabId
+        )
     }
 
-    /// Creates and appends a new tab.
-    @discardableResult
-    func newTab(url: URL? = nil, configuration: WKWebViewConfiguration? = nil, isIncognito: Bool = false, isGhost: Bool = false, select: Bool = true, lazy: Bool = false) -> Tab {
-        // Prevent opening duplicate empty blank tabs (non-ghost only):
-        // If requesting a blank new tab (url == nil) and a blank tab already exists, select it instead of duplicating.
-        if url == nil && configuration == nil && !isGhost {
-            if let active = activeTab, active.isBlank && active.isIncognito == isIncognito && !active.isGhost {
-                return active
-            } else if let existingBlank = tabs.first(where: { $0.isBlank && $0.isIncognito == isIncognito && !$0.isGhost }) {
-                if select {
-                    selectTab(id: existingBlank.id)
-                }
-                return existingBlank
-            }
-        }
-
-        // Prevent opening duplicate settings tabs: switch to existing settings tab if present
-        if let targetURL = url, targetURL.scheme == "dino", targetURL.host == "settings", !isGhost {
-            if let existingSettings = tabs.first(where: { $0.isInternalPage && !$0.isGhost }) {
-                if select {
-                    selectTab(id: existingSettings.id)
-                }
-                return existingSettings
-            }
-        }
-
-        let tab = Tab(initialURL: url, configuration: configuration, isIncognito: isIncognito, isGhost: isGhost, lazy: lazy)
-        tab.spaceId = activeSpaceId
+    /// Wires callbacks, registers extension lifecycle, and optionally appends/selects a tab.
+    func attachTab(_ tab: Tab, select: Bool = true, append: Bool = true) {
         wireTabCallbacks(tab)
-        
+
         tab.onOpenURLInNewTab = { [weak self, weak tab] targetURL in
             guard let self else { return }
             let isIncog = (tab?.wantsNextNewTabIncognito == true) || (tab?.isIncognito ?? false)
@@ -420,21 +441,63 @@ final class BrowserStore: ObservableObject {
                 self.activeTabId = id
             }
         }
-        
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-            tabs.append(tab)
-            if select && !isGhost {
-                activeTabId = tab.id
+
+        if append && !tabs.contains(where: { $0.id == tab.id }) {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                tabs.append(tab)
+                if select && !tab.isGhost {
+                    activeTabId = tab.id
+                }
             }
+        } else if select && !tab.isGhost {
+            activeTabId = tab.id
         }
-        
+
         ExtensionManager.shared.didOpenTab(tab)
         if select {
             ExtensionManager.shared.didActivateTab(tab)
         }
         enforceMemoryGovernor()
         persistSession()
-        
+    }
+
+    /// Creates and appends a new tab.
+    @discardableResult
+    func newTab(
+        url: URL? = nil,
+        configuration: WKWebViewConfiguration? = nil,
+        isIncognito: Bool = false,
+        isGhost: Bool = false,
+        select: Bool = true,
+        lazy: Bool = false,
+        spaceId: UUID? = nil
+    ) -> Tab {
+        // Prevent opening duplicate empty blank tabs (non-ghost only):
+        // If requesting a blank new tab (url == nil) and a blank tab already exists, select it instead of duplicating.
+        if url == nil && configuration == nil && !isGhost {
+            if let active = activeTab, active.isBlank && active.isIncognito == isIncognito && !active.isGhost {
+                return active
+            } else if let existingBlank = tabs.first(where: { $0.isBlank && $0.isIncognito == isIncognito && !$0.isGhost }) {
+                if select {
+                    selectTab(id: existingBlank.id)
+                }
+                return existingBlank
+            }
+        }
+
+        // Prevent opening duplicate settings tabs: switch to existing settings tab if present
+        if let targetURL = url, targetURL.scheme == "dino", targetURL.host == "settings", !isGhost {
+            if let existingSettings = tabs.first(where: { $0.isInternalPage && !$0.isGhost }) {
+                if select {
+                    selectTab(id: existingSettings.id)
+                }
+                return existingSettings
+            }
+        }
+
+        let tab = Tab(initialURL: url, configuration: configuration, isIncognito: isIncognito, isGhost: isGhost, lazy: lazy)
+        tab.spaceId = spaceId ?? activeSpaceId
+        attachTab(tab, select: select, append: true)
         return tab
     }
 
@@ -464,6 +527,7 @@ final class BrowserStore: ObservableObject {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         
         let isClosingActive = (activeTabId == id)
+        let visibleIndex = visibleTabs.firstIndex(where: { $0.id == id })
         let tab = tabs[index]
         AgentPiPManager.shared.landIfTab(id: id)
         if !tab.isGhost && !tab.isIncognito && !tab.isBlank {
@@ -472,6 +536,7 @@ final class BrowserStore: ObservableObject {
                 recentlyClosedTabs.removeLast()
             }
         }
+        tabSnapshots.removeValue(forKey: id)
         tab.cleanup()
         ExtensionManager.shared.didCloseTab(id: id)
 
@@ -482,24 +547,30 @@ final class BrowserStore: ObservableObject {
             nextActiveFromSplit = pair.partner(of: id)
         }
 
+        var nextActiveId: UUID? = nil
         withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
             tabs.remove(at: index)
-            
-            // If the closed tab was active, choose split partner first, else adjacent tab
+
+            // If the closed tab was active, choose split partner first, else adjacent visible tab in this space
             if isClosingActive {
                 if let partnerId = nextActiveFromSplit, tabs.contains(where: { $0.id == partnerId }) {
-                    activeTabId = partnerId
+                    nextActiveId = partnerId
                 } else {
                     let visible = visibleTabs
-                    if visible.isEmpty {
-                        activeTabId = nil
-                    } else {
-                        let nextIndex = min(index, visible.count - 1)
-                        activeTabId = visible[nextIndex].id
+                    if !visible.isEmpty {
+                        let candidateIdx = min(visibleIndex ?? 0, visible.count - 1)
+                        nextActiveId = visible[candidateIdx].id
                     }
                 }
+                activeTabId = nextActiveId
             }
             pruneEmptyGroups()
+        }
+        if let nextId = nextActiveId, let nextTab = tabs.first(where: { $0.id == nextId }) {
+            nextTab.ensureLoaded()
+            nextTab.hydrateToHot()
+            nextTab.lastActiveTime = Date()
+            ExtensionManager.shared.didActivateTab(nextTab)
         }
         persistSession()
     }
@@ -569,7 +640,6 @@ final class BrowserStore: ObservableObject {
                     self.tabSnapshots = self.tabSnapshots.filter { activeIDs.contains($0.key) }
                 }
             }
-            pruneEmptyGroups()
         }
     }
 
@@ -638,21 +708,26 @@ final class BrowserStore: ObservableObject {
         }
     }
 
-    /// Dismisses the floating peek preview.
+    /// Dismisses the floating peek preview and tears down its temporary WebView.
     func closePeek() {
+        let closing = peekTab
         withAnimation(.easeInOut(duration: 0.16)) {
             self.peekTab = nil
             self.peekFromTabId = nil
         }
+        closing?.cleanup()
     }
 
     /// Promotes the peek preview to a full tab or split view pane.
     func keepPeek(beside: Bool = false) {
         guard let page = peekTab else { return }
-        wireTabCallbacks(page)
         let fromId = peekFromTabId
-        closePeek()
-        tabs.append(page)
+        withAnimation(.easeInOut(duration: 0.16)) {
+            self.peekTab = nil
+            self.peekFromTabId = nil
+        }
+        page.spaceId = activeSpaceId
+        attachTab(page, select: !beside, append: true)
         if beside, let fromId = fromId, let fromTab = tabs.first(where: { $0.id == fromId }) {
             splitTab(primaryId: fromTab.id, secondaryId: page.id)
         } else {
@@ -672,22 +747,24 @@ final class BrowserStore: ObservableObject {
         tabs = updated
     }
 
-    /// Selects the previous tab (⌘{ or Ctrl+Shift+Tab)
+    /// Selects the previous visible tab in the active space (⌘{).
     func selectPreviousTab() {
-        guard let currentId = activeTabId, let currentIndex = tabs.firstIndex(where: { $0.id == currentId }) else { return }
-        let prevIndex = (currentIndex - 1 + tabs.count) % tabs.count
-        withAnimation(.easeInOut(duration: 0.18)) {
-            activeTabId = tabs[prevIndex].id
-        }
+        let visible = visibleTabs
+        guard visible.count > 1,
+              let currentId = activeTabId,
+              let currentIndex = visible.firstIndex(where: { $0.id == currentId }) else { return }
+        let prevIndex = (currentIndex - 1 + visible.count) % visible.count
+        selectTab(id: visible[prevIndex].id)
     }
 
-    /// Selects the next tab (⌘} or Ctrl+Tab)
+    /// Selects the next visible tab in the active space (⌘}).
     func selectNextTab() {
-        guard let currentId = activeTabId, let currentIndex = tabs.firstIndex(where: { $0.id == currentId }) else { return }
-        let nextIndex = (currentIndex + 1) % tabs.count
-        withAnimation(.easeInOut(duration: 0.18)) {
-            activeTabId = tabs[nextIndex].id
-        }
+        let visible = visibleTabs
+        guard visible.count > 1,
+              let currentId = activeTabId,
+              let currentIndex = visible.firstIndex(where: { $0.id == currentId }) else { return }
+        let nextIndex = (currentIndex + 1) % visible.count
+        selectTab(id: visible[nextIndex].id)
     }
 
     // MARK: - Navigation convenience forwards

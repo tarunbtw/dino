@@ -605,8 +605,11 @@ extension TabAutomationDriver {
             let pt = targetPoint ?? CGPoint(x: webView.bounds.midX, y: webView.bounds.midY)
             let winPoint = webView.convert(pt, to: nil)
             let screenPoint = webView.window?.convertPoint(toScreen: winPoint) ?? winPoint
-            let primaryScreenH = NSScreen.screens.first?.frame.height ?? webView.window?.screen?.frame.height ?? webView.bounds.height
+            let mainScreenH = CGDisplayBounds(CGMainDisplayID()).height
+            let primaryScreenH = mainScreenH > 0 ? mainScreenH : (NSScreen.screens.first?.frame.maxY ?? webView.bounds.height)
             let cgPos = CGPoint(x: screenPoint.x, y: primaryScreenH - screenPoint.y)
+
+            let beforeOffset = (try? await callAsyncIsolated("return [window.scrollX || 0, window.scrollY || 0];") as? [Double]) ?? [0, 0]
 
             // 1. High-fidelity AppKit scroll dispatched directly to webView
             if let cgScroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(-rawDeltaY), wheel2: Int32(-rawDeltaX), wheel3: 0) {
@@ -616,16 +619,29 @@ extension TabAutomationDriver {
                 }
             }
 
-            // 2. Fallback DOM scroll & in-app virtual cursor tracking in isolated world
+            try? await Task.sleep(nanoseconds: 25_000_000)
+
+            let afterOffset = (try? await callAsyncIsolated("return [window.scrollX || 0, window.scrollY || 0];") as? [Double]) ?? [0, 0]
+            let didNativeScroll = (abs(afterOffset[0] - beforeOffset[0]) > 0.5 || abs(afterOffset[1] - beforeOffset[1]) > 0.5)
+
+            // 2. Fallback DOM scroll only when AppKit responder did not advance scroll offset (e.g. headless mode)
             let jsScroll = """
             try {
-                window.scrollBy(dx, dy);
+                if (needsFallback) {
+                    window.scrollBy(dx, dy);
+                }
                 if (window.__dino && window.__dino.updateVirtualCursor) {
                     window.__dino.updateVirtualCursor(ptX, ptY);
                 }
             } catch(e) {}
             """
-            _ = await tryCallAsyncIsolated(jsScroll, arguments: ["dx": rawDeltaX, "dy": rawDeltaY, "ptX": pt.x, "ptY": pt.y])
+            _ = await tryCallAsyncIsolated(jsScroll, arguments: [
+                "needsFallback": !didNativeScroll,
+                "dx": rawDeltaX,
+                "dy": rawDeltaY,
+                "ptX": pt.x,
+                "ptY": pt.y
+            ])
             try? await Task.sleep(nanoseconds: 20_000_000)
 
             return DinoActionResult(

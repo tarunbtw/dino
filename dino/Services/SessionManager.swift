@@ -33,6 +33,15 @@ struct StoredTabRecord: Codable {
 struct StoredSession: Codable {
     let tabs: [StoredTabRecord]
     let groups: [TabGroup]
+    let spaces: [Space]?
+    let activeSpaceId: UUID?
+
+    init(tabs: [StoredTabRecord], groups: [TabGroup], spaces: [Space]? = nil, activeSpaceId: UUID? = nil) {
+        self.tabs = tabs
+        self.groups = groups
+        self.spaces = spaces
+        self.activeSpaceId = activeSpaceId
+    }
 }
 
 /// Coordinates persisting and restoring open tabs across app launches.
@@ -46,8 +55,14 @@ final class SessionManager {
 
     private init() {}
 
-    /// Saves the current list of open tabs and groups to disk.
-    func save(tabs: [Tab], groups: [TabGroup] = [], activeTabId: UUID?) {
+    /// Saves the current list of open tabs, groups, and spaces to disk.
+    func save(
+        tabs: [Tab],
+        groups: [TabGroup] = [],
+        spaces: [Space] = [],
+        activeSpaceId: UUID? = nil,
+        activeTabId: UUID? = nil
+    ) {
         let records = tabs.compactMap { tab -> StoredTabRecord? in
             guard !tab.isIncognito, let url = tab.url, url.scheme == "http" || url.scheme == "https" else { return nil }
             return StoredTabRecord(
@@ -59,12 +74,18 @@ final class SessionManager {
             )
         }
 
-        guard !records.isEmpty else {
+        let hasCustomSpaces = spaces != Space.defaultSpaces && !spaces.isEmpty
+        guard !records.isEmpty || hasCustomSpaces || activeSpaceId != Space.defaultFirstID else {
             try? FileManager.default.removeItem(at: SessionManager.sessionFileURL)
             return
         }
 
-        let session = StoredSession(tabs: records, groups: groups)
+        let session = StoredSession(
+            tabs: records,
+            groups: groups,
+            spaces: spaces.isEmpty ? nil : spaces,
+            activeSpaceId: activeSpaceId
+        )
         let url = SessionManager.sessionFileURL
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(session) {

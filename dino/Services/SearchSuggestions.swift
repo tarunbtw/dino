@@ -46,10 +46,10 @@ public enum SearchSuggestions {
 
     public static func fetch(_ text: String, engine: String? = nil) async -> [SearchSuggestion] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard mayAsk(about: query),
-              let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+        guard mayAsk(about: query) else {
             return []
         }
+        let encoded = URLParser.encodeQueryComponent(query)
 
         let selected = engine ?? "duckduckgo"
         let endpoint: String

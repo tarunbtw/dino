@@ -192,4 +192,26 @@ final class WebKitIntegrationTests: XCTestCase {
         XCTAssertEqual(DinoAgentServer.shared.resolveTab(id: "1")?.id, store.tabs.first?.id)
         XCTAssertNotNil(DinoAgentServer.shared.extractTabId(queryItem: { _ in nil }, bodyJSON: ["tabId": t2.id.uuidString]))
     }
+
+    func testOfflinePageRendersWithoutEmbeddedGiantBase64Literal() {
+        let html = DinoOfflinePage.html(for: URL(string: "https://offline.example")!)
+        XCTAssertTrue(html.contains("uh oh! your internets broken"))
+        XCTAssertTrue(html.contains("https://offline.example"))
+        XCTAssertTrue(html.contains("data:image/png;base64,"))
+    }
+
+    func testDownloadManagerCancelWakesWaiters() async {
+        let dlItem = DownloadItem(
+            originalURL: URL(string: "https://example.com/file.zip")!,
+            suggestedFilename: "file.zip",
+            manager: DownloadManager.shared
+        )
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            DownloadManager.shared.cancel(item: dlItem)
+        }
+        let result = await DownloadManager.shared.waitForDownload(timeoutMs: 2000, filename: "file.zip")
+        XCTAssertEqual(result["success"] as? Bool, false)
+        XCTAssertEqual(dlItem.state, .cancelled)
+    }
 }

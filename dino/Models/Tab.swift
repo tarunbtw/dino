@@ -132,23 +132,17 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     let actionQueue = TabActionQueue()
     var recentCrashTimestamps: [Date] = []
 
-    // MARK: - Navigation History Stacks
+    // MARK: - Navigation History Stacks (Internal dino:// transitions only)
     private var historyBackStack: [URL?] = []
     private var historyForwardStack: [URL?] = []
 
     func updateNavigationState() {
-        let backAvailable: Bool = {
-            if isInternalPage {
-                return !historyBackStack.isEmpty
-            }
-            return webView.canGoBack || !historyBackStack.isEmpty
-        }()
-        let forwardAvailable: Bool = {
-            if isInternalPage {
-                return !historyForwardStack.isEmpty
-            }
-            return webView.canGoForward || !historyForwardStack.isEmpty
-        }()
+        let backAvailable = isInternalPage
+            ? !historyBackStack.isEmpty
+            : (webView.canGoBack || !historyBackStack.isEmpty)
+        let forwardAvailable = isInternalPage
+            ? !historyForwardStack.isEmpty
+            : (webView.canGoForward || !historyForwardStack.isEmpty)
         if self.canGoBack != backAvailable {
             self.canGoBack = backAvailable
         }
@@ -278,6 +272,7 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         return d
     }
     
+    private let frameBridgeNonce = UUID().uuidString
     var allowNextFileNavigation: Bool = false
     var currentNavigation: WKNavigation? = nil
     var blockedURLPatterns: [String] = []
@@ -482,6 +477,14 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     private func attachContentHandlers(to ucc: WKUserContentController) {
         ContentBlockerService.shared.attach(to: ucc)
 
+        let nonceScript = WKUserScript(
+            source: "window.__dino_bridge_nonce = \"\(frameBridgeNonce)\";",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false,
+            in: .defaultClient
+        )
+        ucc.addUserScript(nonceScript)
+
         ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .page, name: "dinoConsole")
         ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .page, name: "dinoNetwork")
         ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoNetwork")
@@ -569,12 +572,15 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         self.lastNavigationError = nil
 
         let prev = self.url
-        if prev != url {
+        let involvesInternal = (prev?.scheme == "dino" || url.scheme == "dino")
+        if prev != url && involvesInternal {
             if let p = prev {
                 historyBackStack.append(p)
             } else if !isBlank {
                 historyBackStack.append(nil)
             }
+            historyForwardStack.removeAll()
+        } else if prev != url && !historyForwardStack.isEmpty {
             historyForwardStack.removeAll()
         }
 

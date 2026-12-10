@@ -313,13 +313,8 @@ extension TabAutomationDriver {
         }
         guard !sampleColors.isEmpty else { return true }
 
-        // If all pixels are transparent (alpha < 0.05), frame is blank
+        // If all pixels are transparent (alpha < 0.05), frame is blank (WindowServer has no display session)
         if sampleColors.allSatisfy({ $0.alphaComponent < 0.05 }) {
-            return true
-        }
-
-        // If all pixels are pure solid white (#FFFFFF, typical of WindowServer without display session), frame is blank
-        if sampleColors.allSatisfy({ $0.redComponent > 0.99 && $0.greenComponent > 0.99 && $0.blueComponent > 0.99 }) {
             return true
         }
 

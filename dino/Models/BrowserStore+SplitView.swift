@@ -148,10 +148,7 @@ extension BrowserStore {
     @discardableResult
     func commitSplitPickWithNewTab(selectAnchor: Bool = false) -> Tab? {
         guard let anchor = splitPickAnchor else { return nil }
-        let newT = Tab(initialURL: nil, isIncognito: anchor.isIncognito)
-        newT.spaceId = activeSpaceId
-        wireTabCallbacks(newT)
-        tabs.append(newT)
+        let newT = newTab(url: nil, isIncognito: anchor.isIncognito, select: false)
         openSplit(newT, beside: anchor, on: splitPickSide.other)
         if selectAnchor {
             selectTab(id: anchor.id)

@@ -1,14 +1,54 @@
     (function() {
         if (window.__dino) return;
 
-        // Parses frame-qualified target ID (e.g. 'f1:e2' or 'e2_f1')
+        var NON_TEXT_INPUT_TYPES = {
+            checkbox: true, radio: true, button: true, submit: true,
+            reset: true, image: true, file: true, range: true, color: true, hidden: true
+        };
+
+        var INTERACTIVE_SELECTOR = 'a, button, input, textarea, select, details, summary, h1, h2, h3, h4, h5, h6, img, li, p, td, th, pre, code, blockquote, canvas, [draggable], [ondragstart], [ondrop], [id*="hit"], [id*="drag"], [id*="drop"], [class*="drag"], [class*="drop"], [class*="dropzone"], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="combobox"], [role="menuitem"], [role="tab"], [role="switch"], [role="option"], [role="heading"], [role="listitem"], [role="status"], [role="alert"], [role="cell"], [tabindex]:not([tabindex="-1"]), [contenteditable="true"], [oncontextmenu], [data-contextmenu], [data-context-menu], [contextmenu], [aria-haspopup="menu"], [onclick], [data-toggle], [data-action], [data-target], [data-pages], [class*="sidebar"], [class*="hamburger"], [class*="nav-toggle"], [class*="menu-toggle"], [class*="navbar-toggler"]';
+
+        function stripBreakoutTokens(str) {
+            if (!str || typeof str !== 'string') return '';
+            return str.replace(/<!--\s*(?:BEGIN|END)\s+UNTRUSTED\s+WEB\s+CONTENT[^>]*-->/gi, '');
+        }
+
+        function resolveLiveElement(dino, id) {
+            if (!id) return null;
+            var rawId = (typeof id === 'string' && id.indexOf('#') === 0) ? id.substring(1) : id;
+            if (dino && dino.elements) {
+                if (dino.elements[id] && (!dino.isNodeConnected || dino.isNodeConnected(dino.elements[id]))) return dino.elements[id];
+                if (dino.elements[rawId] && (!dino.isNodeConnected || dino.isNodeConnected(dino.elements[rawId]))) return dino.elements[rawId];
+            }
+            if (dino && dino.findInTree) {
+                var treeHit = dino.findInTree(document, id);
+                if (treeHit) return treeHit;
+            }
+            try { return document.querySelector(id); } catch(e) {}
+            try { return document.getElementById(rawId); } catch(e) {}
+            return null;
+        }
+
+        function scrollElementIntoViewSafe(el, blockMode) {
+            if (!el) return;
+            try {
+                if (el.ownerDocument && el.ownerDocument !== document && el.ownerDocument.defaultView && el.ownerDocument.defaultView.frameElement) {
+                    el.ownerDocument.defaultView.frameElement.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                }
+            } catch(e) {}
+            if (el.scrollIntoView) {
+                try { el.scrollIntoView({ block: blockMode || 'nearest', inline: 'nearest' }); } catch(e) {}
+            }
+        }
+
+        // Parses frame-qualified target ID (strict 'f<num>:<ref>' pattern)
         function parseFrameTarget(id) {
-            if (!id || typeof id !== 'string' || (id.indexOf(':') === -1 && id.indexOf('_') === -1)) return null;
-            var sep = id.indexOf(':') !== -1 ? ':' : '_';
-            var parts = id.split(sep);
+            if (!id || typeof id !== 'string') return null;
+            var match = id.trim().match(/^(f\d+):([a-z0-9_-]+)$/i);
+            if (!match) return null;
             return {
-                frameId: parts[0].indexOf('f') === 0 ? parts[0] : parts[1],
-                elementId: parts[0].indexOf('f') === 0 ? parts[1] : parts[0]
+                frameId: match[1].toLowerCase(),
+                elementId: match[2]
             };
         }
 
@@ -20,8 +60,7 @@
             if (t === 'textarea') return !node.readOnly && !node.disabled;
             if (t === 'input') {
                 var it = (node.type || 'text').toLowerCase();
-                var nonTextTypes = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color', 'hidden'];
-                if (nonTextTypes.indexOf(it) !== -1) return false;
+                if (NON_TEXT_INPUT_TYPES[it]) return false;
                 return !node.readOnly && !node.disabled;
             }
             return false;
@@ -97,8 +136,8 @@
 
         // Luhn algorithm check for payment cards
         function isLuhnValid(val) {
-            var digits = String(val).replace(/[\\s-]/g, '');
-            if (!/^\\d{13,19}$/.test(digits)) return false;
+            var digits = String(val).replace(/[\s-]/g, '');
+            if (!/^\d{13,19}$/.test(digits)) return false;
             var sum = 0, alt = false;
             for (var i = digits.length - 1; i >= 0; i--) {
                 var n = parseInt(digits.charAt(i), 10);
@@ -117,13 +156,13 @@
             if (val === undefined || val === null) return false;
             var str = String(val).trim();
             if (!str) return false;
-            var digitsOnly = str.replace(/[\\s-]/g, '');
-            if (/^\\d{13,19}$/.test(digitsOnly)) {
-                if (isLuhnValid(digitsOnly) || /^(?:4\\d{12}(?:\\d{3})?|5[1-5]\\d{14}|6(?:011|5\\d{2})\\d{12}|3[47]\\d{13}|3(?:0[0-5]|[68]\\d)\\d{11}|2[2-7]\\d{14})$/.test(digitsOnly)) {
+            var digitsOnly = str.replace(/[\s-]/g, '');
+            if (/^\d{13,19}$/.test(digitsOnly)) {
+                if (isLuhnValid(digitsOnly) || /^(?:4\d{12}(?:\d{3})?|5[1-5]\d{14}|6(?:011|5\d{2})\d{12}|3[47]\d{13}|3(?:0[0-5]|[68]\d)\d{11}|2[2-7]\d{14})$/.test(digitsOnly)) {
                     return true;
                 }
             }
-            if (/^\\d{3}-\\d{2}-\\d{4}$/.test(str)) return true;
+            if (/^\d{3}-\d{2}-\d{4}$/.test(str)) return true;
             return false;
         }
 
@@ -145,7 +184,7 @@
             for (var s = 0; s < sensitive.length; s++) {
                 var kw = sensitive[s];
                 if (kw === 'pin' || kw === 'otp' || kw === 'pass') {
-                    var re = new RegExp('\\\\b' + kw + '\\\\b', 'i');
+                    var re = new RegExp('\\b' + kw + '\\b', 'i');
                     if (re.test(hint)) return true;
                 } else {
                     if (hint.indexOf(kw) !== -1 || rawHint.indexOf(kw) !== -1) return true;
@@ -223,10 +262,7 @@
         // Dispatches full HTML5 Drag and Drop event sequence with DataTransfer
         function dispatchHtml5Drag(targetId, fromX, fromY, toX, toY, optEl, optDest) {
             var dino = (typeof window !== 'undefined' && window.__dino) ? window.__dino : (this || {});
-            var el = optEl || null;
-            if (!el && targetId) {
-                el = (dino.elements && dino.elements[targetId] && dino.isNodeConnected && dino.isNodeConnected(dino.elements[targetId]) ? dino.elements[targetId] : null) || (dino.findInTree ? dino.findInTree(document, targetId) : document.getElementById(targetId));
-            }
+            var el = optEl || resolveLiveElement(dino, targetId);
             if (!el && fromX !== undefined && fromY !== undefined) {
                 el = document.elementFromPoint(fromX, fromY);
             }
@@ -416,15 +452,15 @@
             return { success: true, code: 'SUCCESS', message: 'Dragged ' + (targetId || 'element') + ' to ' + destLabel, elementId: targetId };
         }
 
-        if (!window.__dino_frames) window.__dino_frames = {};
-        if (!window.__dino_frame_listener_attached) {
-            window.__dino_frame_listener_attached = true;
-            window.addEventListener('message', function(e) {
-                if (!e.data || typeof e.data !== 'object') return;
-                if (e.data.type === '__dino_frame_report') {
-                    var iframes = document.querySelectorAll('iframe');
-                    var matchedId = e.data.frameId || null;
-                    if (!matchedId) {
+            if (!window.__dino_frames) window.__dino_frames = {};
+            if (!window.__dino_frame_listener_attached) {
+                window.__dino_frame_listener_attached = true;
+                window.addEventListener('message', function(e) {
+                    if (!e.data || typeof e.data !== 'object') return;
+                    if (e.data.type === '__dino_frame_report') {
+                        if (!window.__dino_bridge_nonce || e.data.__nonce !== window.__dino_bridge_nonce) return;
+                        var iframes = document.querySelectorAll('iframe');
+                        var matchedId = null;
                         for (var i = 0; i < iframes.length; i++) {
                             try {
                                 if (iframes[i].contentWindow === e.source) {
@@ -434,32 +470,17 @@
                                 }
                             } catch(err) {}
                         }
-                    }
-                    if (!matchedId && iframes.length === 1) {
-                        matchedId = iframes[0].getAttribute('data-dino-frame') || 'f1';
-                        iframes[0].setAttribute('data-dino-frame', matchedId);
-                    }
-                    if (!matchedId && e.data.url) {
-                        for (var j = 0; j < iframes.length; j++) {
-                            var src = iframes[j].getAttribute('src') || '';
-                            if (src && (e.data.url.indexOf(src) !== -1 || src.indexOf(e.data.url) !== -1)) {
-                                matchedId = iframes[j].getAttribute('data-dino-frame') || ('f' + (j + 1));
-                                iframes[j].setAttribute('data-dino-frame', matchedId);
-                                break;
-                            }
+                        if (matchedId) {
+                            window.__dino_frames[matchedId] = {
+                                frameId: matchedId,
+                                url: e.data.url,
+                                title: e.data.title,
+                                elements: e.data.elements || [],
+                                source: e.source,
+                                updatedAt: Date.now()
+                            };
                         }
                     }
-                    if (matchedId) {
-                        window.__dino_frames[matchedId] = {
-                            frameId: matchedId,
-                            url: e.data.url,
-                            title: e.data.title,
-                            elements: e.data.elements || [],
-                            source: e.source,
-                            updatedAt: Date.now()
-                        };
-                    }
-                }
-            });
-        }
+                });
+            }
 
