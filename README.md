@@ -31,7 +31,7 @@ Download the latest `Dino-<version>.zip` from [GitHub Releases](https://github.c
 
 ### Build from Source
 
-Requirements: macOS 13.0+ and Xcode 15.0+ (or Command Line Tools).
+Requirements: macOS 15.4+ (Sequoia) and Xcode 16.0+.
 
 ```bash
 git clone https://github.com/tarunbtw/dino.git
@@ -122,9 +122,9 @@ dino.click("e2")
 Press `⌘⇧A` to toggle the in-browser assistant:
 
 - **Floating Docked Card**: Sits in the bottom-right corner without pushing or obscuring the primary web view.
-- **Model Support**: Toggle between Google Gemini, Anthropic Claude, OpenAI, and local Ollama.
+- **Model Support**: Toggle between OpenRouter, Google Gemini, Anthropic Claude, OpenAI, and local Ollama.
 - **Safety Rails**: Automatic Human-In-The-Loop (HITL) gates pause execution for destructive actions (e.g., checkout buttons, credential deletion) and Cloudflare/Turnstile challenges.
-- **Private Key Storage**: API keys are saved to `~/Library/Application Support/dino/agent_vault.json` with user-only permissions (`0600`), encrypted at rest via FileVault. Environment variables (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) are respected automatically.
+- **Private Key Storage**: API keys are saved to `~/Library/Application Support/dino/agent_vault.json` with user-only permissions (`0600`), encrypted at rest via FileVault. Environment variables (`OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) are respected automatically.
 
 ---
 
@@ -134,8 +134,8 @@ When running, Dino exposes local control interfaces for external tools:
 
 | Interface | Address | Protocol | Purpose |
 |---|---|---|---|
-| **HTTP API** | `http://127.0.0.1:9222` | REST / CDP | DevTools protocol (`/json/list`, `/json/version`) and REST automation (`/agent/snapshot`, `/agent/action`, `/agent/eval`) |
-| **UNIX Socket** | `~/.dino/dino.sock` | JSON-RPC | Ultra-low-latency local IPC for CLI and native tools |
+| **HTTP API** | `http://127.0.0.1:9222` | REST / CDP | DevTools protocol (`/json/list`, `/json/version`) and REST automation (`/snapshot`, `/action`, `/evaluate`) |
+| **UNIX Socket** | `~/.dino/dino.sock` | HTTP over Unix Socket | Ultra-low-latency local IPC for CLI and native tools |
 | **MCP** | `stdio` | MCP | Direct integration with Claude Desktop, Cursor, Antigravity, and Codex |
 
 ---
@@ -151,7 +151,7 @@ When running, Dino exposes local control interfaces for external tools:
 | `⌘⇧R` | Toggle Reader View |
 | `⌘S` | Toggle sidebar collapse |
 | `⌥⌘S` | Split tab side-by-side |
-| `⌘1` .. `⌘9` | Switch to space / tab |
+| `⌃1` .. `⌃9` | Switch space |
 | `⌃Tab` | Quick tab switcher |
 
 ---
@@ -163,7 +163,7 @@ When running, Dino exposes local control interfaces for external tools:
 ./scripts/test.sh
 
 # Build & package release distribution
-./scripts/release.sh <patch|minor|major>
+./scripts/release.sh [version]
 ```
 
 ---

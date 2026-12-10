@@ -127,8 +127,8 @@ sed -i '' -E "s/const DINO_VERSION = '[0-9.]+';/const DINO_VERSION = '${NEW_VERS
 sed -i '' -E "s/version = \"[0-9.]+\"/version = \"${SDK_VERSION}\"/g" sdks/python/pyproject.toml
 sed -i '' -E "s/__version__ = \"[0-9.]+\"/__version__ = \"${SDK_VERSION}\"/g" sdks/python/dino_browser/__init__.py
 
-echo "==> Rebuilding TypeScript SDK..."
-(cd "$PROJECT_ROOT/sdks/typescript" && npm run build)
+echo "==> Testing and rebuilding TypeScript SDK..."
+(cd "$PROJECT_ROOT/sdks/typescript" && ([ -d node_modules ] || npm ci --no-audit --no-fund) && npm test)
 
 # 4. Clean & Build Release via Xcode (Zero Warnings & Zero Errors Enforcement)
 echo "==> Cleaning old build artifacts and preparing fresh build directory..."
@@ -260,7 +260,7 @@ cat <<EOF > "$PROJECT_ROOT/appcast.json"
   "url": "https://github.com/tarunbtw/dino/releases/download/v${NEW_VERSION}/Dino-${NEW_VERSION}.zip",
   "sha256": "${SHA256}",
   "notes": "Dino ${NEW_VERSION} release.",
-  "minimumSystemVersion": "13.0"
+  "minimumSystemVersion": "15.4"
 }
 EOF
 

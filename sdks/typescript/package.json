@@ -4,6 +4,13 @@
   "description": "Official TypeScript/JavaScript SDK for Dino - the ultra-light native macOS agentic browser engine",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "require": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
   "bin": {
     "dino": "bin/dino.js",
     "dino-browser": "bin/dino.js"
@@ -37,6 +44,7 @@
   ],
   "license": "MIT",
   "devDependencies": {
-    "@types/node": "^26.6.6"
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
   }
 }

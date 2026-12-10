@@ -1,11 +1,12 @@
 """
-Dino Browser Python SDK (v0.42.0)
+Dino Browser Python SDK
 High-speed native macOS agentic browser driver, token-optimized perception, and Unix domain socket bridge.
 """
 
 import http.client
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -87,6 +88,123 @@ class HITLNamespace:
         return self._client._request("POST", "/hitl/resolve")
 
 
+class CookiesNamespace:
+    def __init__(self, client: "Dino"):
+        self._client = client
+
+    def get(self, domain: Optional[str] = None, all_domains: bool = False, tab_id: Optional[str] = None) -> Dict[str, Any]:
+        params: Dict[str, str] = {}
+        if domain:
+            params["domain"] = domain
+        if all_domains:
+            params["allDomains"] = "true"
+        if tab_id:
+            params["tabId"] = tab_id
+        qs = urllib.parse.urlencode(params)
+        return self._client._request("GET", f"/cookies?{qs}" if qs else "/cookies")
+
+    def set(
+        self,
+        cookies: Union[Dict[str, Any], List[Dict[str, Any]]],
+        domain: Optional[str] = None,
+        tab_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        if isinstance(cookies, list):
+            body: Dict[str, Any] = {"cookies": cookies}
+            if domain:
+                body["domain"] = domain
+        else:
+            body = dict(cookies)
+            if domain and "domain" not in body:
+                body["domain"] = domain
+        if tab_id:
+            body["tabId"] = tab_id
+        return self._client._request("POST", "/cookies", body)
+
+    def clear(self, domain: Optional[str] = None, all_domains: bool = False, tab_id: Optional[str] = None) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"allDomains": all_domains}
+        if domain:
+            body["domain"] = domain
+        if tab_id:
+            body["tabId"] = tab_id
+        return self._client._request("DELETE", "/cookies", body)
+
+
+class StorageNamespace:
+    def __init__(self, client: "Dino"):
+        self._client = client
+
+    def get(self, storage_type: str = "all", redact: bool = True, tab_id: Optional[str] = None) -> Dict[str, Any]:
+        params: Dict[str, str] = {"type": storage_type}
+        if not redact:
+            params["redact"] = "false"
+        if tab_id:
+            params["tabId"] = tab_id
+        qs = urllib.parse.urlencode(params)
+        return self._client._request("GET", f"/storage?{qs}")
+
+    def set(
+        self,
+        key: str,
+        value: str,
+        storage_type: str = "localStorage",
+        tab_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"key": key, "value": value, "type": storage_type}
+        if tab_id:
+            body["tabId"] = tab_id
+        return self._client._request("POST", "/storage", body)
+
+    def clear(self, storage_type: str = "all", key: Optional[str] = None, tab_id: Optional[str] = None) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"type": storage_type}
+        if key:
+            body["key"] = key
+        if tab_id:
+            body["tabId"] = tab_id
+        return self._client._request("DELETE", "/storage", body)
+
+
+class DownloadsNamespace:
+    def __init__(self, client: "Dino"):
+        self._client = client
+
+    def list(self, limit: int = 20) -> Dict[str, Any]:
+        qs = urllib.parse.urlencode({"limit": str(limit)})
+        return self._client._request("GET", f"/downloads?{qs}")
+
+    def last(self) -> Dict[str, Any]:
+        return self._client._request("GET", "/downloads/last")
+
+    def wait(
+        self,
+        timeout_ms: int = 15000,
+        filename: Optional[str] = None,
+        since: Optional[Union[str, float]] = None
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"timeoutMs": timeout_ms}
+        if filename:
+            body["filename"] = filename
+        if since is not None:
+            body["since"] = since
+        return self._client._request("POST", "/downloads/wait", body)
+
+    def delete(self, filename: str) -> Dict[str, Any]:
+        return self._client._request("DELETE", "/downloads", {"filename": filename})
+
+
+class SessionNamespace:
+    def __init__(self, client: "Dino"):
+        self._client = client
+
+    def export(self, tab_id: Optional[str] = None) -> Dict[str, Any]:
+        qs = urllib.parse.urlencode({"tabId": tab_id}) if tab_id else ""
+        return self._client._request("GET", f"/session/export?{qs}" if qs else "/session/export")
+
+    def import_state(self, state: Dict[str, Any], tab_id: Optional[str] = None) -> Dict[str, Any]:
+        qs = urllib.parse.urlencode({"tabId": tab_id}) if tab_id else ""
+        return self._client._request("POST", f"/session/import?{qs}" if qs else "/session/import", state)
+
+
 class Dino:
     """
     Client for interacting with Dino's native Apple Silicon browser engine and Unix socket daemon.
@@ -94,7 +212,7 @@ class Dino:
 
     def __init__(
         self,
-        port: int = 9222,
+        port: Optional[int] = None,
         host: str = "127.0.0.1",
         socket_path: Optional[str] = None,
         token: Optional[str] = None
@@ -102,14 +220,23 @@ class Dino:
         if sys.platform != "darwin":
             sys.stderr.write("Dino is a native Apple Silicon browser engine and runs on macOS.\n")
 
-        self.port = port
+        self.port = port if port is not None else 9222
         self.host = host
-        self.socket_path = socket_path or self._resolve_socket_path()
-        self.token = token or self._load_token()
+        if socket_path is not None:
+            self.socket_path = socket_path or None
+        elif port is not None or host != "127.0.0.1":
+            self.socket_path = None
+        else:
+            self.socket_path = self._resolve_socket_path()
+        self.token = token if token is not None else self._load_token()
 
         self.playbook = PlaybookNamespace(self)
         self.route = RouteNamespace(self)
         self.hitl = HITLNamespace(self)
+        self.cookies = CookiesNamespace(self)
+        self.storage = StorageNamespace(self)
+        self.downloads = DownloadsNamespace(self)
+        self.session = SessionNamespace(self)
 
     @staticmethod
     def _load_token() -> str:
@@ -126,12 +253,45 @@ class Dino:
         return ""
 
     @staticmethod
-    def _resolve_socket_path() -> Optional[str]:
+    def _is_process_alive(pid: Any) -> bool:
+        if not isinstance(pid, int) or pid <= 0:
+            return False
+        try:
+            os.kill(pid, 0)
+            return True
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+
+    @classmethod
+    def _resolve_socket_path(cls, profile: Optional[str] = None) -> Optional[str]:
+        workers_dir = os.path.expanduser("~/.dino/workers")
+        if os.path.exists(workers_dir):
+            try:
+                for entry in os.listdir(workers_dir):
+                    if entry.startswith("worker-") and entry.endswith(".json"):
+                        try:
+                            with open(os.path.join(workers_dir, entry), "r", encoding="utf-8") as f:
+                                data = json.load(f)
+                            if not cls._is_process_alive(data.get("pid")):
+                                continue
+                            sock_path = data.get("socketPath")
+                            if isinstance(sock_path, str) and os.path.exists(sock_path):
+                                if not profile or data.get("profile") == profile:
+                                    return sock_path
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+        if profile:
+            return None
+
         sock = os.path.expanduser("~/.dino/dino.sock")
         if os.path.exists(sock):
             return sock
 
-        workers_dir = os.path.expanduser("~/.dino/workers")
         if os.path.exists(workers_dir):
             try:
                 for entry in os.listdir(workers_dir):
@@ -146,13 +306,13 @@ class Dino:
         env_bin = os.environ.get("DINO_BIN")
         if env_bin and os.path.exists(env_bin):
             return env_bin
-        app_bin = "/Applications/Dino.app/Contents/MacOS/dino"
-        if os.path.exists(app_bin):
-            return app_bin
-        user_bin = os.path.expanduser("~/.dino/bin/dino")
-        if os.path.exists(user_bin):
-            return user_bin
-        import shutil
+        for app_bin in (
+            "/Applications/Dino.app/Contents/MacOS/Dino",
+            "/Applications/Dino.app/Contents/MacOS/dino",
+            os.path.expanduser("~/.dino/bin/dino"),
+        ):
+            if os.path.exists(app_bin):
+                return app_bin
         return shutil.which("dino")
 
     @classmethod
@@ -163,11 +323,22 @@ class Dino:
         if port:
             cmd.extend(["--port", str(port)])
         res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        parsed_port: Optional[int] = port
+        parsed_socket: Optional[str] = None
         for line in res.stdout.splitlines():
-            if "HTTP: http://127.0.0.1:" in line:
-                p = int(line.split(":")[-1].strip())
-                return cls(port=p)
-        return cls(port=port or 9222)
+            stripped = line.strip()
+            if "Socket:" in stripped:
+                candidate = stripped.split("Socket:", 1)[1].strip()
+                if candidate:
+                    parsed_socket = candidate
+            elif "HTTP: http://127.0.0.1:" in stripped:
+                try:
+                    parsed_port = int(stripped.split(":")[-1].strip())
+                except ValueError:
+                    pass
+        if parsed_socket:
+            return cls(port=parsed_port or 9222, socket_path=parsed_socket)
+        return cls(port=parsed_port or 9222)
 
     launch = start_worker
 
@@ -203,6 +374,42 @@ class Dino:
         finally:
             conn.close()
 
+    def _request_bytes(self, endpoint: str, file: Optional[str] = None, timeout: float = 30.0) -> bytes:
+        headers = {}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+
+        conn = self._get_connection(timeout=timeout)
+        try:
+            conn.request("GET", endpoint, headers=headers)
+            resp = conn.getresponse()
+            data = resp.read()
+            if resp.status >= 400:
+                raise RuntimeError(f"Dino HTTP {resp.status}: {data.decode('utf-8', errors='ignore')}")
+            if file:
+                with open(file, "wb") as f:
+                    f.write(data)
+            return data
+        finally:
+            conn.close()
+
+    def _run_action(
+        self,
+        body: Dict[str, Any],
+        wait: Union[bool, Dict[str, Any]] = False,
+        tab_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        res = self._request("POST", "/action", body)
+        if wait:
+            if isinstance(wait, dict):
+                wait_opts = dict(wait)
+                if tab_id and "tab_id" not in wait_opts:
+                    wait_opts["tab_id"] = tab_id
+                self.wait(**wait_opts)
+            else:
+                self.wait(mode="auto", tab_id=tab_id)
+        return res
+
     # --- Status & Tabs ---
 
     def status(self) -> Dict[str, Any]:
@@ -224,47 +431,49 @@ class Dino:
 
     def switch_tab(self, tab_id_or_index: Union[str, int]) -> Dict[str, Any]:
         """Switches the active tab by ID or index."""
-        if isinstance(tab_id_or_index, int):
-            body = {"index": tab_id_or_index}
-        else:
-            body = {"tabId": tab_id_or_index}
+        body: Dict[str, Any] = {"index": tab_id_or_index} if isinstance(tab_id_or_index, int) else {"tabId": tab_id_or_index}
         return self._request("POST", "/tabs/switch", body)
 
     def close_tab(self, tab_id_or_index: Optional[Union[str, int]] = None) -> Dict[str, Any]:
         """Closes a tab by ID or index, or closes the active tab."""
         if isinstance(tab_id_or_index, int):
-            body = {"index": tab_id_or_index}
+            body: Dict[str, Any] = {"index": tab_id_or_index}
         elif tab_id_or_index:
             body = {"tabId": tab_id_or_index}
         else:
             body = {}
         return self._request("POST", "/tabs/close", body)
 
+    def close(self, tab_id_or_index: Optional[Union[str, int]] = None) -> Dict[str, Any]:
+        """Alias for close_tab()."""
+        return self.close_tab(tab_id_or_index)
+
     # --- Navigation ---
 
-    def goto(self, url: str, allow_local_files: bool = False) -> Dict[str, Any]:
+    def goto(self, url: str, allow_local_files: bool = False, tab_id: Optional[str] = None) -> Dict[str, Any]:
         """Navigates active tab to a URL."""
         return self._request("POST", "/navigate", {
             "action": "url",
             "url": url,
-            "allowLocalFiles": allow_local_files
+            "allowLocalFiles": allow_local_files,
+            "tabId": tab_id
         })
 
-    def navigate(self, url: str, allow_local_files: bool = False) -> Dict[str, Any]:
+    def navigate(self, url: str, allow_local_files: bool = False, tab_id: Optional[str] = None) -> Dict[str, Any]:
         """Alias for goto()."""
-        return self.goto(url, allow_local_files=allow_local_files)
+        return self.goto(url, allow_local_files=allow_local_files, tab_id=tab_id)
 
-    def back(self) -> Dict[str, Any]:
+    def back(self, tab_id: Optional[str] = None) -> Dict[str, Any]:
         """Navigates back."""
-        return self._request("POST", "/navigate", {"action": "back"})
+        return self._request("POST", "/navigate", {"action": "back", "tabId": tab_id})
 
-    def forward(self) -> Dict[str, Any]:
+    def forward(self, tab_id: Optional[str] = None) -> Dict[str, Any]:
         """Navigates forward."""
-        return self._request("POST", "/navigate", {"action": "forward"})
+        return self._request("POST", "/navigate", {"action": "forward", "tabId": tab_id})
 
-    def reload(self) -> Dict[str, Any]:
+    def reload(self, tab_id: Optional[str] = None) -> Dict[str, Any]:
         """Reloads active tab."""
-        return self._request("POST", "/navigate", {"action": "reload"})
+        return self._request("POST", "/navigate", {"action": "reload", "tabId": tab_id})
 
     # --- Perception & Inspection ---
 
@@ -274,10 +483,13 @@ class Dino:
         limit: Optional[int] = None,
         offset: Optional[int] = None,
         viewport_only: bool = False,
+        coords: bool = False,
+        include_coords: bool = False,
         target: Optional[str] = None,
         role: Optional[str] = None,
         text: Optional[str] = None,
-        depth: Optional[int] = None
+        depth: Optional[int] = None,
+        tab_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """Captures a token-optimized semantic tree snapshot."""
         params: Dict[str, str] = {"mode": mode}
@@ -287,6 +499,8 @@ class Dino:
             params["offset"] = str(offset)
         if viewport_only:
             params["viewportOnly"] = "true"
+        if coords or include_coords:
+            params["coords"] = "true"
         if target:
             params["target"] = target
         if role:
@@ -295,6 +509,8 @@ class Dino:
             params["text"] = text
         if depth is not None:
             params["depth"] = str(depth)
+        if tab_id:
+            params["tabId"] = tab_id
 
         qs = urllib.parse.urlencode(params)
         return self._request("GET", f"/snapshot?{qs}")
@@ -309,7 +525,8 @@ class Dino:
         role: Optional[str] = None,
         text: Optional[str] = None,
         selector: Optional[str] = None,
-        viewport_only: bool = False
+        viewport_only: bool = False,
+        tab_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """Searches for elements matching criteria without full tree cost."""
         params: Dict[str, str] = {}
@@ -321,29 +538,76 @@ class Dino:
             params["selector"] = selector
         if viewport_only:
             params["viewportOnly"] = "true"
+        if tab_id:
+            params["tabId"] = tab_id
 
         qs = urllib.parse.urlencode(params)
         return self._request("GET", f"/find?{qs}")
 
+    def find_semantic(
+        self,
+        query: str,
+        role: Optional[str] = None,
+        viewport_only: bool = False,
+        tab_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Searches for elements matching a natural-language semantic query."""
+        params: Dict[str, str] = {"query": query}
+        if role:
+            params["role"] = role
+        if viewport_only:
+            params["viewportOnly"] = "true"
+        if tab_id:
+            params["tabId"] = tab_id
+        qs = urllib.parse.urlencode(params)
+        return self._request("GET", f"/find/semantic?{qs}")
+
+    def extract(
+        self,
+        selector: Optional[str] = None,
+        mode: str = "auto",
+        tab_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Extracts structured data (table, jsonld, records, or auto) from the page."""
+        params: Dict[str, str] = {"mode": mode}
+        if selector:
+            params["selector"] = selector
+        if tab_id:
+            params["tabId"] = tab_id
+        qs = urllib.parse.urlencode(params)
+        return self._request("GET", f"/extract?{qs}")
+
     # --- Atomic Actions ---
 
-    def click(self, target: str, native: bool = False, tab_id: Optional[str] = None) -> Dict[str, Any]:
+    def click(
+        self,
+        target: str,
+        native: bool = False,
+        wait: Union[bool, Dict[str, Any]] = False,
+        tab_id: Optional[str] = None
+    ) -> Dict[str, Any]:
         """Clicks an element by ref (e.g. 'e1') or selector."""
-        return self._request("POST", "/action", {
+        return self._run_action({
             "action": "click",
             "target": target,
             "native": native,
             "tabId": tab_id
-        })
+        }, wait=wait, tab_id=tab_id)
 
-    def dblclick(self, target: str, native: bool = False, tab_id: Optional[str] = None) -> Dict[str, Any]:
+    def dblclick(
+        self,
+        target: str,
+        native: bool = False,
+        wait: Union[bool, Dict[str, Any]] = False,
+        tab_id: Optional[str] = None
+    ) -> Dict[str, Any]:
         """Double clicks an element."""
-        return self._request("POST", "/action", {
+        return self._run_action({
             "action": "dblclick",
             "target": target,
             "native": native,
             "tabId": tab_id
-        })
+        }, wait=wait, tab_id=tab_id)
 
     def type(
         self,
@@ -352,10 +616,11 @@ class Dino:
         submit: bool = False,
         clear: bool = False,
         native: bool = False,
+        wait: Union[bool, Dict[str, Any]] = False,
         tab_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """Types text into an element."""
-        return self._request("POST", "/action", {
+        return self._run_action({
             "action": "type",
             "target": target,
             "text": text,
@@ -363,50 +628,102 @@ class Dino:
             "clear": clear,
             "native": native,
             "tabId": tab_id
-        })
+        }, wait=wait, tab_id=tab_id)
 
-    def press(self, key: str, modifiers: Optional[List[str]] = None, tab_id: Optional[str] = None) -> Dict[str, Any]:
+    def press(
+        self,
+        key: str,
+        modifiers: Optional[List[str]] = None,
+        wait: Union[bool, Dict[str, Any]] = False,
+        tab_id: Optional[str] = None
+    ) -> Dict[str, Any]:
         """Presses a key (e.g. 'Enter', 'Escape', 'Tab')."""
-        return self._request("POST", "/action", {
+        return self._run_action({
             "action": "press",
             "key": key,
             "modifiers": modifiers or [],
             "tabId": tab_id
-        })
+        }, wait=wait, tab_id=tab_id)
+
+    def select(
+        self,
+        target: str,
+        value: Optional[str] = None,
+        text: Optional[str] = None,
+        wait: Union[bool, Dict[str, Any]] = False,
+        tab_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Selects an option inside a <select> dropdown by value or visible text."""
+        return self._run_action({
+            "action": "selectOption",
+            "target": target,
+            "optionValue": value,
+            "optionText": text,
+            "tabId": tab_id
+        }, wait=wait, tab_id=tab_id)
 
     def scroll(
         self,
         direction: str = "down",
         amount: int = 300,
         native: bool = False,
+        wait: Union[bool, Dict[str, Any]] = False,
         tab_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """Scrolls the page or element."""
-        return self._request("POST", "/action", {
+        return self._run_action({
             "action": "scroll",
             "direction": direction,
             "amount": amount,
             "native": native,
             "tabId": tab_id
-        })
+        }, wait=wait, tab_id=tab_id)
 
-    def drag(self, from_target: str, to_target: str, native: bool = True, tab_id: Optional[str] = None) -> Dict[str, Any]:
+    def drag(
+        self,
+        from_target: str,
+        to_target: str,
+        native: bool = True,
+        wait: Union[bool, Dict[str, Any]] = False,
+        tab_id: Optional[str] = None
+    ) -> Dict[str, Any]:
         """Drags from one element to another."""
-        return self._request("POST", "/action", {
+        return self._run_action({
             "action": "drag",
             "target": from_target,
             "toTarget": to_target,
             "native": native,
             "tabId": tab_id
-        })
+        }, wait=wait, tab_id=tab_id)
 
-    def hover(self, target: str, tab_id: Optional[str] = None) -> Dict[str, Any]:
+    def hover(
+        self,
+        target: str,
+        wait: Union[bool, Dict[str, Any]] = False,
+        tab_id: Optional[str] = None
+    ) -> Dict[str, Any]:
         """Hovers over an element."""
-        return self._request("POST", "/action", {
+        return self._run_action({
             "action": "hover",
             "target": target,
             "tabId": tab_id
-        })
+        }, wait=wait, tab_id=tab_id)
+
+    def upload(
+        self,
+        target: str,
+        files: Union[str, List[str]],
+        tab_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Stages and uploads one or more local files into a file input element."""
+        paths = [files] if isinstance(files, str) else list(files)
+        body: Dict[str, Any] = {
+            "target": target,
+            "paths": paths
+        }
+        if tab_id:
+            body["tabId"] = tab_id
+        return self._request("POST", "/upload", body)
 
     def wait(
         self,
@@ -440,13 +757,14 @@ class Dino:
         })
         return res.get("result") if isinstance(res, dict) else res
 
-    # --- Vision & Screenshot ---
+    # --- Vision, Screenshot & PDF ---
 
     def screenshot(
         self,
         file: Optional[str] = None,
         labeled: bool = False,
         crop: bool = False,
+        full_page: bool = False,
         clip: Optional[Dict[str, int]] = None,
         element_id: Optional[str] = None,
         tab_id: Optional[str] = None
@@ -460,6 +778,8 @@ class Dino:
             params["labeled"] = "true"
         if crop:
             params["somCrop"] = "true"
+        if full_page:
+            params["fullPage"] = "true"
         if element_id:
             params["elementId"] = element_id
         if clip:
@@ -469,25 +789,66 @@ class Dino:
 
         qs = urllib.parse.urlencode(params)
         endpoint = f"/screenshot?{qs}" if qs else "/screenshot"
+        return self._request_bytes(endpoint, file=file)
 
-        headers = {}
-        if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
+    def pdf(
+        self,
+        file: Optional[str] = None,
+        clip: Optional[Dict[str, int]] = None,
+        tab_id: Optional[str] = None
+    ) -> bytes:
+        """Exports the active tab to a vector PDF document."""
+        params: Dict[str, str] = {}
+        if clip:
+            params["clip"] = f"{clip['x']},{clip['y']},{clip['width']},{clip['height']}"
+        if tab_id:
+            params["tabId"] = tab_id
+        qs = urllib.parse.urlencode(params)
+        return self._request_bytes(f"/pdf?{qs}" if qs else "/pdf", file=file)
 
-        conn = self._get_connection(timeout=30.0)
-        try:
-            conn.request("GET", endpoint, headers=headers)
-            resp = conn.getresponse()
-            data = resp.read()
-            if resp.status >= 400:
-                raise RuntimeError(f"Dino HTTP {resp.status}: {data.decode('utf-8', errors='ignore')}")
-            if file:
-                with open(file, "wb") as f:
-                    f.write(data)
-            return data
-        finally:
-            conn.close()
+    # --- Telemetry ---
+
+    def console(self, level: Optional[str] = None, tab_id: Optional[str] = None) -> Dict[str, Any]:
+        params: Dict[str, str] = {}
+        if level:
+            params["level"] = level
+        if tab_id:
+            params["tabId"] = tab_id
+        qs = urllib.parse.urlencode(params)
+        return self._request("GET", f"/console?{qs}" if qs else "/console")
+
+    def clear_console(self, tab_id: Optional[str] = None) -> Dict[str, Any]:
+        qs = urllib.parse.urlencode({"tabId": tab_id}) if tab_id else ""
+        return self._request("DELETE", f"/console?{qs}" if qs else "/console")
+
+    def network(self, status_filter: Optional[str] = None, include_body: bool = False, tab_id: Optional[str] = None) -> Dict[str, Any]:
+        params: Dict[str, str] = {}
+        if status_filter:
+            params["statusFilter"] = status_filter
+        if include_body:
+            params["includeBody"] = "true"
+        if tab_id:
+            params["tabId"] = tab_id
+        qs = urllib.parse.urlencode(params)
+        return self._request("GET", f"/network?{qs}" if qs else "/network")
+
+    def clear_network(self, tab_id: Optional[str] = None) -> Dict[str, Any]:
+        qs = urllib.parse.urlencode({"tabId": tab_id}) if tab_id else ""
+        return self._request("DELETE", f"/network?{qs}" if qs else "/network")
 
 
-dino = Dino()
+class _LazyDinoProxy:
+    def __init__(self):
+        self._instance: Optional[Dino] = None
+
+    def _get(self) -> Dino:
+        if self._instance is None:
+            self._instance = Dino()
+        return self._instance
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._get(), name)
+
+
+dino: Dino = _LazyDinoProxy()  # type: ignore[assignment]
 __all__ = ["Dino", "dino", "__version__"]
