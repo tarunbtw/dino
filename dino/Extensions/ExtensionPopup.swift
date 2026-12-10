@@ -39,6 +39,10 @@ final class ExtensionPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSPopo
         close()
         guard let configuration = context.webViewConfiguration else { return }
 
+        // Ensure a valid anchor or host window exists before registering PopupPage with WebKit.
+        let fallbackContent = (NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }))?.contentView
+        guard (anchor != nil && anchor?.window != nil) || fallbackContent != nil else { return }
+
         let initialSize = ExtensionPopup.lastSize[context.uniqueIdentifier] ?? NSSize(width: 360, height: 600)
         let stage = NSView(frame: NSRect(origin: .zero, size: initialSize))
         stage.wantsLayer = true
@@ -78,7 +82,7 @@ final class ExtensionPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSPopo
 
         if let anchor, anchor.window != nil {
             popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
-        } else if let content = (NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }))?.contentView {
+        } else if let content = fallbackContent {
             let bounds = content.bounds
             let flipped = content.isFlipped
             let spot = NSRect(x: bounds.maxX - 60, y: flipped ? bounds.minY + 40 : bounds.maxY - 40, width: 1, height: 1)
@@ -104,8 +108,8 @@ final class ExtensionPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSPopo
 
     func close() {
         let closing = popover
-        forget()
         closing?.performClose(nil)
+        forget()
     }
 
     private func forget() {
@@ -130,12 +134,6 @@ final class ExtensionPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSPopo
     }
 
     // MARK: - DOM Sizing
-
-    @objc(_webView:navigationDidFinishDocumentLoad:)
-    func webView(_ webView: WKWebView, navigationDidFinishDocumentLoad navigation: WKNavigation?) {
-        guard webView === web else { return }
-        measureAndResize()
-    }
 
     private func measureAndResize() {
         guard let web else { return }
@@ -173,10 +171,30 @@ final class ExtensionPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSPopo
 
     func webViewDidClose(_ webView: WKWebView) { close() }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { follow() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { close() }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard navigationAction.targetFrame?.isMainFrame != false else {
+            return decisionHandler(.allow)
+        }
+        guard let url = navigationAction.request.url else {
+            return decisionHandler(.cancel)
+        }
+        let isOwnExtension = (url.scheme == ExtensionManager.scheme || url.scheme == "webkit-extension") && url.host == extensionID
+        if isOwnExtension {
+            return decisionHandler(.allow)
+        }
+        if url.scheme == "http" || url.scheme == "https" {
+            ExtensionManager.shared.store?.newTab(url: url, select: true)
+            close()
+        }
+        decisionHandler(.cancel)
+    }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = action.request.url {
-            ExtensionManager.shared.store?.newTab(url: url, configuration: configuration, select: true)
+            let isOwnExtension = (url.scheme == ExtensionManager.scheme || url.scheme == "webkit-extension") && url.host == extensionID
+            ExtensionManager.shared.store?.newTab(url: url, configuration: isOwnExtension ? configuration : nil, select: true)
         }
         close()
         return nil

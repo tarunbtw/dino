@@ -21,11 +21,14 @@ final class ExtensionWindow: NSObject, WKWebExtensionWindow {
 
     func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
         guard let store = manager.store else { return [] }
-        return store.tabs.map { manager.adapter(for: $0) }
+        return store.tabs.filter { !$0.isIncognito && !$0.isGhost }.compactMap { manager.adapter(for: $0) }
     }
 
     func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? {
-        guard let store = manager.store, let activeTab = store.activeTab else { return nil }
+        guard let store = manager.store,
+              let activeTab = store.activeTab,
+              !activeTab.isIncognito,
+              !activeTab.isGhost else { return nil }
         return manager.adapter(for: activeTab)
     }
 

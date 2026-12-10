@@ -131,17 +131,29 @@ final class ExtensionOffscreen: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         guard let pending = deliveries[token], pending.reply == nil else { return }
         deliveries[token] = Delivery(reply: result, waiters: [])
         deliveryOrder.append(token)
-        // Pending deliveries must stay indexed until settled; otherwise a
-        // second relay could repeat their side effects while the first waits.
-        if deliveryOrder.count > 128 { deliveries[deliveryOrder.removeFirst()] = nil }
+        // Evict only already-settled entries so active relays stay deduplicated until completion.
+        while deliveryOrder.count > 128,
+              let oldest = deliveryOrder.first,
+              deliveries[oldest]?.reply != nil {
+            deliveryOrder.removeFirst()
+            deliveries[oldest] = nil
+        }
         pending.waiters.forEach { $0.resume(with: result) }
     }
 
     private var context: [String: Any] {
-        ["contextId": contextID, "contextType": "OFFSCREEN_DOCUMENT",
-         "documentId": documentID, "documentUrl": url.absoluteString,
-         "documentOrigin": "\(url.scheme ?? "")://\(url.host ?? "")\(url.port.map { ":\($0)" } ?? "")",
-         "frameId": 0, "tabId": -1, "windowId": -1, "incognito": false]
+        let activeURL = web.url ?? url
+        return [
+            "contextId": contextID,
+            "contextType": "OFFSCREEN_DOCUMENT",
+            "documentId": documentID,
+            "documentUrl": activeURL.absoluteString,
+            "documentOrigin": "\(activeURL.scheme ?? "")://\(activeURL.host ?? "")\(activeURL.port.map { ":\($0)" } ?? "")",
+            "frameId": 0,
+            "tabId": -1,
+            "windowId": -1,
+            "incognito": false
+        ]
     }
 
     private let reasons: Set<String>
@@ -196,11 +208,13 @@ final class ExtensionOffscreen: NSObject, WKNavigationDelegate, WKUIDelegate, WK
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !closed, !ready else { return }
-        // Use the native method: the popup compatibility shim deliberately
-        // hides current tabs with no index. An ID distinguishes this page
-        // from a visible tab at the same URL, and from a previous document.
         web.callAsyncJavaScript(
-            "return (await Object.getPrototypeOf(chrome.tabs).getCurrent.call(chrome.tabs)).id;",
+            """
+            const api = (chrome.tabs && Object.getPrototypeOf(chrome.tabs)) || chrome.tabs;
+            if (!api || typeof api.getCurrent !== 'function') return null;
+            const tab = await api.getCurrent.call(chrome.tabs);
+            return tab && typeof tab.id === 'number' ? tab.id : null;
+            """,
             in: nil, in: .page
         ) { [weak self] result in
             guard let self, !self.closed else { return }
@@ -246,15 +260,16 @@ final class ExtensionOffscreen: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         if !ready { close(error: error) }
     }
 
-    // The camera or the microphone: asked on the card of the window in
-    // front, naming the extension, as for its popup — and only for a
-    // document made to record (USER_MEDIA, DISPLAY_MEDIA). Anything else is
-    // refused: WebKit would otherwise put its own question up for a page
-    // that has no window.
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        decisionHandler(.deny)
+        guard records,
+              origin.protocol == url.scheme,
+              origin.host == url.host else {
+            decisionHandler(.deny)
+            return
+        }
+        decisionHandler(.prompt)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

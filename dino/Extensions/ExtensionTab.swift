@@ -27,7 +27,7 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
 
     func indexInWindow(for context: WKWebExtensionContext) -> Int {
         guard let tab, let store = manager.store else { return NSNotFound }
-        return store.tabs.firstIndex(where: { $0.id == tab.id }) ?? NSNotFound
+        return store.tabs.filter { !$0.isIncognito && !$0.isGhost }.firstIndex(where: { $0.id == tab.id }) ?? NSNotFound
     }
 
     func webView(for context: WKWebExtensionContext) -> WKWebView? {
@@ -55,11 +55,19 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
     }
 
     func isPlayingAudio(for context: WKWebExtensionContext) -> Bool {
-        false
+        tab?.isPlayingAudio ?? false
     }
 
     func shouldGrantPermissionsOnUserGesture(for context: WKWebExtensionContext) -> Bool {
-        true
+        guard let tab,
+              !tab.isIncognito,
+              !tab.isGhost,
+              !tab.isInternalPage,
+              tab.id == manager.store?.activeTabId,
+              let scheme = tab.url?.scheme?.lowercased() else {
+            return false
+        }
+        return scheme == "http" || scheme == "https"
     }
 
     func activate(for context: WKWebExtensionContext) async throws {

@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 @testable import Dino
 
 @MainActor
@@ -445,5 +446,134 @@ final class CoreUnitTests: XCTestCase {
         runtime.abort()
         runtime.resume()
         XCTAssertEqual(runtime.status, .idle)
+    }
+
+    func testCRX3VerificationAndTamperRejection() throws {
+        func pbField(_ field: Int, bytes: Data) -> Data {
+            var out = Data()
+            var key = UInt64((field << 3) | 2)
+            while true {
+                var byte = UInt8(key & 0x7F)
+                key >>= 7
+                if key > 0 { byte |= 0x80 }
+                out.append(byte)
+                if key == 0 { break }
+            }
+            var len = UInt64(bytes.count)
+            while true {
+                var byte = UInt8(len & 0x7F)
+                len >>= 7
+                if len > 0 { byte |= 0x80 }
+                out.append(byte)
+                if len == 0 { break }
+            }
+            out.append(bytes)
+            return out
+        }
+
+        let privKey = P256.Signing.PrivateKey()
+        let pubSPKI = privKey.publicKey.derRepresentation
+        let crxIDBytes = Data(SHA256.hash(data: pubSPKI).prefix(16))
+        let extID = CrxDownloader.extensionIDString(from16Bytes: crxIDBytes)
+
+        let signedHeader = pbField(1, bytes: crxIDBytes)
+        let zipPayload = Data("PK\u{03}\u{04}dummyzip".utf8)
+
+        var toSign = Data("CRX3 SignedData\0".utf8)
+        var signedLenLE = UInt32(signedHeader.count).littleEndian
+        withUnsafeBytes(of: &signedLenLE) { toSign.append(contentsOf: $0) }
+        toSign.append(signedHeader)
+        toSign.append(zipPayload)
+
+        let sigDER = try privKey.signature(for: toSign).derRepresentation
+        let ecdsaProof = pbField(1, bytes: pubSPKI) + pbField(2, bytes: sigDER)
+        let header = pbField(3, bytes: ecdsaProof) + pbField(10000, bytes: signedHeader)
+
+        var crx = Data("Cr24".utf8)
+        var versionLE = UInt32(3).littleEndian
+        var hdrSizeLE = UInt32(header.count).littleEndian
+        withUnsafeBytes(of: &versionLE) { crx.append(contentsOf: $0) }
+        withUnsafeBytes(of: &hdrSizeLE) { crx.append(contentsOf: $0) }
+        crx.append(header)
+        crx.append(zipPayload)
+
+        let extracted = try CrxDownloader.verifyCRX3(data: crx, expectedID: extID)
+        XCTAssertEqual(extracted, zipPayload)
+
+        XCTAssertThrowsError(try CrxDownloader.verifyCRX3(data: crx, expectedID: String(repeating: "a", count: 32)))
+        var tampered = crx
+        tampered[tampered.count - 1] ^= 0xFF
+        XCTAssertThrowsError(try CrxDownloader.verifyCRX3(data: tampered, expectedID: extID))
+    }
+
+    func testZipAuditRejectsTraversalAndSymlinks() {
+        func fakeZipWithEntry(name: String, externalAttrs: UInt32) -> Data {
+            let nameData = Data(name.utf8)
+            var cd = Data()
+            cd.append(contentsOf: [0x50, 0x4b, 0x01, 0x02]) // CD signature
+            cd.append(contentsOf: [UInt8](repeating: 0, count: 24))
+            var nLen = UInt16(nameData.count).littleEndian
+            withUnsafeBytes(of: &nLen) { cd.append(contentsOf: $0) }
+            cd.append(contentsOf: [UInt8](repeating: 0, count: 8))
+            var ext = externalAttrs.littleEndian
+            withUnsafeBytes(of: &ext) { cd.append(contentsOf: $0) }
+            cd.append(contentsOf: [0, 0, 0, 0]) // local hdr offset
+            cd.append(nameData)
+
+            var eocd = Data()
+            eocd.append(contentsOf: [0x50, 0x4b, 0x05, 0x06])
+            eocd.append(contentsOf: [UInt8](repeating: 0, count: 4))
+            var countLE = UInt16(1).littleEndian
+            withUnsafeBytes(of: &countLE) { eocd.append(contentsOf: $0); eocd.append(contentsOf: $0) }
+            var cdSizeLE = UInt32(cd.count).littleEndian
+            var cdOffsetLE = UInt32(0).littleEndian
+            withUnsafeBytes(of: &cdSizeLE) { eocd.append(contentsOf: $0) }
+            withUnsafeBytes(of: &cdOffsetLE) { eocd.append(contentsOf: $0) }
+            eocd.append(contentsOf: [0, 0])
+            return cd + eocd
+        }
+
+        XCTAssertNoThrow(try CrxDownloader.auditZipData(fakeZipWithEntry(name: "popup.html", externalAttrs: UInt32(0o100644) << 16)))
+        XCTAssertThrowsError(try CrxDownloader.auditZipData(fakeZipWithEntry(name: "../evil.js", externalAttrs: UInt32(0o100644) << 16)))
+        XCTAssertThrowsError(try CrxDownloader.auditZipData(fakeZipWithEntry(name: "/etc/passwd", externalAttrs: UInt32(0o100644) << 16)))
+        XCTAssertThrowsError(try CrxDownloader.auditZipData(fakeZipWithEntry(name: "sym", externalAttrs: UInt32(0o120777) << 16)))
+    }
+
+    func testExtensionShimInjectionPreservesDoctypeAndStagingIsIsolated() throws {
+        var htmlNoHead = "<!DOCTYPE html><html><body>Hi</body></html>"
+        ExtensionShims.injectScriptTag("<script src=\"/dino-shim.js\"></script>", into: &htmlNoHead)
+        XCTAssertTrue(htmlNoHead.hasPrefix("<!DOCTYPE html>"))
+        XCTAssertTrue(htmlNoHead.contains("<body><script src=\"/dino-shim.js\"></script>"))
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dino-ext-stage-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let src = tmp.appendingPathComponent("raw")
+        let dst = tmp.appendingPathComponent("prepared")
+        try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
+        let manifest = #"{"manifest_version":3,"name":"Test","version":"1.0","background":{"service_worker":"bg.js"}}"#
+        try manifest.write(to: src.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try "console.log('ok');".write(to: src.appendingPathComponent("bg.js"), atomically: true, encoding: .utf8)
+
+        try ExtensionShims.prepareStagedCopy(from: src, into: dst, forceRefresh: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: src.appendingPathComponent(ExtensionShims.file).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dst.appendingPathComponent(ExtensionShims.file).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dst.appendingPathComponent(ExtensionShims.stamp).path))
+    }
+
+    func testExtensionGranularPermissionsAndIncognitoFiltering() {
+        let extId = "testext-\(UUID().uuidString.prefix(8))"
+        ExtensionManager.addApprovedPermissions(["storage", "tabs"], for: extId)
+        ExtensionManager.addApprovedPatterns(["https://example.com/*"], for: extId)
+        XCTAssertEqual(ExtensionManager.approvedPermissionSet(for: extId), ["storage", "tabs"])
+        XCTAssertEqual(ExtensionManager.approvedPatternSet(for: extId), ["https://example.com/*"])
+
+        ExtensionManager.clearStoredPermissions(for: extId)
+        XCTAssertTrue(ExtensionManager.approvedPermissionSet(for: extId).isEmpty)
+        XCTAssertTrue(ExtensionManager.approvedPatternSet(for: extId).isEmpty)
+
+        let incognitoTab = Tab(initialURL: nil, isIncognito: true, isGhost: false)
+        XCTAssertNil(ExtensionManager.shared.adapter(for: incognitoTab))
+        let ghostTab = Tab(initialURL: nil, isIncognito: false, isGhost: true)
+        XCTAssertNil(ExtensionManager.shared.adapter(for: ghostTab))
     }
 }
