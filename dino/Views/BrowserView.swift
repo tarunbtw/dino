@@ -224,7 +224,7 @@ struct BrowserView: View {
             }
 
             // One-time Keybinds Card shown once after onboarding completes
-            if settings.hasCompletedOnboarding && !settings.hasSeenQuickShortcutsCard {
+            if !DinoApp.isUITesting && settings.hasCompletedOnboarding && !settings.hasSeenQuickShortcutsCard {
                 QuickShortcutsCardView {
                     withAnimation(.easeOut(duration: 0.2)) {
                         settings.hasSeenQuickShortcutsCard = true
@@ -274,7 +274,7 @@ struct BrowserView: View {
                 store.isShowingArcImportModal = false
             } else if store.isShowingNewSpaceSheet {
                 store.isShowingNewSpaceSheet = false
-            } else if settings.hasCompletedOnboarding && !settings.hasSeenQuickShortcutsCard {
+            } else if !DinoApp.isUITesting && settings.hasCompletedOnboarding && !settings.hasSeenQuickShortcutsCard {
                 settings.hasSeenQuickShortcutsCard = true
             } else if store.isPickingSplit {
                 store.cancelSplitPick()

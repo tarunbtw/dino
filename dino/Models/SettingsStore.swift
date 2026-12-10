@@ -117,9 +117,19 @@ final class SettingsStore: ObservableObject {
     }
 
     // MARK: - Backdrop Preferences
+    static let backingDefaults: UserDefaults = {
+        if DinoApp.isUITesting {
+            let suite = "tarun.dino.uitesting.\(getpid())"
+            let ud = UserDefaults(suiteName: suite) ?? .standard
+            ud.removePersistentDomain(forName: suite)
+            return ud
+        }
+        return .standard
+    }()
+
     @Published private(set) var cachedBackdropImage: NSImage? = nil
 
-    @AppStorage("dino.customBackdropPath") var customBackdropPath: String = "" {
+    @AppStorage("dino.customBackdropPath", store: SettingsStore.backingDefaults) var customBackdropPath: String = "" {
         didSet {
             reloadBackdropImage()
             objectWillChange.send()
@@ -167,26 +177,26 @@ final class SettingsStore: ObservableObject {
     }
 
     // MARK: - Appearance Preferences
-    @AppStorage("dino.theme") var theme: String = "dark" {
+    @AppStorage("dino.theme", store: SettingsStore.backingDefaults) var theme: String = "dark" {
         didSet {
             applyTheme()
             objectWillChange.send()
         }
     }
 
-    @AppStorage("dino.searchEngine") var searchEngine: String = "duckduckgo" {
+    @AppStorage("dino.searchEngine", store: SettingsStore.backingDefaults) var searchEngine: String = "duckduckgo" {
         didSet { objectWillChange.send() }
     }
-    @AppStorage("dino.searchSuggestions") var searchSuggestions: Bool = false {
+    @AppStorage("dino.searchSuggestions", store: SettingsStore.backingDefaults) var searchSuggestions: Bool = false {
         didSet { objectWillChange.send() }
     }
 
     // MARK: - Tab Layout & Sidebar Preferences
-    @AppStorage("dino.isSidebarCollapsed") var isSidebarCollapsed: Bool = false {
+    @AppStorage("dino.isSidebarCollapsed", store: SettingsStore.backingDefaults) var isSidebarCollapsed: Bool = false {
         didSet { objectWillChange.send() }
     }
 
-    @AppStorage("dino.sidebarWidth") var sidebarWidth: Double = 240 {
+    @AppStorage("dino.sidebarWidth", store: SettingsStore.backingDefaults) var sidebarWidth: Double = 240 {
         didSet { objectWillChange.send() }
     }
 
@@ -196,24 +206,24 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    @AppStorage("dino.profileColorHex") var profileColorHex: String = "#007AFF" {
+    @AppStorage("dino.profileColorHex", store: SettingsStore.backingDefaults) var profileColorHex: String = "#007AFF" {
         didSet { objectWillChange.send() }
     }
 
-    @AppStorage("dino.profileName") var profileName: String = "Personal" {
+    @AppStorage("dino.profileName", store: SettingsStore.backingDefaults) var profileName: String = "Personal" {
         didSet { objectWillChange.send() }
     }
 
     // MARK: - Navigation State
-    @AppStorage("dino.settings.activeSection") var activeSection: String = "General" {
+    @AppStorage("dino.settings.activeSection", store: SettingsStore.backingDefaults) var activeSection: String = "General" {
         didSet { objectWillChange.send() }
     }
 
     // MARK: - First-Run / Onboarding State
-    @AppStorage("dino.hasCompletedOnboarding") var hasCompletedOnboarding: Bool = false {
+    @AppStorage("dino.hasCompletedOnboarding", store: SettingsStore.backingDefaults) var hasCompletedOnboarding: Bool = false {
         didSet { objectWillChange.send() }
     }
-    @AppStorage("dino.hasSeenQuickShortcutsCard") var hasSeenQuickShortcutsCard: Bool = false {
+    @AppStorage("dino.hasSeenQuickShortcutsCard", store: SettingsStore.backingDefaults) var hasSeenQuickShortcutsCard: Bool = false {
         didSet { objectWillChange.send() }
     }
 

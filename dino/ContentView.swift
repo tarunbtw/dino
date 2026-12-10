@@ -9,7 +9,7 @@ import SwiftUI
 import AppKit
 
 struct ContentView: View {
-    private static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    private static let isRunningTests = !DinoApp.isUITesting && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     let windowId: UUID
 
     init(windowId: UUID? = nil) {
@@ -35,7 +35,7 @@ private struct BrowserMainView: View {
             BrowserView(store: store)
                 .ignoresSafeArea()
 
-            if !settings.hasCompletedOnboarding {
+            if !settings.hasCompletedOnboarding && !DinoApp.isUITesting {
                 WelcomeView(settings: settings, store: store)
                     .transition(.opacity.combined(with: .scale(scale: 1.01)))
                     .zIndex(500)
@@ -52,7 +52,9 @@ private struct BrowserMainView: View {
             for extraId in AppWindowCoordinator.shared.dequeueExtraLaunchWindowIDs() {
                 openWindow(id: "browser", value: extraId)
             }
-            DinoAgentServer.shared.start()
+            if !DinoApp.isUITesting {
+                DinoAgentServer.shared.start()
+            }
         }
     }
 }

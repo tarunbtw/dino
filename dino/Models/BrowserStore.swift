@@ -425,6 +425,7 @@ final class BrowserStore: ObservableObject {
     /// Persists open session tabs, spaces, and groups to disk (excluding background ghost tabs and incognito tabs).
     func persistSession() {
         guard !isBatchUpdating,
+              !DinoApp.isUITesting,
               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         if managedByCoordinator {
             AppWindowCoordinator.shared.persistAllWindows()

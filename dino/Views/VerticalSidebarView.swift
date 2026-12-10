@@ -103,7 +103,11 @@ struct VerticalSidebarView: View {
             }
             .scrollIndicators(.hidden)
             .coordinateSpace(name: "VerticalSidebarSpace")
-            .onPreferenceChange(TabGroupBoundsPreferenceKey.self) { groupFrames = $0 }
+            .onPreferenceChange(TabGroupBoundsPreferenceKey.self) { newFrames in
+                if groupFrames != newFrames {
+                    groupFrames = newFrames
+                }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // Audio & Media Mini-Player Capsule
@@ -191,6 +195,7 @@ struct VerticalSidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("dino.sidebar.newTab")
         .onHover { isHoveringNewTab = $0 }
         .contextMenu {
             Button("New Tab Group", systemImage: "folder.badge.plus") {

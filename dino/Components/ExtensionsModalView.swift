@@ -55,6 +55,7 @@ struct ExtensionsModalView: View {
                             .font(Theme.font(size: 16))
                             .foregroundStyle(Theme.ink)
                             .focused($isFieldFocused)
+                            .accessibilityIdentifier("dino.extensions.search")
                             .onSubmit { submit(items: items) }
                             .onExitCommand { dismiss() }
                             .onChange(of: text) {

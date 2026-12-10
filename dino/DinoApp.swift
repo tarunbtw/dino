@@ -10,6 +10,7 @@ import SwiftUI
 @main
 struct DinoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    nonisolated static var isUITesting: Bool { CommandLine.arguments.contains("--uitesting") }
 
     init() {
         signal(SIGPIPE, SIG_IGN)
@@ -60,12 +61,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
 
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil && !DinoApp.isUITesting {
             NSApplication.shared.setActivationPolicy(.prohibited)
             return
         }
 
-        DinoCLIManager.recordCurrentPID()
+        if !DinoApp.isUITesting {
+            DinoCLIManager.recordCurrentPID()
+        }
 
         if DinoHeadlessManager.isHeadless {
             NSApplication.shared.setActivationPolicy(.accessory)
@@ -84,7 +87,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        Updater.shared.checkIfDue()
+        if !DinoApp.isUITesting {
+            Updater.shared.checkIfDue()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

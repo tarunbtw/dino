@@ -37,7 +37,7 @@ enum DinoCLIManager {
     /// Returns false if execution should proceed to regular AppKit / SwiftUI lifecycle (GUI or headless).
     @MainActor
     static func run() -> Bool {
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+        if DinoApp.isUITesting || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
             return false
         }
 

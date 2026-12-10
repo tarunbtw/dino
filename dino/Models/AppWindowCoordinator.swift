@@ -95,7 +95,7 @@ final class AppWindowCoordinator: ObservableObject {
         guard !hasBootstrappedSession else { return }
         hasBootstrappedSession = true
 
-        guard let session = SessionManager.shared.restoreSession() else {
+        guard !DinoApp.isUITesting, let session = SessionManager.shared.restoreSession() else {
             _ = createWindowID()
             return
         }
@@ -255,7 +255,7 @@ final class AppWindowCoordinator: ObservableObject {
             ))
         }
 
-        guard !windowSnapshots.isEmpty else { return }
+        guard !DinoApp.isUITesting, !windowSnapshots.isEmpty else { return }
         SessionManager.shared.saveWindows(
             windowSnapshots,
             primaryTabs: primaryTabs,

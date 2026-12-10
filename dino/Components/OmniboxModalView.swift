@@ -272,6 +272,7 @@ struct OmniboxModalView: View {
                             .font(Theme.font(size: 15.5))
                             .foregroundStyle(Theme.ink)
                             .focused($isFieldFocused)
+                            .accessibilityIdentifier("dino.omnibox.input")
                             .onSubmit { submit(rows: rows) }
                             .onExitCommand { dismiss(cancelledByEscape: true) }
                             .onChange(of: text) { _, newText in
@@ -369,7 +370,7 @@ struct OmniboxModalView: View {
                 || store.isShowingExtensionsModal
                 || store.isShowingArcImportModal
                 || store.isShowingNewSpaceSheet
-                || (settings.hasCompletedOnboarding && !settings.hasSeenQuickShortcutsCard)
+                || (!DinoApp.isUITesting && settings.hasCompletedOnboarding && !settings.hasSeenQuickShortcutsCard)
             if !isEmbeddedStage || (isFieldFocused && !modalActive) {
                 ArrowCatcher(
                     onArrow: { offset in
@@ -393,12 +394,12 @@ struct OmniboxModalView: View {
                 text = ""
             }
             let canAutoFocus = !isEmbeddedStage || (
-                settings.hasCompletedOnboarding &&
-                settings.hasSeenQuickShortcutsCard &&
+                DinoApp.isUITesting ||
+                (settings.hasCompletedOnboarding && settings.hasSeenQuickShortcutsCard)
+            ) &&
                 !store.isShowingNewSpaceSheet &&
                 !store.isShowingArcImportModal &&
                 !store.isShowingExtensionsModal
-            )
             if canAutoFocus {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                     isFieldFocused = true
