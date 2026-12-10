@@ -174,12 +174,22 @@ extension SettingsView {
                             .tint(Theme.accent)
                             .controlSize(.small)
                         case .waiting:
-                            Button("Install") {
-                                updater.install()
+                            if Updater.isHomebrewManaged {
+                                Button("Copy Brew Upgrade") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString("brew upgrade --cask dino", forType: .string)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Theme.accent)
+                                .controlSize(.small)
+                            } else {
+                                Button("Install") {
+                                    updater.install()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Theme.accent)
+                                .controlSize(.small)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Theme.accent)
-                            .controlSize(.small)
                         case .fetching:
                             EmptyView()
                         default:

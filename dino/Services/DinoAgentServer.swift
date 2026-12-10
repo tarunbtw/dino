@@ -283,8 +283,10 @@ final class DinoAgentServer: ObservableObject {
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
 
-        try? token.write(to: tokenFile, atomically: true, encoding: .utf8)
-        try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenFile.path)
+        let data = Data(token.utf8)
+        fileManager.createFile(atPath: tokenFile.path, contents: data, attributes: [
+            .posixPermissions: 0o600
+        ])
         return token
     }
 

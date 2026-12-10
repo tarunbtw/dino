@@ -98,8 +98,7 @@ enum DinoCLIManager {
         )
         let path = workerDescriptorPath(for: pid)
         if let data = try? JSONEncoder().encode(desc) {
-            try? data.write(to: URL(fileURLWithPath: path))
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+            FileManager.default.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o600])
         }
     }
 
@@ -163,16 +162,14 @@ enum DinoCLIManager {
     static func recordCurrentPID() {
         ensureDinoDirectory()
         let pid = getpid()
+        let pidData = Data("\(pid)\n".utf8)
         if DinoHeadlessManager.isHeadless {
             if getRunningGUIPID() == nil {
-                try? "\(pid)\n".write(toFile: legacyPidFilePath, atomically: true, encoding: .utf8)
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: legacyPidFilePath)
+                FileManager.default.createFile(atPath: legacyPidFilePath, contents: pidData, attributes: [.posixPermissions: 0o600])
             }
         } else {
-            try? "\(pid)\n".write(toFile: guiPidFilePath, atomically: true, encoding: .utf8)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: guiPidFilePath)
-            try? "\(pid)\n".write(toFile: legacyPidFilePath, atomically: true, encoding: .utf8)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: legacyPidFilePath)
+            FileManager.default.createFile(atPath: guiPidFilePath, contents: pidData, attributes: [.posixPermissions: 0o600])
+            FileManager.default.createFile(atPath: legacyPidFilePath, contents: pidData, attributes: [.posixPermissions: 0o600])
         }
     }
 

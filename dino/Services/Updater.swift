@@ -23,8 +23,9 @@ final class Updater: ObservableObject {
         let build: Int
         let archive: URL
         var dmg: URL? = nil
-        let sha256: String?
+        var sha256: String?
         var dmgSha256: String? = nil
+        var ed25519Signature: String? = nil
         let notes: String?
         let minimumSystemVersion: String?
 
@@ -75,6 +76,47 @@ final class Updater: ObservableObject {
 
     nonisolated static var currentBuild: Int {
         DinoVersion.currentBuild
+    }
+
+    nonisolated static var isHomebrewManaged: Bool {
+        let resolved = Bundle.main.bundleURL.resolvingSymlinksInPath().path
+        if resolved.contains("/Caskroom/") {
+            return true
+        }
+        let appURL = URL(fileURLWithPath: "/Applications/Dino.app")
+        if let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: appURL.path),
+           dest.contains("/Caskroom/") {
+            return true
+        }
+        return false
+    }
+
+    nonisolated static var pinnedPublicKeyBase64: String? {
+        if let env = ProcessInfo.processInfo.environment["DINO_SIGNING_PUBLIC_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !env.isEmpty {
+            return env
+        }
+        if let plist = Bundle.main.object(forInfoDictionaryKey: "DinoReleaseSigningPublicKey") as? String {
+            let trimmed = plist.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return nil
+    }
+
+    nonisolated static func signedPayload(version: String, build: Int, sha256: String, url: URL) -> Data {
+        Data("\(version)|\(build)|\(sha256.lowercased())|\(url.absoluteString)".utf8)
+    }
+
+    nonisolated static func verifyFeedSignature(_ release: Release, publicKeyBase64: String) -> Bool {
+        guard let sigB64 = release.ed25519Signature?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let sigData = Data(base64Encoded: sigB64),
+              let keyData = Data(base64Encoded: publicKeyBase64),
+              let pubKey = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData),
+              let sha = release.sha256?.lowercased(), sha.count == 64 else {
+            return false
+        }
+        let payload = signedPayload(version: release.version, build: release.build, sha256: sha, url: release.archive)
+        return pubKey.isValidSignature(sigData, for: payload)
     }
 
     static let autoInstallKey = "dino.update.autoInstall"
@@ -204,6 +246,20 @@ final class Updater: ObservableObject {
                     if let notes = release.notes, !notes.isEmpty {
                         msg += "\nRelease Notes:\n\(notes)"
                     }
+                    if Self.isHomebrewManaged {
+                        msg += "\n\nManaged via Homebrew Cask. Run: brew upgrade --cask dino"
+                        alert.informativeText = msg
+                        alert.alertStyle = .informational
+                        alert.addButton(withTitle: "Copy Brew Command")
+                        alert.addButton(withTitle: "Later")
+                        self.presentAlert(alert) { response in
+                            if response == .alertFirstButtonReturn {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString("brew upgrade --cask dino", forType: .string)
+                            }
+                        }
+                        return
+                    }
                     if Self.isDevelopmentBuild {
                         msg += "\n\nNote: Running a development/debug build. In-place auto-update applies to releases installed in /Applications."
                     }
@@ -254,6 +310,11 @@ final class Updater: ObservableObject {
             }
 
             done(found)
+            if Self.isHomebrewManaged {
+                self.stage = .waiting(found)
+                self.statusMessage = "Dino \(found.version) available via Homebrew (brew upgrade --cask dino)"
+                return
+            }
             if self.autoInstall {
                 self.take(found)
             } else {
@@ -334,6 +395,7 @@ final class Updater: ObservableObject {
 
         let sha = (json["sha256"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let dmgSha = (json["dmgSha256"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let edSig = (json["ed25519Signature"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let notes = (json["notes"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let minSys = json["minimumSystemVersion"] as? String
         var dmgURL: URL? = nil
@@ -348,6 +410,7 @@ final class Updater: ObservableObject {
             dmg: dmgURL,
             sha256: (sha?.isEmpty == false) ? sha : nil,
             dmgSha256: (dmgSha?.isEmpty == false) ? dmgSha : nil,
+            ed25519Signature: (edSig?.isEmpty == false) ? edSig : nil,
             notes: (notes?.isEmpty == false) ? notes : nil,
             minimumSystemVersion: minSys
         )
@@ -359,6 +422,7 @@ final class Updater: ObservableObject {
 private nonisolated enum Swap {
     enum Refused: LocalizedError {
         case readOnly
+        case homebrewManaged
         case insecureTransport
         case missingChecksum
         case download(String)
@@ -374,6 +438,8 @@ private nonisolated enum Swap {
             switch self {
             case .readOnly:
                 return "The application directory is not writable (e.g. read-only volume or translocated)."
+            case .homebrewManaged:
+                return "Managed via Homebrew Cask. Run 'brew upgrade --cask dino' to update safely."
             case .insecureTransport:
                 return "Refused update archive URL: HTTPS is required."
             case .missingChecksum:
@@ -408,6 +474,9 @@ private nonisolated enum Swap {
 
     /// Performs streaming download, checksum validation, extraction, integrity checking, and atomic swap.
     static func install(_ release: Updater.Release, onProgress: @escaping (Double) -> Void) async throws {
+        guard !Updater.isHomebrewManaged else {
+            throw Refused.homebrewManaged
+        }
         guard release.archive.scheme?.lowercased() == "https" else {
             throw Refused.insecureTransport
         }
@@ -416,6 +485,10 @@ private nonisolated enum Swap {
               expected.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) })
         else {
             throw Refused.missingChecksum
+        }
+        if let pinnedKey = Updater.pinnedPublicKeyBase64,
+           !Updater.verifyFeedSignature(release, publicKeyBase64: pinnedKey) {
+            throw Refused.signatureInvalid("Feed Ed25519 signature verification failed")
         }
 
         let files = FileManager.default

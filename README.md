@@ -22,12 +22,14 @@ Dino combines a lightweight daily-driver browser with a local automation server.
 ### Homebrew
 
 ```bash
-brew install tarunbtw/tap/dino
+brew install --cask tarunbtw/tap/dino
 ```
 
-### Direct Download
+Upgrade existing installs:
 
-Download the latest `Dino-<version>.zip` from [GitHub Releases](https://github.com/tarunbtw/dino/releases). Unzip and drag `Dino.app` to `/Applications`.
+```bash
+brew upgrade --cask dino
+```
 
 ### Build from Source
 

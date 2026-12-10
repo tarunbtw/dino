@@ -576,4 +576,51 @@ final class CoreUnitTests: XCTestCase {
         let ghostTab = Tab(initialURL: nil, isIncognito: false, isGhost: true)
         XCTAssertNil(ExtensionManager.shared.adapter(for: ghostTab))
     }
+
+    func testUpdaterEd25519SignatureVerification() throws {
+        let priv = Curve25519.Signing.PrivateKey()
+        let pubB64 = priv.publicKey.rawRepresentation.base64EncodedString()
+        let url = URL(string: "https://github.com/tarunbtw/dino/releases/download/v0.68/Dino-0.68.zip")!
+        let sha = String(repeating: "a", count: 64)
+        let payload = Updater.signedPayload(version: "0.68", build: 2, sha256: sha, url: url)
+        let sig = try priv.signature(for: payload).base64EncodedString()
+
+        var release = Updater.Release(
+            version: "0.68",
+            build: 2,
+            archive: url,
+            sha256: sha,
+            ed25519Signature: sig,
+            notes: nil,
+            minimumSystemVersion: "15.4"
+        )
+        XCTAssertTrue(Updater.verifyFeedSignature(release, publicKeyBase64: pubB64))
+
+        release.sha256 = String(repeating: "b", count: 64)
+        XCTAssertFalse(Updater.verifyFeedSignature(release, publicKeyBase64: pubB64))
+    }
+
+    func testModelVaultAESGCMEncryptionLockAndUnlock() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dino-vault-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let vaultFile = tmp.appendingPathComponent("agent_vault.json")
+        let vault = DinoModelVault(storageURL: vaultFile)
+        XCTAssertTrue(vault.saveKey("sk-secret-value-1234", for: .openai))
+        XCTAssertTrue(vault.enableEncryption(passphrase: "correct-horse-battery"))
+
+        let diskRaw = try String(contentsOf: vaultFile, encoding: .utf8)
+        XCTAssertFalse(diskRaw.contains("sk-secret-value-1234"))
+
+        let reloaded = DinoModelVault(storageURL: vaultFile)
+        XCTAssertTrue(reloaded.isEncrypted)
+        XCTAssertTrue(reloaded.isLocked)
+        XCTAssertNil(reloaded.key(for: .openai))
+        XCTAssertFalse(reloaded.saveKey("should-fail-while-locked", for: .gemini))
+
+        XCTAssertFalse(reloaded.unlock(passphrase: "wrong-passphrase"))
+        XCTAssertTrue(reloaded.unlock(passphrase: "correct-horse-battery"))
+        XCTAssertEqual(reloaded.key(for: .openai), "sk-secret-value-1234")
+    }
 }

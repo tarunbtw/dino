@@ -253,16 +253,35 @@ NODE
 node --check sdks/typescript/bin/dino.js
 
 echo "==> Updating appcast.json for auto-updater..."
-cat <<EOF > "$PROJECT_ROOT/appcast.json"
-{
-  "version": "${NEW_VERSION}",
-  "build": ${NEW_BUILD},
-  "url": "https://github.com/tarunbtw/dino/releases/download/v${NEW_VERSION}/Dino-${NEW_VERSION}.zip",
-  "sha256": "${SHA256}",
-  "notes": "Dino ${NEW_VERSION} release.",
-  "minimumSystemVersion": "15.4"
-}
-EOF
+SIGNING_KEY_FILE="${DINO_SIGNING_KEY:-$HOME/.dino/release-ed25519.key}"
+ED_SIG=""
+if [ -f "$SIGNING_KEY_FILE" ]; then
+  ED_SIG=$(node - "$NEW_VERSION" "$NEW_BUILD" "$SHA256" "https://github.com/tarunbtw/dino/releases/download/v${NEW_VERSION}/Dino-${NEW_VERSION}.zip" "$SIGNING_KEY_FILE" <<'NODE'
+const fs = require('fs');
+const crypto = require('crypto');
+const [ver, build, sha, url, keyPath] = process.argv.slice(2);
+const pem = fs.readFileSync(keyPath, 'utf8');
+const keyObj = crypto.createPrivateKey(pem);
+const msg = Buffer.from(`${ver}|${build}|${sha.toLowerCase()}|${url}`, 'utf8');
+process.stdout.write(crypto.sign(null, msg, keyObj).toString('base64'));
+NODE
+)
+fi
+
+node - "$PROJECT_ROOT/appcast.json" "$NEW_VERSION" "$NEW_BUILD" "$SHA256" "$ED_SIG" <<'NODE'
+const fs = require('fs');
+const [outPath, ver, build, sha, sig] = process.argv.slice(2);
+const doc = {
+  version: ver,
+  build: Number(build),
+  url: `https://github.com/tarunbtw/dino/releases/download/v${ver}/Dino-${ver}.zip`,
+  sha256: sha,
+  notes: `Dino ${ver} release.`,
+  minimumSystemVersion: '15.4'
+};
+if (sig) doc.ed25519Signature = sig;
+fs.writeFileSync(outPath, JSON.stringify(doc, null, 2) + '\n');
+NODE
 
 # 10. Commit & Tag in Dino repository
 echo "==> Committing release changes in dino repository..."

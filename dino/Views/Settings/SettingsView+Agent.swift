@@ -23,6 +23,7 @@ private struct AgentSettingsContent: View {
     @State private var selectedModel: String = DinoModelVault.shared.selectedModel
     @State private var apiKeyInput: String = ""
     @State private var ollamaEndpointInput: String = DinoModelVault.shared.ollamaEndpoint
+    @State private var vaultPassphraseInput: String = ""
     @State private var saveStatusMessage: String? = nil
 
     var body: some View {
@@ -242,6 +243,12 @@ private struct AgentSettingsContent: View {
                     .font(Theme.font(size: 11))
                     .foregroundStyle(Color(hex: 0x8FAE8B))
             }
+
+            Rectangle()
+                .fill(Theme.activeTabHairline)
+                .frame(height: 0.5)
+
+            vaultSecurityRow
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -253,6 +260,67 @@ private struct AgentSettingsContent: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Theme.activeTabHairline, lineWidth: 1)
         )
+    }
+
+    @ViewBuilder
+    private var vaultSecurityRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Vault Encryption")
+                    .font(Theme.font(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Text(vault.isEncrypted ? (vault.isLocked ? "Locked" : "Unlocked (AES-GCM)") : "Standard (0600)")
+                    .font(Theme.font(size: 11))
+                    .foregroundStyle(vault.isLocked ? .orange : Theme.muted)
+            }
+
+            HStack(spacing: 8) {
+                SecureField(vault.isEncrypted ? "Enter vault passphrase..." : "Set passphrase to encrypt saved keys...", text: $vaultPassphraseInput)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+
+                if vault.isLocked {
+                    Button("Unlock") {
+                        if vault.unlock(passphrase: vaultPassphraseInput) {
+                            vaultPassphraseInput = ""
+                            syncFromVault()
+                            saveStatusMessage = "Vault unlocked"
+                        } else {
+                            saveStatusMessage = "Incorrect vault passphrase"
+                        }
+                    }
+                    .controlSize(.small)
+                } else if vault.isEncrypted {
+                    Button("Lock") {
+                        vault.lock()
+                        apiKeyInput = ""
+                        saveStatusMessage = "Vault locked"
+                    }
+                    .controlSize(.small)
+
+                    Button("Disable") {
+                        if vault.disableEncryption(passphrase: vaultPassphraseInput) {
+                            vaultPassphraseInput = ""
+                            saveStatusMessage = "Vault encryption removed"
+                        } else {
+                            saveStatusMessage = "Incorrect passphrase to disable encryption"
+                        }
+                    }
+                    .controlSize(.small)
+                } else {
+                    Button("Encrypt") {
+                        let pass = vaultPassphraseInput
+                        if vault.enableEncryption(passphrase: pass) {
+                            vaultPassphraseInput = ""
+                            saveStatusMessage = "Saved API keys encrypted with AES-GCM"
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(vaultPassphraseInput.isEmpty)
+                }
+            }
+        }
     }
 
     private func syncFromVault() {

@@ -217,7 +217,7 @@ struct AutopilotRailView: View {
                             Circle()
                                 .fill(Self.alertCoral)
                                 .frame(width: 5, height: 5)
-                            Text("Configure \(vault.activeProvider.displayName) key")
+                            Text(vault.isLocked ? "Unlock API vault" : "Configure \(vault.activeProvider.displayName) key")
                                 .font(Theme.font(size: 11, weight: .medium))
                                 .foregroundStyle(Self.alertCoral)
                         }
@@ -255,7 +255,7 @@ struct AutopilotRailView: View {
             } else {
                 if vault.activeProvider.requiresAPIKey && !vault.hasKey(for: vault.activeProvider) {
                     instructionInput = prompt
-                    runtime.messages.append(AgentChatMessage(sender: .error, text: "API key required: Please configure your \(vault.activeProvider.displayName) API key in Settings (⌘,) to run Agent tasks."))
+                    runtime.messages.append(AgentChatMessage(sender: .error, text: vault.isLocked ? "API vault locked: Please unlock your vault in Settings (⌘,) to run Agent tasks." : "API key required: Please configure your \(vault.activeProvider.displayName) API key in Settings (⌘,) to run Agent tasks."))
                     return
                 }
                 submitInstruction(prompt)
@@ -600,7 +600,7 @@ struct AutopilotRailView: View {
         }
 
         if vault.activeProvider.requiresAPIKey && !vault.hasKey(for: vault.activeProvider) {
-            runtime.messages.append(AgentChatMessage(sender: .error, text: "API key required: Please configure your \(vault.activeProvider.displayName) API key in Settings (⌘,) to run Agent tasks."))
+            runtime.messages.append(AgentChatMessage(sender: .error, text: vault.isLocked ? "API vault locked: Please unlock your vault in Settings (⌘,) to run Agent tasks." : "API key required: Please configure your \(vault.activeProvider.displayName) API key in Settings (⌘,) to run Agent tasks."))
             return
         }
 

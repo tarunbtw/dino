@@ -12,6 +12,9 @@
 
 import Foundation
 import Combine
+import CryptoKit
+import CommonCrypto
+import Security
 
 enum DinoModelProvider: String,CaseIterable, Identifiable, Codable {
     case openrouter = "openrouter"
@@ -66,14 +69,28 @@ enum DinoModelProvider: String,CaseIterable, Identifiable, Codable {
 
 final class DinoModelVault: ObservableObject {
     static let shared = DinoModelVault()
-    private var memoryCache: [DinoModelProvider: String] = [:]
-    private var isLoaded: Bool = false
 
-    private var vaultURL: URL {
-        FileManager.dinoApplicationSupportDirectory.appendingPathComponent("agent_vault.json")
+    private struct EncryptedEnvelope: Codable {
+        let version: Int
+        let salt: Data
+        let sealed: Data
     }
 
-    private init() {
+    private var memoryCache: [DinoModelProvider: String] = [:]
+    private var isLoaded: Bool = false
+    private let customVaultURL: URL?
+    private var activeSymmetricKey: SymmetricKey? = nil
+    private var activeSalt: Data? = nil
+
+    @Published private(set) var isEncrypted: Bool = false
+    @Published private(set) var isLocked: Bool = false
+
+    private var vaultURL: URL {
+        customVaultURL ?? FileManager.dinoApplicationSupportDirectory.appendingPathComponent("agent_vault.json")
+    }
+
+    init(storageURL: URL? = nil) {
+        self.customVaultURL = storageURL
         loadVault()
     }
 
@@ -155,6 +172,7 @@ final class DinoModelVault: ObservableObject {
 
     @discardableResult
     func saveKey(_ secret: String, for provider: DinoModelProvider) -> Bool {
+        guard !isLocked else { return false }
         let clean = secret.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else {
             return deleteKey(for: provider)
@@ -168,6 +186,7 @@ final class DinoModelVault: ObservableObject {
 
     @discardableResult
     func deleteKey(for provider: DinoModelProvider) -> Bool {
+        guard !isLocked else { return false }
         memoryCache.removeValue(forKey: provider)
         persistVault()
         objectWillChange.send()
@@ -178,14 +197,130 @@ final class DinoModelVault: ObservableObject {
         hasKey(for: provider)
     }
 
+    // MARK: - Optional AES-GCM Vault Encryption
+
+    @discardableResult
+    func enableEncryption(passphrase: String) -> Bool {
+        guard !isLocked, !passphrase.isEmpty else { return false }
+        guard let salt = Self.randomBytes(count: 16),
+              let key = Self.deriveSymmetricKey(passphrase: passphrase, salt: salt) else {
+            return false
+        }
+        activeSalt = salt
+        activeSymmetricKey = key
+        isEncrypted = true
+        isLocked = false
+        persistVault()
+        objectWillChange.send()
+        return true
+    }
+
+    @discardableResult
+    func unlock(passphrase: String) -> Bool {
+        guard isEncrypted else { return true }
+        guard !passphrase.isEmpty,
+              FileManager.default.fileExists(atPath: vaultURL.path),
+              let data = try? Data(contentsOf: vaultURL),
+              let env = try? JSONDecoder().decode(EncryptedEnvelope.self, from: data),
+              env.version == 2,
+              let key = Self.deriveSymmetricKey(passphrase: passphrase, salt: env.salt),
+              let sealedBox = try? AES.GCM.SealedBox(combined: env.sealed),
+              let plaintext = try? AES.GCM.open(sealedBox, using: key),
+              let dict = (try? JSONSerialization.jsonObject(with: plaintext)) as? [String: String] else {
+            return false
+        }
+
+        memoryCache.removeAll()
+        for (raw, value) in dict {
+            if let provider = DinoModelProvider(rawValue: raw) {
+                memoryCache[provider] = value
+            }
+        }
+        activeSalt = env.salt
+        activeSymmetricKey = key
+        isLocked = false
+        objectWillChange.send()
+        return true
+    }
+
+    func lock() {
+        guard isEncrypted else { return }
+        activeSymmetricKey = nil
+        memoryCache.removeAll()
+        isLocked = true
+        objectWillChange.send()
+    }
+
+    @discardableResult
+    func disableEncryption(passphrase: String) -> Bool {
+        if isLocked && !unlock(passphrase: passphrase) {
+            return false
+        }
+        if !isLocked, isEncrypted {
+            guard let salt = activeSalt,
+                  let checkKey = Self.deriveSymmetricKey(passphrase: passphrase, salt: salt),
+                  checkKey == activeSymmetricKey else {
+                return false
+            }
+        }
+        activeSymmetricKey = nil
+        activeSalt = nil
+        isEncrypted = false
+        isLocked = false
+        persistVault()
+        objectWillChange.send()
+        return true
+    }
+
+    private static func randomBytes(count: Int) -> Data? {
+        var bytes = [UInt8](repeating: 0, count: count)
+        guard SecRandomCopyBytes(kSecRandomDefault, count, &bytes) == errSecSuccess else { return nil }
+        return Data(bytes)
+    }
+
+    private static func deriveSymmetricKey(passphrase: String, salt: Data) -> SymmetricKey? {
+        guard let passData = passphrase.data(using: .utf8) else { return nil }
+        var derived = [UInt8](repeating: 0, count: 32)
+        let status: Int32 = salt.withUnsafeBytes { saltPtr in
+            passData.withUnsafeBytes { passPtr in
+                let passBase = passPtr.bindMemory(to: Int8.self).baseAddress
+                let saltBase = saltPtr.bindMemory(to: UInt8.self).baseAddress
+                return CCKeyDerivationPBKDF(
+                    CCPBKDFAlgorithm(kCCPBKDF2),
+                    passBase,
+                    passData.count,
+                    saltBase,
+                    salt.count,
+                    CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
+                    100_000,
+                    &derived,
+                    derived.count
+                )
+            }
+        }
+        guard status == kCCSuccess else { return nil }
+        return SymmetricKey(data: derived)
+    }
+
     // MARK: - Persistence (User-Private POSIX 0600)
 
     private func loadVault() {
         isLoaded = true
         let url = vaultURL
         guard FileManager.default.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url),
-              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] else {
+              let data = try? Data(contentsOf: url) else {
+            return
+        }
+
+        if let env = try? JSONDecoder().decode(EncryptedEnvelope.self, from: data), env.version == 2 {
+            activeSalt = env.salt
+            isEncrypted = true
+            isLocked = true
+            memoryCache.removeAll()
+            return
+        }
+
+        guard let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] else {
             return
         }
 
@@ -202,16 +337,34 @@ final class DinoModelVault: ObservableObject {
             rawDict[provider.rawValue] = key
         }
 
-        guard let data = try? JSONSerialization.data(withJSONObject: rawDict, options: [.prettyPrinted]) else { return }
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: rawDict, options: [.prettyPrinted]) else { return }
+
+        let outputData: Data
+        if isEncrypted {
+            guard let salt = activeSalt ?? Self.randomBytes(count: 16),
+                  let key = activeSymmetricKey,
+                  let sealed = try? AES.GCM.seal(jsonData, using: key),
+                  let combined = sealed.combined else {
+                return
+            }
+            activeSalt = salt
+            let env = EncryptedEnvelope(version: 2, salt: salt, sealed: combined)
+            guard let envData = try? JSONEncoder().encode(env) else { return }
+            outputData = envData
+        } else {
+            outputData = jsonData
+        }
 
         let url = vaultURL
         let folder = url.deletingLastPathComponent()
         if !FileManager.default.fileExists(atPath: folder.path) {
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [
+                .posixPermissions: 0o700
+            ])
         }
 
         // Save with 0600 permissions (read/write only by user)
-        FileManager.default.createFile(atPath: url.path, contents: data, attributes: [
+        FileManager.default.createFile(atPath: url.path, contents: outputData, attributes: [
             .posixPermissions: 0o600
         ])
     }
