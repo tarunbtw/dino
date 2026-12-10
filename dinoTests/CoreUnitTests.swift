@@ -284,4 +284,103 @@ final class CoreUnitTests: XCTestCase {
         }
         XCTAssertEqual(value, 42)
     }
+
+    func testHTTPParserRejectsDuplicateCLChunkedAndSlicesBody() {
+        let dupCL = "POST /action HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\nTEST"
+        if case .failure(let err) = HTTPRequestParser.parse(Data(dupCL.utf8)) {
+            XCTAssertEqual(err, .duplicateContentLength)
+        } else {
+            XCTFail("Expected duplicate Content-Length rejection")
+        }
+
+        let chunked = "POST /action HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+        if case .failure(let err) = HTTPRequestParser.parse(Data(chunked.utf8)) {
+            XCTAssertEqual(err, .chunkedUnsupported)
+            XCTAssertEqual(err.httpStatus, "501 Not Implemented")
+        } else {
+            XCTFail("Expected 501 for chunked encoding")
+        }
+
+        let sliced = "POST /action HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nHELLOEXTRA"
+        if case .success(let req) = HTTPRequestParser.parse(Data(sliced.utf8)) {
+            XCTAssertEqual(req.bodyData, Data("HELLO".utf8))
+        } else {
+            XCTFail("Expected sliced body")
+        }
+    }
+
+    func testCDPWebSocketFrameParserValidation() {
+        // Unmasked client frame -> protocol error 1002
+        let unmasked = Data([0x81, 0x02, 0x41, 0x42])
+        if case .protocolError(let code) = CDPWebSocketFrameParser.decodeNextFrame(from: unmasked) {
+            XCTAssertEqual(code, 1002)
+        } else {
+            XCTFail("Expected 1002 for unmasked frame")
+        }
+
+        // Oversized 64-bit length (> 16MB) -> 1009 without crash
+        var oversized = Data([0x81, 0xFF])
+        var len = UInt64.max.bigEndian
+        withUnsafeBytes(of: &len) { oversized.append(contentsOf: $0) }
+        if case .protocolError(let code) = CDPWebSocketFrameParser.decodeNextFrame(from: oversized) {
+            XCTAssertEqual(code, 1009)
+        } else {
+            XCTFail("Expected 1009 for oversized frame")
+        }
+    }
+
+    func testHeadlessArgResolutionDoesNotTriggerOnFindKeyword() {
+        XCTAssertFalse(DinoHeadlessManager.resolveIsHeadless(arguments: ["dino", "find", "--text", "headless"], environment: [:]))
+        XCTAssertTrue(DinoHeadlessManager.resolveIsHeadless(arguments: ["dino", "--headless", "start"], environment: [:]))
+        XCTAssertTrue(DinoHeadlessManager.resolveIsHeadless(arguments: ["/usr/local/bin/dinod"], environment: [:]))
+        XCTAssertFalse(DinoHeadlessManager.resolveIsHeadless(arguments: ["dino", "--headless", "--gui"], environment: [:]))
+    }
+
+    func testCLIAcceptsNegativeNumbersAndAlignedFlags() {
+        let clickArgs = DinoCLIClient.parseArguments(["e1", "--x", "-10", "--y", "-2.5"], command: "click")
+        XCTAssertEqual(clickArgs.positionals, ["e1"])
+        XCTAssertEqual(clickArgs.stringOption(["--x"]), "-10")
+        XCTAssertEqual(clickArgs.stringOption(["--y"]), "-2.5")
+        XCTAssertNil(DinoCLIClient.validateOptions(for: "click", args: clickArgs))
+
+        let storageArgs = DinoCLIClient.parseArguments(["set", "k", "v", "--session", "--type", "sessionStorage"], command: "storage")
+        XCTAssertNil(DinoCLIClient.validateOptions(for: "storage", args: storageArgs))
+
+        let dlArgs = DinoCLIClient.parseArguments(["wait", "-f", "report.csv"], command: "downloads")
+        XCTAssertNil(DinoCLIClient.validateOptions(for: "downloads", args: dlArgs))
+    }
+
+    func testMCPInvalidJSONReturns32700AndNegotiatesVersion() {
+        var captured: [String] = []
+        DinoMCPServer.outputSink = { data in
+            if let s = String(data: data, encoding: .utf8) {
+                captured.append(s)
+            }
+        }
+        defer { DinoMCPServer.outputSink = nil }
+
+        DinoMCPServer.handleMessage("{invalid json")
+        XCTAssertTrue(captured.last?.contains("-32700") == true)
+
+        DinoMCPServer.handleMessage(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#)
+        XCTAssertTrue(captured.last?.contains("2025-11-25") == true)
+    }
+
+    func testSafeUnlinkSocketHandlesSymlinkAndPreservesRegularFile() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("dino-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let regularFile = tmpDir.appendingPathComponent("keep.txt")
+        try Data("keep".utf8).write(to: regularFile)
+        DinoUnixSocketBridge.safeUnlinkSocket(regularFile.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: regularFile.path))
+
+        let symlinkPath = tmpDir.appendingPathComponent("dino.sock").path
+        symlink(tmpDir.appendingPathComponent("worker.sock").path, symlinkPath)
+        var st = stat()
+        XCTAssertEqual(lstat(symlinkPath, &st), 0)
+        DinoUnixSocketBridge.safeUnlinkSocket(symlinkPath)
+        XCTAssertNotEqual(lstat(symlinkPath, &st), 0)
+    }
 }

@@ -16,10 +16,12 @@ extension DinoAgentServer {
         func queryBool(_ name: String, default defaultValue: Bool = false) -> Bool {
             Self.queryBool(name, from: queryItem, default: defaultValue)
         }
+        let bodyJSON: [String: Any]? = bodyData.flatMap { !$0.isEmpty ? (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] : nil }
+        let routeTabId = extractTabId(queryItem: queryItem, bodyJSON: bodyJSON)
 
         switch (method, cleanPath) {
         case ("GET", "/snapshot"), ("GET", "/tree"), ("POST", "/snapshot"), ("POST", "/tree"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             var userLimit: Int? = queryItem("limit").flatMap(Int.init)
             var offset = queryItem("offset").flatMap(Int.init) ?? 0
             var viewportOnly = queryBool("viewportOnly")
@@ -32,8 +34,7 @@ extension DinoAgentServer {
             var track = queryBool("track")
             var isUnrestricted = queryBool("unrestricted") || queryBool("force")
             var includeSummary = queryBool("summary") || queryBool("includeSummary")
-            if let bodyData = bodyData,
-               let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] {
+            if let json = bodyJSON {
                 if let l = json["limit"] as? Int { userLimit = l }
                 if let o = json["offset"] as? Int { offset = o }
                 if let v = json["viewportOnly"] as? Bool { viewportOnly = v }
@@ -50,7 +51,7 @@ extension DinoAgentServer {
             }
             if let m = mode, !m.isEmpty {
                 guard ["text", "summary", "json", "full"].contains(m) else {
-                    sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Invalid snapshot mode '\(m)'. Expected 'text' or 'json'\",\"code\":\"INVALID_MODE\",\"success\":false}", origin: origin)
+                    sendError(connection: connection, status: "400 Bad Request", code: "INVALID_MODE", message: "Invalid snapshot mode '\(m)'. Expected 'text' or 'json'", origin: origin)
                     return true
                 }
             }
@@ -184,12 +185,12 @@ extension DinoAgentServer {
                     sendJSON(connection: connection, object: resp, origin: origin)
                 }
             } catch {
-                sendJSON(connection: connection, object: ["success": false, "error": error.localizedDescription, "code": "SNAPSHOT_ERROR"], origin: origin)
+                sendError(connection: connection, status: "500 Internal Server Error", code: "SNAPSHOT_ERROR", message: error.localizedDescription, origin: origin)
             }
             return true
 
         case ("GET", "/find"), ("POST", "/find"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             var roleQ = queryItem("role")?.trimmingCharacters(in: .whitespacesAndNewlines)
             var textQ = queryItem("text")?.trimmingCharacters(in: .whitespacesAndNewlines)
             var selQ = queryItem("selector")?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -292,25 +293,24 @@ extension DinoAgentServer {
                let success = result["success"] as? Bool, success {
                 sendJSON(connection: connection, object: result, origin: origin)
             } else {
-                sendResponse(connection: connection, status: "404 Not Found", body: "{\"success\":false,\"code\":\"ELEMENT_NOT_FOUND\",\"message\":\"No element found matching query\"}", origin: origin)
+                sendError(connection: connection, status: "404 Not Found", code: "ELEMENT_NOT_FOUND", message: "No element found matching query", origin: origin)
             }
             return true
 
         case ("GET", "/find/semantic"), ("POST", "/find/semantic"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             var query = queryItem("query")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? queryItem("q")?.trimmingCharacters(in: .whitespacesAndNewlines)
             var role = queryItem("role")?.trimmingCharacters(in: .whitespacesAndNewlines)
             var vpOnly = queryBool("viewportOnly") || queryBool("viewport")
 
-            if method == "POST", let bodyData = bodyData, !bodyData.isEmpty,
-               let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] {
+            if method == "POST", let json = bodyJSON {
                 if let q = json["query"] as? String ?? json["q"] as? String { query = q.trimmingCharacters(in: .whitespacesAndNewlines) }
                 if let r = json["role"] as? String { role = r.trimmingCharacters(in: .whitespacesAndNewlines) }
                 if let v = json["viewportOnly"] as? Bool { vpOnly = v }
             }
 
             guard let cleanQuery = query, !cleanQuery.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing required 'query' parameter\",\"code\":\"MISSING_QUERY\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_QUERY", message: "Missing required 'query' parameter", origin: origin)
                 return true
             }
 
@@ -322,15 +322,15 @@ extension DinoAgentServer {
                 } else {
                     let code = (result["code"] as? String) ?? "SEMANTIC_MATCH_NOT_FOUND"
                     let msg = (result["message"] as? String) ?? "No element found matching semantic query"
-                    sendResponse(connection: connection, status: "404 Not Found", body: "{\"success\":false,\"code\":\"\(code)\",\"message\":\"\(msg)\"}", origin: origin)
+                    sendError(connection: connection, status: "404 Not Found", code: code, message: msg, origin: origin)
                 }
             } catch {
-                sendResponse(connection: connection, status: "500 Internal Server Error", body: "{\"error\":\"\(error.localizedDescription)\",\"code\":\"SEMANTIC_FIND_ERROR\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "500 Internal Server Error", code: "SEMANTIC_FIND_ERROR", message: error.localizedDescription, origin: origin)
             }
             return true
 
         case ("GET", "/diff"), ("POST", "/diff"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             var vpOnly = queryBool("viewportOnly") || queryBool("viewport")
             var mode = queryItem("mode")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
@@ -362,71 +362,60 @@ extension DinoAgentServer {
                     sendJSON(connection: connection, object: resp, origin: origin)
                 }
             } catch {
-                sendJSON(connection: connection, object: ["success": false, "error": error.localizedDescription, "code": "DIFF_ERROR"], origin: origin)
+                sendError(connection: connection, status: "500 Internal Server Error", code: "DIFF_ERROR", message: error.localizedDescription, origin: origin)
             }
             return true
 
         case ("GET", "/dialog"), ("POST", "/dialog"):
-            var targetTabId = queryItem("tabId")
-            var bodyJson: [String: Any]? = nil
-            if method == "POST", let bodyData = bodyData, !bodyData.isEmpty {
-                guard let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] else {
-                    sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Malformed JSON in dialog body\",\"code\":\"MALFORMED_JSON\",\"success\":false}", origin: origin)
-                    return true
+            if method == "POST", let bodyData = bodyData, !bodyData.isEmpty, bodyJSON == nil {
+                sendError(connection: connection, status: "400 Bad Request", code: "MALFORMED_JSON", message: "Malformed JSON in dialog body", origin: origin)
+                return true
+            }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+
+            let rawPolicy = (bodyJSON?["policy"] as? String) ?? queryItem("policy")
+            let rawAction = (bodyJSON?["action"] as? String) ?? queryItem("action")
+            let rawResponse = (bodyJSON?["response"] as? String) ?? (bodyJSON?["promptResponse"] as? String) ?? queryItem("response") ?? queryItem("promptResponse")
+
+            if method == "GET" && (rawPolicy != nil || rawAction != nil || rawResponse != nil) {
+                sendError(connection: connection, status: "405 Method Not Allowed", code: "METHOD_NOT_ALLOWED", message: "Use POST /dialog to change dialog policy or resolve dialogs", origin: origin)
+                return true
+            }
+
+            if method == "POST" {
+                // 1. Validate 'policy' if provided
+                if let rawPolicy = rawPolicy {
+                    let cleanPolicy = rawPolicy.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard ["accept", "dismiss", "wait"].contains(cleanPolicy) else {
+                        sendError(connection: connection, status: "400 Bad Request", code: "INVALID_POLICY", message: "Invalid dialog policy '\(rawPolicy)'. Expected 'accept', 'dismiss', or 'wait'", origin: origin)
+                        return true
+                    }
+                    activeTab.dialogPolicy = cleanPolicy
                 }
-                bodyJson = json
-                if let t = json["tabId"] as? String { targetTabId = t }
-            }
 
-            guard let activeTab = requireTab(id: targetTabId, connection: connection, origin: origin) else { return true }
-
-            let rawPolicy = (bodyJson?["policy"] as? String) ?? queryItem("policy")
-            let rawAction = (bodyJson?["action"] as? String) ?? queryItem("action")
-            let rawResponse = (bodyJson?["response"] as? String) ?? (bodyJson?["promptResponse"] as? String) ?? queryItem("response") ?? queryItem("promptResponse")
-
-            // 1. Validate 'policy' if provided
-            if let rawPolicy = rawPolicy {
-                let cleanPolicy = rawPolicy.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-                guard ["accept", "dismiss", "wait"].contains(cleanPolicy) else {
-                    sendResponse(
-                        connection: connection,
-                        status: "400 Bad Request",
-                        body: "{\"error\":\"Invalid dialog policy '\(rawPolicy)'. Expected 'accept', 'dismiss', or 'wait'\",\"code\":\"INVALID_POLICY\",\"success\":false}",
-                        origin: origin
-                    )
-                    return true
+                // 2. Validate 'action' if provided
+                var actionToResolve: String? = nil
+                if let rawAction = rawAction {
+                    let cleanAction = rawAction.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard ["accept", "dismiss"].contains(cleanAction) else {
+                        sendError(connection: connection, status: "400 Bad Request", code: "INVALID_ACTION", message: "Invalid dialog action '\(rawAction)'. Expected 'accept' or 'dismiss'", origin: origin)
+                        return true
+                    }
+                    actionToResolve = cleanAction
                 }
-                activeTab.dialogPolicy = cleanPolicy
-            }
 
-            // 2. Validate 'action' if provided
-            var actionToResolve: String? = nil
-            if let rawAction = rawAction {
-                let cleanAction = rawAction.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-                guard ["accept", "dismiss"].contains(cleanAction) else {
-                    sendResponse(
-                        connection: connection,
-                        status: "400 Bad Request",
-                        body: "{\"error\":\"Invalid dialog action '\(rawAction)'. Expected 'accept' or 'dismiss'\",\"code\":\"INVALID_ACTION\",\"success\":false}",
-                        origin: origin
-                    )
-                    return true
+                // 3. Update prompt response text if provided
+                if let response = rawResponse {
+                    activeTab.dialogPromptResponse = response
                 }
-                actionToResolve = cleanAction
-            }
 
-            // 3. Update prompt response text if provided
-            if let response = rawResponse {
-                activeTab.dialogPromptResponse = response
-            }
-
-            // 4. If a dialog is waiting and an action or non-wait policy was specified, resolve it!
-            let effectiveAction = actionToResolve ?? (activeTab.dialogPolicy == "wait" ? nil : activeTab.dialogPolicy)
-            if let resolveAct = effectiveAction, activeTab.pendingDialog != nil {
-                activeTab.resolvePendingDialog(action: resolveAct, responseText: activeTab.dialogPromptResponse)
-                // If the previous policy was "wait", one waiting dialog has been addressed; restore safe default "dismiss" unless caller explicitly supplied policy
-                if rawPolicy == nil && activeTab.dialogPolicy == "wait" {
-                    activeTab.dialogPolicy = "dismiss"
+                // 4. If a dialog is waiting and an action or non-wait policy was specified, resolve it!
+                let effectiveAction = actionToResolve ?? (activeTab.dialogPolicy == "wait" ? nil : activeTab.dialogPolicy)
+                if let resolveAct = effectiveAction, activeTab.pendingDialog != nil {
+                    activeTab.resolvePendingDialog(action: resolveAct, responseText: activeTab.dialogPromptResponse)
+                    if rawPolicy == nil && activeTab.dialogPolicy == "wait" {
+                        activeTab.dialogPolicy = "dismiss"
+                    }
                 }
             }
 
@@ -449,7 +438,11 @@ extension DinoAgentServer {
             return true
 
         case ("GET", "/screenshot"), ("POST", "/screenshot"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            if let bodyData = bodyData, !bodyData.isEmpty, bodyJSON == nil {
+                sendError(connection: connection, status: "400 Bad Request", code: "MALFORMED_JSON", message: "Malformed JSON in screenshot body", origin: origin)
+                return true
+            }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             var isLabeled = queryBool("labeled")
             var isSomCrop = queryBool("somCrop") || queryBool("container") || queryBool("cropContainer")
             var isFullPage = queryBool("fullPage") || queryBool("fullpage")
@@ -462,16 +455,12 @@ extension DinoAgentServer {
             if let clipStr = queryItem("clip") {
                 let parts = clipStr.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
                 guard parts.count == 4, parts[2] > 0, parts[3] > 0, !parts[0].isNaN, !parts[1].isNaN, !parts[2].isNaN, !parts[3].isNaN else {
-                    sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Invalid clip parameter. Expected 4 positive numbers x,y,width,height\",\"code\":\"INVALID_CLIP\",\"success\":false}", origin: origin)
+                    sendError(connection: connection, status: "400 Bad Request", code: "INVALID_CLIP", message: "Invalid clip parameter. Expected 4 positive numbers x,y,width,height", origin: origin)
                     return true
                 }
                 clipRect = CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
             }
-            if let bodyData = bodyData, !bodyData.isEmpty {
-                guard let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] else {
-                    sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Malformed JSON in screenshot body\",\"code\":\"MALFORMED_JSON\",\"success\":false}", origin: origin)
-                    return true
-                }
+            if let json = bodyJSON {
                 if let labeledBool = json["labeled"] as? Bool { isLabeled = labeledBool }
                 if let somBool = json["somCrop"] as? Bool ?? json["container"] as? Bool ?? json["cropContainer"] as? Bool { isSomCrop = somBool }
                 if let fp = json["fullPage"] as? Bool ?? json["fullpage"] as? Bool { isFullPage = fp }
@@ -492,12 +481,12 @@ extension DinoAgentServer {
                     } else if let clipStr = clipRaw as? String {
                         let parts = clipStr.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
                         guard parts.count == 4, parts[2] > 0, parts[3] > 0, !parts[0].isNaN, !parts[1].isNaN, !parts[2].isNaN, !parts[3].isNaN else {
-                            sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Invalid clip string in body. Expected x,y,width,height with positive dimensions\",\"code\":\"INVALID_CLIP\",\"success\":false}", origin: origin)
+                            sendError(connection: connection, status: "400 Bad Request", code: "INVALID_CLIP", message: "Invalid clip string in body. Expected x,y,width,height with positive dimensions", origin: origin)
                             return true
                         }
                         clipRect = CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
                     } else {
-                        sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Invalid clip object. Expected {x, y, width > 0, height > 0}\",\"code\":\"INVALID_CLIP\",\"success\":false}", origin: origin)
+                        sendError(connection: connection, status: "400 Bad Request", code: "INVALID_CLIP", message: "Invalid clip object. Expected {x, y, width > 0, height > 0}", origin: origin)
                         return true
                     }
                 }
@@ -507,17 +496,17 @@ extension DinoAgentServer {
                 if let png = image.pngData(scale: scaleFactor) {
                     sendRaw(connection: connection, contentType: "image/png", data: png, origin: origin)
                 } else {
-                    sendResponse(connection: connection, status: "500 Internal Server Error", body: "{\"error\":\"Failed to encode PNG data\",\"code\":\"PNG_ENCODE_FAILED\",\"success\":false}", origin: origin)
+                    sendError(connection: connection, status: "500 Internal Server Error", code: "PNG_ENCODE_FAILED", message: "Failed to encode PNG data", origin: origin)
                 }
             } catch {
                 let errMsg = error.localizedDescription
                 let code = errMsg.contains("not found") ? "ELEMENT_NOT_FOUND" : "SCREENSHOT_ERROR"
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"\(errMsg)\",\"code\":\"\(code)\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: code == "ELEMENT_NOT_FOUND" ? "404 Not Found" : "400 Bad Request", code: code, message: errMsg, origin: origin)
             }
             return true
 
         case ("GET", "/pdf"), ("POST", "/pdf"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             let pdfConfig = WKPDFConfiguration()
             if let clipStr = queryItem("clip") {
                 let parts = clipStr.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
@@ -525,8 +514,7 @@ extension DinoAgentServer {
                     pdfConfig.rect = CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
                 }
             }
-            if let bodyData = bodyData, !bodyData.isEmpty,
-               let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] {
+            if let json = bodyJSON {
                 if let clipDict = json["clip"] as? [String: Any],
                    let x = (clipDict["x"] as? NSNumber)?.doubleValue,
                    let y = (clipDict["y"] as? NSNumber)?.doubleValue,
@@ -540,17 +528,16 @@ extension DinoAgentServer {
                 let pdfData = try await activeTab.generatePDF(configuration: pdfConfig)
                 sendRaw(connection: connection, contentType: "application/pdf", data: pdfData, origin: origin)
             } catch {
-                sendResponse(connection: connection, status: "500 Internal Server Error", body: "{\"error\":\"\(error.localizedDescription)\",\"code\":\"PDF_EXPORT_FAILED\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "500 Internal Server Error", code: "PDF_EXPORT_FAILED", message: error.localizedDescription, origin: origin)
             }
             return true
 
         case ("GET", "/extract"), ("POST", "/extract"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             var selector: String? = queryItem("selector") ?? queryItem("target") ?? queryItem("s")
             var mode: String = queryItem("mode") ?? queryItem("m") ?? "auto"
 
-            if let bodyData = bodyData, !bodyData.isEmpty,
-               let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] {
+            if let json = bodyJSON {
                 if let s = json["selector"] as? String ?? json["target"] as? String { selector = s }
                 if let m = json["mode"] as? String { mode = m }
             }
@@ -558,16 +545,19 @@ extension DinoAgentServer {
             await activeTab.driver.ensureDinoScriptInjected()
             let selArg = selector ?? ""
             let script = "return window.__dino && window.__dino.extract ? window.__dino.extract(selector || null, mode) : null;"
-            let res = try? await activeTab.driver.callAsyncIsolatedWithTimeout(script, arguments: ["selector": selArg, "mode": mode], timeoutSeconds: 10.0)
-
-            if let dict = res as? [String: Any], let success = dict["success"] as? Bool, success {
-                sendJSON(connection: connection, object: dict, origin: origin)
-            } else if let dict = res as? [String: Any] {
-                let msg = (dict["message"] as? String) ?? "Failed to extract structured data from page"
-                let code = (dict["code"] as? String) ?? "EXTRACT_FAILED"
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"\(msg)\",\"code\":\"\(code)\",\"success\":false}", origin: origin)
-            } else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Extraction produced no data or core script not ready\",\"code\":\"NO_DATA\",\"success\":false}", origin: origin)
+            do {
+                let res = try await activeTab.driver.callAsyncIsolatedWithTimeout(script, arguments: ["selector": selArg, "mode": mode], timeoutSeconds: 10.0)
+                if let dict = res as? [String: Any], let success = dict["success"] as? Bool, success {
+                    sendJSON(connection: connection, object: dict, origin: origin)
+                } else if let dict = res as? [String: Any] {
+                    let msg = (dict["message"] as? String) ?? "Failed to extract structured data from page"
+                    let code = (dict["code"] as? String) ?? "EXTRACT_FAILED"
+                    sendError(connection: connection, status: "422 Unprocessable Content", code: code, message: msg, origin: origin)
+                } else {
+                    sendError(connection: connection, status: "422 Unprocessable Content", code: "NO_DATA", message: "Extraction produced no data or core script not ready", origin: origin)
+                }
+            } catch {
+                sendError(connection: connection, status: "408 Request Timeout", code: "EXTRACT_TIMEOUT", message: error.localizedDescription, origin: origin)
             }
             return true
 
@@ -601,7 +591,7 @@ extension DinoAgentServer {
             return true
 
         case ("GET", "/stream"), ("HEAD", "/stream"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             var corsHeader = ""
             if let origin = origin, !origin.isEmpty, Self.isAllowedOrigin(origin) {
                 corsHeader = "Access-Control-Allow-Origin: \(origin)\r\n"

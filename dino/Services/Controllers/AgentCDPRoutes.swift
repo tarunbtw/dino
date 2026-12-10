@@ -116,8 +116,54 @@ final class DinoCDPSessionManager {
 
     func notifyTargetCreated(tab: Tab, serverPort: UInt16) {
         let info = cdpTargetInfo(for: tab, serverPort: serverPort)
-        for session in sessions.values where session.discoveryEnabled {
-            session.sendEvent(method: "Target.targetCreated", params: ["targetInfo": info])
+        for session in sessions.values {
+            if session.discoveryEnabled {
+                session.sendEvent(method: "Target.targetCreated", params: ["targetInfo": info])
+            }
+            if session.autoAttachEnabled {
+                let sessId = UUID().uuidString
+                session.sessionMap[sessId] = tab.id
+                session.sendEvent(method: "Target.attachedToTarget", params: [
+                    "sessionId": sessId,
+                    "targetInfo": info,
+                    "waitingForDebugger": false
+                ])
+            }
+        }
+    }
+
+    func notifyFrameNavigated(tab: Tab) {
+        let frameId = tab.id.uuidString
+        let urlStr = tab.webView.url?.absoluteString ?? tab.url?.absoluteString ?? ""
+        let origin = tab.webView.url?.host ?? tab.url?.host ?? ""
+        let frameObj: [String: Any] = [
+            "frame": [
+                "id": frameId,
+                "loaderId": frameId,
+                "url": urlStr,
+                "securityOrigin": origin,
+                "mimeType": "text/html"
+            ]
+        ]
+        for session in sessions.values {
+            if session.pageTabId == tab.id {
+                session.sendEvent(method: "Page.frameNavigated", params: frameObj)
+            }
+            for (sessId, tid) in session.sessionMap where tid == tab.id {
+                session.sendEvent(method: "Page.frameNavigated", params: frameObj, sessionId: sessId)
+            }
+        }
+    }
+
+    func notifyLoadEventFired(tab: Tab) {
+        let params: [String: Any] = ["timestamp": Date().timeIntervalSince1970]
+        for session in sessions.values {
+            if session.pageTabId == tab.id {
+                session.sendEvent(method: "Page.loadEventFired", params: params)
+            }
+            for (sessId, tid) in session.sessionMap where tid == tab.id {
+                session.sendEvent(method: "Page.loadEventFired", params: params, sessionId: sessId)
+            }
         }
     }
 
@@ -125,6 +171,78 @@ final class DinoCDPSessionManager {
         for session in sessions.values where session.discoveryEnabled {
             session.sendEvent(method: "Target.targetDestroyed", params: ["targetId": tabId])
         }
+    }
+}
+
+// MARK: - RFC 6455 Frame Decoder
+
+nonisolated enum CDPWebSocketFrameParser {
+    static let maxPayloadBytes: UInt64 = 16 * 1024 * 1024
+
+    enum DecodeResult {
+        case incomplete
+        case protocolError(UInt16)
+        case frame(opcode: UInt8, fin: Bool, payload: Data, consumed: Int)
+    }
+
+    static func decodeNextFrame(from buffer: Data) -> DecodeResult {
+        guard buffer.count >= 2 else { return .incomplete }
+        let b0 = buffer[buffer.startIndex]
+        let b1 = buffer[buffer.startIndex + 1]
+
+        let fin = (b0 & 0x80) != 0
+        let opcode = b0 & 0x0F
+        let isMasked = (b1 & 0x80) != 0
+        var payloadLen = UInt64(b1 & 0x7F)
+
+        // RFC 6455 §5.1 requires every client-to-server frame to be masked.
+        guard isMasked else {
+            return .protocolError(1002)
+        }
+
+        var headerSize = 2
+        if payloadLen == 126 {
+            headerSize = 4
+            guard buffer.count >= headerSize else { return .incomplete }
+            let high = UInt64(buffer[buffer.startIndex + 2])
+            let low = UInt64(buffer[buffer.startIndex + 3])
+            payloadLen = (high << 8) | low
+        } else if payloadLen == 127 {
+            headerSize = 10
+            guard buffer.count >= headerSize else { return .incomplete }
+            var len: UInt64 = 0
+            for i in 0..<8 {
+                len = (len << 8) | UInt64(buffer[buffer.startIndex + 2 + i])
+            }
+            payloadLen = len
+        }
+
+        // Reject oversized payloads BEFORE converting UInt64 -> Int to prevent arithmetic overflow traps.
+        guard payloadLen <= maxPayloadBytes else {
+            return .protocolError(1009)
+        }
+
+        let maskOffset = buffer.startIndex + headerSize
+        headerSize += 4
+        guard buffer.count >= headerSize else { return .incomplete }
+        let maskKey: [UInt8] = [
+            buffer[maskOffset],
+            buffer[maskOffset + 1],
+            buffer[maskOffset + 2],
+            buffer[maskOffset + 3]
+        ]
+
+        let payloadIntLen = Int(payloadLen)
+        let totalFrameSize = headerSize + payloadIntLen
+        guard buffer.count >= totalFrameSize else { return .incomplete }
+
+        let payloadStart = buffer.startIndex + headerSize
+        let payloadEnd = payloadStart + payloadIntLen
+        var payloadData = buffer.subdata(in: payloadStart..<payloadEnd)
+        for i in 0..<payloadData.count {
+            payloadData[payloadData.startIndex + i] ^= maskKey[i % 4]
+        }
+        return .frame(opcode: opcode, fin: fin, payload: payloadData, consumed: totalFrameSize)
     }
 }
 
@@ -137,8 +255,11 @@ final class DinoCDPWebSocketSession {
     weak var server: DinoAgentServer?
 
     var discoveryEnabled: Bool = false
+    var autoAttachEnabled: Bool = false
     var sessionMap: [String: UUID] = [:]
     private var buffer = Data()
+    private var fragmentedOpcode: UInt8? = nil
+    private var fragmentedPayload = Data()
     private var isClosed = false
 
     init(connection: NWConnection, path: String, server: DinoAgentServer) {
@@ -187,87 +308,78 @@ final class DinoCDPWebSocketSession {
     }
 
     private func processBuffer() {
-        while buffer.count >= 2 {
-            let b0 = buffer[buffer.startIndex]
-            let b1 = buffer[buffer.startIndex + 1]
-
-            let fin = (b0 & 0x80) != 0
-            let opcode = b0 & 0x0F
-            let isMasked = (b1 & 0x80) != 0
-            var payloadLen = UInt64(b1 & 0x7F)
-
-            var headerSize = 2
-            if payloadLen == 126 {
-                headerSize = 4
-                if buffer.count < headerSize { return }
-                let high = UInt64(buffer[buffer.startIndex + 2])
-                let low = UInt64(buffer[buffer.startIndex + 3])
-                payloadLen = (high << 8) | low
-            } else if payloadLen == 127 {
-                headerSize = 10
-                if buffer.count < headerSize { return }
-                var len: UInt64 = 0
-                for i in 0..<8 {
-                    len = (len << 8) | UInt64(buffer[buffer.startIndex + 2 + i])
-                }
-                payloadLen = len
-            }
-
-            var maskKey: [UInt8] = []
-            if isMasked {
-                if buffer.count < headerSize + 4 { return }
-                maskKey = [
-                    buffer[buffer.startIndex + headerSize],
-                    buffer[buffer.startIndex + headerSize + 1],
-                    buffer[buffer.startIndex + headerSize + 2],
-                    buffer[buffer.startIndex + headerSize + 3]
-                ]
-                headerSize += 4
-            }
-
-            let totalFrameSize = headerSize + Int(payloadLen)
-            if buffer.count < totalFrameSize {
+        while !isClosed {
+            switch CDPWebSocketFrameParser.decodeNextFrame(from: buffer) {
+            case .incomplete:
                 return
+            case .protocolError(let closeCode):
+                sendCloseFrame(code: closeCode)
+                close()
+                return
+            case .frame(let opcode, let fin, let payload, let consumed):
+                buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + consumed))
+                handleFrame(opcode: opcode, fin: fin, payload: payload)
             }
-
-            let payloadStart = buffer.startIndex + headerSize
-            let payloadEnd = payloadStart + Int(payloadLen)
-            var payloadData = buffer.subdata(in: payloadStart..<payloadEnd)
-
-            buffer.removeSubrange(buffer.startIndex..<payloadEnd)
-
-            if isMasked && !maskKey.isEmpty {
-                var unmasked = payloadData
-                for i in 0..<unmasked.count {
-                    unmasked[unmasked.startIndex + i] ^= maskKey[i % 4]
-                }
-                payloadData = unmasked
-            }
-
-            handleFrame(opcode: opcode, fin: fin, payload: payloadData)
         }
     }
 
     private func handleFrame(opcode: UInt8, fin: Bool, payload: Data) {
         switch opcode {
-        case 0x1: // Text frame
-            if let text = String(data: payload, encoding: .utf8) {
-                handleMessage(text)
+        case 0x0: // Continuation frame
+            guard let activeOp = fragmentedOpcode else {
+                sendCloseFrame(code: 1002)
+                close()
+                return
+            }
+            if UInt64(fragmentedPayload.count + payload.count) > CDPWebSocketFrameParser.maxPayloadBytes {
+                sendCloseFrame(code: 1009)
+                close()
+                return
+            }
+            fragmentedPayload.append(payload)
+            if fin {
+                let fullPayload = fragmentedPayload
+                fragmentedOpcode = nil
+                fragmentedPayload.removeAll(keepingCapacity: false)
+                dispatchCompletedPayload(opcode: activeOp, payload: fullPayload)
+            }
+        case 0x1, 0x2: // Text or binary data frame
+            guard fragmentedOpcode == nil else {
+                sendCloseFrame(code: 1002)
+                close()
+                return
+            }
+            if fin {
+                dispatchCompletedPayload(opcode: opcode, payload: payload)
+            } else {
+                fragmentedOpcode = opcode
+                fragmentedPayload = payload
             }
         case 0x8: // Close frame
-            sendCloseFrame()
+            sendCloseFrame(code: 1000)
             close()
         case 0x9: // Ping frame
             sendPongFrame(payload: payload)
         case 0xA: // Pong frame
             break
         default:
-            break
+            sendCloseFrame(code: 1002)
+            close()
         }
     }
 
-    private func sendCloseFrame() {
-        let frame = Data([0x88, 0x00])
+    private func dispatchCompletedPayload(opcode: UInt8, payload: Data) {
+        if opcode == 0x1 || opcode == 0x2 {
+            if let text = String(data: payload, encoding: .utf8) {
+                handleMessage(text)
+            }
+        }
+    }
+
+    private func sendCloseFrame(code: UInt16 = 1000) {
+        var frame = Data([0x88, 0x02])
+        var beCode = code.bigEndian
+        withUnsafeBytes(of: &beCode) { frame.append(contentsOf: $0) }
         connection.send(content: frame, completion: .contentProcessed { _ in })
     }
 
@@ -482,7 +594,73 @@ final class DinoCDPWebSocketSession {
             sendResult(id: id, result: [:], sessionId: sessionId)
 
         case "Target.setAutoAttach":
+            let autoAttach = (params["autoAttach"] as? Bool) ?? true
+            self.autoAttachEnabled = autoAttach
             sendResult(id: id, result: [:], sessionId: sessionId)
+            if autoAttach, let store = store {
+                for tab in store.tabs {
+                    let info = cdpTargetInfo(for: tab, serverPort: serverPort)
+                    let sessId = UUID().uuidString
+                    sessionMap[sessId] = tab.id
+                    sendEvent(method: "Target.attachedToTarget", params: [
+                        "sessionId": sessId,
+                        "targetInfo": info,
+                        "waitingForDebugger": false
+                    ])
+                }
+            }
+
+        // MARK: - DOM Domain
+        case "DOM.getDocument":
+            guard let tab = resolveTargetTab(sessionId: sessionId) else {
+                sendError(id: id, code: -32000, message: "Target tab not found", sessionId: sessionId)
+                return
+            }
+            let maxDepth = (params["depth"] as? Int) ?? 3
+            let domScript = """
+            return (() => {
+                let nextId = 1;
+                function serialize(node, depth) {
+                    const id = nextId++;
+                    const obj = {
+                        nodeId: id,
+                        backendNodeId: id,
+                        nodeType: node.nodeType,
+                        nodeName: node.nodeName || '',
+                        localName: (node.localName || '').toLowerCase(),
+                        nodeValue: node.nodeValue || ''
+                    };
+                    if (node.nodeType === 9) {
+                        obj.documentURL = document.location ? document.location.href : '';
+                        obj.baseURL = document.baseURI || obj.documentURL;
+                    }
+                    if (node.attributes && node.attributes.length > 0) {
+                        const attrs = [];
+                        for (let i = 0; i < node.attributes.length; i++) {
+                            attrs.push(node.attributes[i].name, node.attributes[i].value);
+                        }
+                        obj.attributes = attrs;
+                    }
+                    const childCount = node.childNodes ? node.childNodes.length : 0;
+                    obj.childNodeCount = childCount;
+                    if (depth !== 0 && childCount > 0) {
+                        const children = [];
+                        const nextDepth = depth < 0 ? -1 : depth - 1;
+                        for (let i = 0; i < Math.min(childCount, 200); i++) {
+                            children.push(serialize(node.childNodes[i], nextDepth));
+                        }
+                        obj.children = children;
+                    }
+                    return obj;
+                }
+                return serialize(document, maxDepth);
+            })();
+            """
+            if let root = try? await tab.webView.callAsyncJavaScript(domScript, arguments: ["maxDepth": maxDepth], in: nil, contentWorld: .page) as? [String: Any] {
+                sendResult(id: id, result: ["root": root], sessionId: sessionId)
+            } else {
+                sendError(id: id, code: -32000, message: "Failed to serialize document", sessionId: sessionId)
+            }
 
         // MARK: - Page Domain
         case "Page.navigate":
@@ -515,18 +693,7 @@ final class DinoCDPWebSocketSession {
             await tab.waitForNavigationSettled(timeout: 15.0)
             let frameId = tab.id.uuidString
             let loaderId = UUID().uuidString
-            let finalURL = tab.url?.absoluteString ?? urlStr
             sendResult(id: id, result: ["frameId": frameId, "loaderId": loaderId], sessionId: sessionId)
-            sendEvent(method: "Page.frameNavigated", params: [
-                "frame": [
-                    "id": frameId,
-                    "loaderId": loaderId,
-                    "url": finalURL,
-                    "securityOrigin": tab.url?.host ?? url.host ?? "",
-                    "mimeType": "text/html"
-                ]
-            ], sessionId: sessionId)
-            sendEvent(method: "Page.loadEventFired", params: ["timestamp": Date().timeIntervalSince1970], sessionId: sessionId)
 
         case "Page.reload":
             let tab = resolveTargetTab(sessionId: sessionId)
@@ -627,9 +794,9 @@ final class DinoCDPWebSocketSession {
             let button = params["button"] as? String ?? "left"
             let clickCount = (params["clickCount"] as? Int) ?? 1
 
-            if type == "mousePressed" || clickCount > 0 {
+            if type == "mousePressed" {
                 var act = DinoAction()
-                act.action = button == "right" ? "right_click" : (clickCount == 2 ? "dblclick" : "click")
+                act.action = button == "right" ? "right_click" : (clickCount >= 2 ? "dblclick" : "click")
                 act.x = CGFloat(x)
                 act.y = CGFloat(y)
                 act.native = true
@@ -649,9 +816,14 @@ final class DinoCDPWebSocketSession {
                 sendError(id: id, code: -32000, message: "Target tab not found", sessionId: sessionId)
                 return
             }
+            let keyEventType = params["type"] as? String ?? "keyDown"
+            guard keyEventType == "keyDown" || keyEventType == "rawKeyDown" || keyEventType == "char" else {
+                sendResult(id: id, result: [:], sessionId: sessionId)
+                return
+            }
             let text = params["text"] as? String
             let key = params["key"] as? String
-            if let t = text, !t.isEmpty {
+            if let t = text, !t.isEmpty, keyEventType == "char" || (key == nil || key?.count == 1) {
                 var act = DinoAction()
                 act.action = "type"
                 act.text = t
@@ -679,6 +851,7 @@ final class DinoCDPWebSocketSession {
         // MARK: - Session & Lifecycle Handshake Acks
         case "Page.enable", "Page.disable", "Runtime.enable", "Runtime.disable",
              "Runtime.runIfWaitingForDebugger", "Network.enable", "Network.disable",
+             "DOM.enable", "DOM.disable",
              "Log.enable", "Log.disable", "Security.enable",
              "Emulation.setDeviceMetricsOverride", "Emulation.clearDeviceMetricsOverride":
             sendResult(id: id, result: [:], sessionId: sessionId)
@@ -695,17 +868,17 @@ final class DinoCDPWebSocketSession {
 extension DinoAgentServer {
     func handleCDPWebSocketUpgrade(path: String, headers: [String: String], connection: DinoConnection) {
         guard let nwConn = connection.nwConnection else {
-            sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"CDP WebSocket upgrade requires TCP connection\",\"code\":\"WS_REQUIRES_TCP\",\"success\":false}")
+            sendError(connection: connection, status: "400 Bad Request", code: "WS_REQUIRES_TCP", message: "CDP WebSocket upgrade requires TCP connection")
             return
         }
         guard let key = headers["sec-websocket-key"]?.trimmingCharacters(in: .whitespaces), !key.isEmpty else {
-            sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing Sec-WebSocket-Key\",\"code\":\"MISSING_KEY\",\"success\":false}")
+            sendError(connection: connection, status: "400 Bad Request", code: "MISSING_KEY", message: "Missing Sec-WebSocket-Key")
             return
         }
 
         // Validate Origin header to protect against Cross-Site WebSocket Hijacking (CSWSH)
         if let origin = headers["origin"], !origin.isEmpty, !Self.isAllowedOrigin(origin) {
-            sendResponse(connection: connection, status: "403 Forbidden", body: "{\"error\":\"Forbidden Origin: Cross-origin WebSocket access is disallowed\",\"code\":\"FORBIDDEN\",\"success\":false}")
+            sendError(connection: connection, status: "403 Forbidden", code: "FORBIDDEN", message: "Forbidden Origin: Cross-origin WebSocket access is disallowed")
             return
         }
 
@@ -715,9 +888,16 @@ extension DinoAgentServer {
 
         var protoHeader = ""
         if let proto = headers["sec-websocket-protocol"] {
-            let firstProto = proto.components(separatedBy: ",").first?.trimmingCharacters(in: .whitespaces) ?? ""
-            if !firstProto.isEmpty {
-                protoHeader = "Sec-WebSocket-Protocol: \(firstProto)\r\n"
+            let parts = proto.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            // Never echo secrets (like bearer tokens passed via Sec-WebSocket-Protocol) or CRLF-containing headers
+            if let safeProto = parts.first(where: { p in
+                !p.isEmpty &&
+                p.lowercased() != "token" &&
+                !p.contains("\r") && !p.contains("\n") &&
+                !Self.constantTimeEquals(p, self.token) &&
+                p.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil
+            }) {
+                protoHeader = "Sec-WebSocket-Protocol: \(safeProto)\r\n"
             }
         }
 
@@ -794,7 +974,7 @@ extension DinoAgentServer {
             }
             let newTab = store.newTab(url: targetURL)
             DinoCDPSessionManager.shared.notifyTargetCreated(tab: newTab, serverPort: self.port)
-            let targetObj = cdpTargetJSON(for: newTab, serverPort: self.port)
+            let targetObj = cdpTargetJSON(for: newTab, serverPort: self.port, token: self.token)
             sendJSON(connection: connection, object: targetObj, origin: origin)
             return true
 

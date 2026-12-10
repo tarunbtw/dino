@@ -14,14 +14,14 @@ extension DinoAgentServer {
         switch action {
         case "back":
             if !tab.canGoBack {
-                sendJSON(connection: connection, object: ["success": false, "action": "back", "code": "CANNOT_GO_BACK", "error": "Cannot go back: navigation history is empty"], origin: origin)
+                sendError(connection: connection, status: "409 Conflict", code: "CANNOT_GO_BACK", message: "Cannot go back: navigation history is empty", extra: ["action": "back"], origin: origin)
             } else {
                 tab.goBack()
                 sendJSON(connection: connection, object: ["success": true, "action": "back"], origin: origin)
             }
         case "forward":
             if !tab.canGoForward {
-                sendJSON(connection: connection, object: ["success": false, "action": "forward", "code": "CANNOT_GO_FORWARD", "error": "Cannot go forward: navigation history is empty"], origin: origin)
+                sendError(connection: connection, status: "409 Conflict", code: "CANNOT_GO_FORWARD", message: "Cannot go forward: navigation history is empty", extra: ["action": "forward"], origin: origin)
             } else {
                 tab.goForward()
                 sendJSON(connection: connection, object: ["success": true, "action": "forward"], origin: origin)
@@ -38,14 +38,14 @@ extension DinoAgentServer {
         switch (method, cleanPath) {
         case ("POST", "/navigate"):
             guard let bodyData = bodyData, !bodyData.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing body in /navigate\",\"code\":\"MISSING_BODY\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_BODY", message: "Missing body in /navigate", origin: origin)
                 return true
             }
             guard let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Malformed JSON in request body\",\"code\":\"MALFORMED_JSON\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MALFORMED_JSON", message: "Malformed JSON in request body", origin: origin)
                 return true
             }
-            let tid = (json["tabId"] as? String) ?? queryItem("tabId")
+            let tid = extractTabId(queryItem: queryItem, bodyJSON: json)
             let activeTab: Tab
             if let target = resolveTab(id: tid) {
                 activeTab = target
@@ -65,26 +65,26 @@ extension DinoAgentServer {
                 handleNavAction(action, tab: activeTab, connection: connection, origin: origin)
             } else {
                 guard let urlStr = json["url"] as? String, let url = URL(string: urlStr), let scheme = url.scheme?.lowercased() else {
-                    sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing or invalid url in body\",\"code\":\"INVALID_URL\",\"success\":false}", origin: origin)
+                    sendError(connection: connection, status: "400 Bad Request", code: "INVALID_URL", message: "Missing or invalid url in body", origin: origin)
                     return true
                 }
                 if scheme == "javascript" {
-                    sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"javascript: URLs are not permitted in navigate. Use /evaluate instead.\",\"code\":\"INVALID_URL_SCHEME\",\"success\":false}", origin: origin)
+                    sendError(connection: connection, status: "400 Bad Request", code: "INVALID_URL_SCHEME", message: "javascript: URLs are not permitted in navigate. Use /evaluate instead.", origin: origin)
                     return true
                 }
                 let allowLocal = (json["allowLocalFiles"] as? Bool) ?? false
                 if scheme == "file" {
                     if !allowLocal {
-                        sendResponse(connection: connection, status: "403 Forbidden", body: "{\"error\":\"file:// URLs are disabled by default. Pass allowLocalFiles: true to navigate local files.\",\"code\":\"FILE_URLS_DISABLED\",\"success\":false}", origin: origin)
+                        sendError(connection: connection, status: "403 Forbidden", code: "FILE_URLS_DISABLED", message: "file:// URLs are disabled by default. Pass allowLocalFiles: true to navigate local files.", origin: origin)
                         return true
                     }
                     let filePath = url.path
                     if !FileManager.default.fileExists(atPath: filePath) {
-                        sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"File not found at path '\(filePath)'\",\"code\":\"FILE_NOT_FOUND\",\"success\":false}", origin: origin)
+                        sendError(connection: connection, status: "404 Not Found", code: "FILE_NOT_FOUND", message: "File not found at path '\(filePath)'", origin: origin)
                         return true
                     }
                     if DinoAgentServer.isSensitivePath(filePath) {
-                        sendResponse(connection: connection, status: "403 Forbidden", body: "{\"error\":\"Access to sensitive directory or credential file is blocked by Dino security policy.\",\"code\":\"ACCESS_DENIED\",\"success\":false}", origin: origin)
+                        sendError(connection: connection, status: "403 Forbidden", code: "ACCESS_DENIED", message: "Access to sensitive directory or credential file is blocked by Dino security policy.", origin: origin)
                         return true
                     }
                 }
@@ -149,12 +149,8 @@ extension DinoAgentServer {
             return true
 
         case ("POST", "/navigate/back"), ("POST", "/navigate/forward"), ("POST", "/navigate/reload"):
-            var tid = queryItem("tabId")
-            if let bodyData = bodyData,
-               let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any],
-               let bTid = json["tabId"] as? String {
-                tid = bTid
-            }
+            let bodyJSON = bodyData.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+            let tid = extractTabId(queryItem: queryItem, bodyJSON: bodyJSON)
             guard let activeTab = requireTab(id: tid, connection: connection, origin: origin) else { return true }
             let navAction = cleanPath.components(separatedBy: "/").last ?? "reload"
             handleNavAction(navAction, tab: activeTab, connection: connection, origin: origin)
@@ -170,13 +166,13 @@ extension DinoAgentServer {
             var textPattern = queryItem("text") ?? ""
             var stateExpected = queryItem("state")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
             var idleMs = 500
-            var tid: String? = nil
+            var bodyJSON: [String: Any]? = nil
 
             if let bodyData = bodyData,
                let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] {
-                tid = json["tabId"] as? String
+                bodyJSON = json
                 if let m = json["mode"] as? String { mode = m.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                if let q = json["quietMs"] as? Int { quietMs = q }
+                if let q = json["quietMs"] as? Int { quietMs = min(max(10, q), 60_000) }
                 if let t = json["timeoutMs"] as? Int { timeoutMs = t }
                 if let d = json["durationMs"] as? Int { durationMs = d }
                 if let s = json["selector"] as? String { selector = s }
@@ -184,8 +180,11 @@ extension DinoAgentServer {
                 if let u = json["url"] as? String, urlPattern.isEmpty { urlPattern = u }
                 if let tp = json["text"] as? String { textPattern = tp }
                 if let st = json["state"] as? String { stateExpected = st.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                if let i = json["idleMs"] as? Int { idleMs = i }
+                if let i = json["idleMs"] as? Int { idleMs = min(max(50, i), 60_000) }
             }
+            timeoutMs = min(max(50, timeoutMs), 300_000)
+            durationMs = min(max(0, durationMs), 300_000)
+            let tid = extractTabId(queryItem: queryItem, bodyJSON: bodyJSON)
             if !textPattern.isEmpty && (mode == "auto" || mode == "default") { mode = "text" }
             if !stateExpected.isEmpty && (mode == "auto" || mode == "default") { mode = "state" }
             if mode.isEmpty { mode = "auto" }
@@ -304,14 +303,16 @@ extension DinoAgentServer {
             case "stability", "stable", "domstable", "idle", "quiescence":
                 do {
                     let result = try await activeTab.waitForStability(quietMs: quietMs, timeoutMs: timeoutMs)
-                    sendJSON(connection: connection, object: result, origin: origin)
+                    let ok = (result["success"] as? Bool) ?? true
+                    let status = ok ? "200 OK" : ((result["reason"] as? String) == "timeout" ? "408 Request Timeout" : "422 Unprocessable Content")
+                    sendJSON(connection: connection, status: status, object: result, origin: origin)
                 } catch {
-                    sendResponse(connection: connection, status: "500 Internal Server Error", body: "{\"error\":\"\(error.localizedDescription)\",\"code\":\"WAIT_ERROR\",\"success\":false}", origin: origin)
+                    sendError(connection: connection, status: "500 Internal Server Error", code: "WAIT_ERROR", message: error.localizedDescription, origin: origin)
                 }
 
             case "selector":
                 guard !selector.isEmpty else {
-                    sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing selector string\",\"code\":\"MISSING_SELECTOR\",\"success\":false}", origin: origin)
+                    sendError(connection: connection, status: "400 Bad Request", code: "MISSING_SELECTOR", message: "Missing selector string", origin: origin)
                     return true
                 }
                 let startTime = Date()
@@ -395,7 +396,7 @@ extension DinoAgentServer {
                 if found {
                     sendJSON(connection: connection, object: ["success": true, "selector": selector, "message": "Element appeared"], origin: origin)
                 } else {
-                    sendJSON(connection: connection, object: ["success": false, "reason": "timeout", "message": "Timeout waiting for selector '\(selector)'"], origin: origin)
+                    sendError(connection: connection, status: "408 Request Timeout", code: "TIMEOUT", message: "Timeout waiting for selector '\(selector)'", extra: ["reason": "timeout"], origin: origin)
                 }
 
             case "networkidle", "network_idle":
@@ -413,7 +414,7 @@ extension DinoAgentServer {
                         return true
                     }
                 }
-                sendJSON(connection: connection, object: ["success": false, "reason": "timeout", "message": "Exceeded max wait of \(timeoutMs)ms waiting for network idle"], origin: origin)
+                sendError(connection: connection, status: "408 Request Timeout", code: "TIMEOUT", message: "Exceeded max wait of \(timeoutMs)ms waiting for network idle", extra: ["reason": "timeout"], origin: origin)
 
             case "navigation", "url":
                 let expectedPattern = !urlPattern.isEmpty ? urlPattern : selector
@@ -454,11 +455,11 @@ extension DinoAgentServer {
                     }
                 }
                 let timeoutMsg = !expectedPattern.isEmpty ? "Exceeded max wait of \(timeoutMs)ms waiting for navigation to \(expectedPattern)" : "Exceeded max wait of \(timeoutMs)ms waiting for navigation (no navigation observed)"
-                sendJSON(connection: connection, object: ["success": false, "reason": "timeout", "message": timeoutMsg], origin: origin)
+                sendError(connection: connection, status: "408 Request Timeout", code: "TIMEOUT", message: timeoutMsg, extra: ["reason": "timeout"], origin: origin)
 
             case "text":
                 guard !textPattern.isEmpty else {
-                    sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing 'text' parameter for wait text mode\",\"code\":\"MISSING_TEXT\",\"success\":false}", origin: origin)
+                    sendError(connection: connection, status: "400 Bad Request", code: "MISSING_TEXT", message: "Missing 'text' parameter for wait text mode", origin: origin)
                     return true
                 }
                 let startTime = Date()
@@ -515,12 +516,12 @@ extension DinoAgentServer {
                 if matched {
                     sendJSON(connection: connection, object: ["success": true, "text": textPattern, "message": "Text appeared in page"], origin: origin)
                 } else {
-                    sendJSON(connection: connection, object: ["success": false, "reason": "timeout", "message": "Timeout waiting for text '\(textPattern)'"], origin: origin)
+                    sendError(connection: connection, status: "408 Request Timeout", code: "TIMEOUT", message: "Timeout waiting for text '\(textPattern)'", extra: ["reason": "timeout"], origin: origin)
                 }
 
             case "state":
                 guard !selector.isEmpty else {
-                    sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing 'selector' parameter for wait state mode\",\"code\":\"MISSING_SELECTOR\",\"success\":false}", origin: origin)
+                    sendError(connection: connection, status: "400 Bad Request", code: "MISSING_SELECTOR", message: "Missing 'selector' parameter for wait state mode", origin: origin)
                     return true
                 }
                 let startTime = Date()
@@ -573,7 +574,7 @@ extension DinoAgentServer {
                 if matched {
                     sendJSON(connection: connection, object: ["success": true, "selector": selector, "state": stateExpected, "message": "Element reached state '\(stateExpected)'"], origin: origin)
                 } else {
-                    sendJSON(connection: connection, object: ["success": false, "reason": "timeout", "message": "Timeout waiting for element '\(selector)' to reach state '\(stateExpected)'"], origin: origin)
+                    sendError(connection: connection, status: "408 Request Timeout", code: "TIMEOUT", message: "Timeout waiting for element '\(selector)' to reach state '\(stateExpected)'", extra: ["reason": "timeout"], origin: origin)
                 }
 
             case "timeout", "sleep", "delay":
@@ -581,7 +582,7 @@ extension DinoAgentServer {
                 sendJSON(connection: connection, object: ["success": true, "waitedMs": durationMs], origin: origin)
 
             default:
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Unknown wait mode: \(mode)\",\"code\":\"INVALID_WAIT_MODE\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_WAIT_MODE", message: "Unknown wait mode: \(mode)", origin: origin)
             }
             return true
 

@@ -16,7 +16,7 @@ enum DinoCLIManager {
     private static var sigintSource: DispatchSourceSignal?
     private static var sigtermSource: DispatchSourceSignal?
 
-    struct DinoWorkerDescriptor: Codable {
+    nonisolated struct DinoWorkerDescriptor: Codable, Sendable {
         let pid: Int32
         let port: UInt16
         let socketPath: String
@@ -25,38 +25,38 @@ enum DinoCLIManager {
     }
 
     struct TargetEndpoint {
-        let socketPath: String
+        let socketPath: String?
         let port: UInt16
         let targetType: String
     }
 
-    static var dinoDirectory: String {
+    nonisolated static var dinoDirectory: String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return "\(home)/.dino"
     }
 
-    static var workersDirectory: String {
+    nonisolated static var workersDirectory: String {
         return "\(dinoDirectory)/workers"
     }
 
-    static var guiPidFilePath: String {
+    nonisolated static var guiPidFilePath: String {
         return "\(dinoDirectory)/dino-gui.pid"
     }
 
-    static var legacyPidFilePath: String {
+    nonisolated static var legacyPidFilePath: String {
         return "\(dinoDirectory)/dino.pid"
     }
 
-    static var pidFilePath: String {
+    nonisolated static var pidFilePath: String {
         return legacyPidFilePath
     }
 
-    static var logFilePath: String {
+    nonisolated static var logFilePath: String {
         return "\(dinoDirectory)/dino.log"
     }
 
     /// Resolves the canonical .app bundle URL regardless of symlink execution paths.
-    static var appBundleURL: URL {
+    nonisolated static var appBundleURL: URL {
         if let bundle = DinoVersion.resolvedBundle, bundle.bundleURL.pathExtension == "app" {
             return bundle.bundleURL
         }
@@ -67,7 +67,7 @@ enum DinoCLIManager {
         return Bundle.main.bundleURL
     }
 
-    static func ensureDinoDirectory() {
+    nonisolated static func ensureDinoDirectory() {
         let dir = dinoDirectory
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [
             .posixPermissions: 0o700
@@ -78,11 +78,11 @@ enum DinoCLIManager {
         ])
     }
 
-    static func workerDescriptorPath(for pid: pid_t) -> String {
+    nonisolated static func workerDescriptorPath(for pid: pid_t) -> String {
         return "\(workersDirectory)/worker-\(pid).json"
     }
 
-    static func workerSocketPath(for pid: pid_t) -> String {
+    nonisolated static func workerSocketPath(for pid: pid_t) -> String {
         return "\(workersDirectory)/worker-\(pid).sock"
     }
 
@@ -104,7 +104,7 @@ enum DinoCLIManager {
     }
 
     /// Scans and returns all actively running headless worker processes, purging stale records.
-    static func getRunningWorkers() -> [DinoWorkerDescriptor] {
+    nonisolated static func getRunningWorkers() -> [DinoWorkerDescriptor] {
         ensureDinoDirectory()
         let dir = workersDirectory
         guard let files = try? FileManager.default.contentsOfDirectory(atPath: dir) else {
@@ -132,7 +132,7 @@ enum DinoCLIManager {
     }
 
     /// Returns the PID of the active Dino GUI browser if running.
-    static func getRunningGUIPID() -> pid_t? {
+    nonisolated static func getRunningGUIPID() -> pid_t? {
         let currentPid = getpid()
         for path in [guiPidFilePath] {
             guard let content = try? String(contentsOfFile: path, encoding: .utf8),
@@ -180,8 +180,18 @@ enum DinoCLIManager {
     static func cleanupOnExit() {
         let pid = getpid()
         if DinoHeadlessManager.isHeadless {
+            let workerSock = workerSocketPath(for: pid)
             unlink(workerDescriptorPath(for: pid))
-            unlink(workerSocketPath(for: pid))
+            unlink(workerSock)
+            let defaultSock = "\(dinoDirectory)/dino.sock"
+            var destBuf = [CChar](repeating: 0, count: Int(PATH_MAX))
+            let len = readlink(defaultSock, &destBuf, destBuf.count - 1)
+            if len > 0 {
+                destBuf[len] = 0
+                if String(cString: destBuf) == workerSock {
+                    DinoUnixSocketBridge.safeUnlinkSocket(defaultSock)
+                }
+            }
             if let legacyContent = try? String(contentsOfFile: legacyPidFilePath, encoding: .utf8),
                let legacyPid = Int32(legacyContent.trimmingCharacters(in: .whitespacesAndNewlines)),
                legacyPid == pid {
@@ -198,7 +208,7 @@ enum DinoCLIManager {
                legacyPid == pid {
                 unlink(legacyPidFilePath)
             }
-            unlink(DinoUnixSocketBridge.defaultSocketPath)
+            DinoUnixSocketBridge.safeUnlinkSocket(DinoUnixSocketBridge.defaultSocketPath)
         }
     }
 
@@ -239,7 +249,8 @@ enum DinoCLIManager {
             return TargetEndpoint(socketPath: s, port: p, targetType: "custom")
         }
         if let p = explicitPort {
-            return TargetEndpoint(socketPath: DinoUnixSocketBridge.defaultSocketPath, port: p, targetType: "custom")
+            let matchingWorker = getRunningWorkers().first(where: { $0.port == p })
+            return TargetEndpoint(socketPath: matchingWorker?.socketPath, port: p, targetType: "custom")
         }
 
         let guiPID = getRunningGUIPID()
@@ -341,32 +352,78 @@ enum DinoCLIManager {
         }
 
         // 2. Intercept browser automation driver subcommands (snap, click, type, etc.)
+        // Strip leading/interspersed daemon wrapper options (--profile, --proxy, --idle-timeout, --no-reap, --headless)
+        // and forward explicit --port / --socket cleanly so subcommands never fail unknown-option validation.
         let driverCommands = DinoCLIClient.driverCommandNames
 
-        var driverCmdIndex: Int? = nil
+        var wrapperPort: UInt16? = nil
+        var wrapperSocket: String? = nil
+        var strippedArgs: [String] = []
+        var foundDriverCmdIndex: Int? = nil
+
         var scanIdx = 0
         while scanIdx < rawArgs.count {
             let tok = rawArgs[scanIdx]
-            if tok == "--port" || tok == "--socket" || tok == "--profile" || tok == "--idle-timeout" {
-                scanIdx += 2
-                continue
-            }
-            if tok.hasPrefix("-") {
+
+            if foundDriverCmdIndex == nil && driverCommands.contains(tok.lowercased()) && !tok.hasPrefix("-") {
+                foundDriverCmdIndex = strippedArgs.count
+                strippedArgs.append(tok)
                 scanIdx += 1
                 continue
             }
-            if driverCommands.contains(tok.lowercased()) {
-                driverCmdIndex = scanIdx
-                break
+
+            if tok == "--headless" || tok == "--no-reap" {
+                scanIdx += 1
+                continue
             }
-            break
+            if tok.hasPrefix("--profile=") || tok.hasPrefix("--proxy=") || tok.hasPrefix("--idle-timeout=") {
+                if tok.hasPrefix("--proxy=") {
+                    setenv("DINO_PROXY", String(tok.dropFirst(8)), 1)
+                }
+                scanIdx += 1
+                continue
+            }
+            if tok == "--profile" || tok == "--proxy" || tok == "--idle-timeout" {
+                if tok == "--proxy", scanIdx + 1 < rawArgs.count {
+                    setenv("DINO_PROXY", rawArgs[scanIdx + 1], 1)
+                }
+                scanIdx += (scanIdx + 1 < rawArgs.count ? 2 : 1)
+                continue
+            }
+            if tok == "--port", scanIdx + 1 < rawArgs.count, let p = UInt16(rawArgs[scanIdx + 1]) {
+                wrapperPort = p
+                strippedArgs.append(contentsOf: [tok, rawArgs[scanIdx + 1]])
+                scanIdx += 2
+                continue
+            }
+            if tok.hasPrefix("--port="), let p = UInt16(String(tok.dropFirst(7))) {
+                wrapperPort = p
+                strippedArgs.append(tok)
+                scanIdx += 1
+                continue
+            }
+            if tok == "--socket", scanIdx + 1 < rawArgs.count {
+                wrapperSocket = rawArgs[scanIdx + 1]
+                strippedArgs.append(contentsOf: [tok, rawArgs[scanIdx + 1]])
+                scanIdx += 2
+                continue
+            }
+            if tok.hasPrefix("--socket=") {
+                wrapperSocket = String(tok.dropFirst(9))
+                strippedArgs.append(tok)
+                scanIdx += 1
+                continue
+            }
+
+            strippedArgs.append(tok)
+            scanIdx += 1
         }
 
-        if let cmdIdx = driverCmdIndex {
-            let cmd = rawArgs[cmdIdx].lowercased()
-            var cmdArgs = rawArgs
+        if let cmdIdx = foundDriverCmdIndex {
+            let cmd = strippedArgs[cmdIdx].lowercased()
+            var cmdArgs = strippedArgs
             cmdArgs.remove(at: cmdIdx)
-            return DinoCLIClient.execute(command: cmd, rawArgs: cmdArgs, port: nil, socketPath: nil)
+            return DinoCLIClient.execute(command: cmd, rawArgs: cmdArgs, port: wrapperPort, socketPath: wrapperSocket)
         }
 
         // 4. Parse daemon options and process lifecycle subcommand tokens
@@ -734,7 +791,7 @@ enum DinoCLIManager {
     }
 
     @discardableResult
-    static func spawnWorker(
+    nonisolated static func spawnWorker(
         port: UInt16? = nil,
         socket: String? = nil,
         profile: String? = nil,
@@ -791,16 +848,18 @@ enum DinoCLIManager {
             try proc.run()
             let childPid = proc.processIdentifier
 
-            // Wait for child worker to initialize and register its descriptor
+            // Poll up to 1.5s for child worker to register its descriptor and create its IPC socket
             var workerDesc: DinoWorkerDescriptor? = nil
-            for _ in 0..<30 {
-                usleep(50_000)
+            let deadline = Date().addingTimeInterval(1.5)
+            while Date() < deadline {
+                if kill(childPid, 0) != 0 { break }
                 let workers = getRunningWorkers()
-                if let found = workers.first(where: { $0.pid == childPid }) {
+                if let found = workers.first(where: { $0.pid == childPid }),
+                   FileManager.default.fileExists(atPath: found.socketPath) {
                     workerDesc = found
                     break
                 }
-                if kill(childPid, 0) != 0 { break }
+                Thread.sleep(forTimeInterval: 0.03)
             }
 
             if kill(childPid, 0) == 0 {

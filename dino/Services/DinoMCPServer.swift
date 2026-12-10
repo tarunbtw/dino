@@ -10,10 +10,10 @@ import Foundation
 /// Native, zero-dependency Model Context Protocol (MCP) server for Dino.
 /// Bridges AI agent runtimes (Claude Code, Cursor, Antigravity) to Dino's running
 /// engine via JSON-RPC 2.0 stdio, eliminating the need for Node.js or npm.
-final class DinoMCPServer {
+nonisolated final class DinoMCPServer {
 
     private static var port: Int {
-        if let envStr = ProcessInfo.processInfo.environment["DINO_AGENT_PORT"] ?? ProcessInfo.processInfo.environment["DINO_AGENT_PORT"],
+        if let envStr = ProcessInfo.processInfo.environment["DINO_AGENT_PORT"],
            let p = Int(envStr) {
             return p
         }
@@ -21,17 +21,53 @@ final class DinoMCPServer {
     }
 
     private static func loadToken() -> String? {
-        if let envToken = ProcessInfo.processInfo.environment["DINO_TOKEN"] ?? ProcessInfo.processInfo.environment["DINO_TOKEN"], !envToken.isEmpty {
+        if let envToken = ProcessInfo.processInfo.environment["DINO_TOKEN"], !envToken.isEmpty {
             return envToken.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        for tokenFile in [home.appendingPathComponent(".dino/agent-token"), home.appendingPathComponent(".dino/agent-token")] {
-            if let token = try? String(contentsOf: tokenFile, encoding: .utf8) {
-                let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { return trimmed }
-            }
+        let tokenFile = home.appendingPathComponent(".dino/agent-token")
+        if let token = try? String(contentsOf: tokenFile, encoding: .utf8) {
+            let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
         }
         return nil
+    }
+
+    private static func encodeQuery(_ value: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+?#")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
+    private final class RequestState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _cancelled = false
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return _cancelled
+        }
+        func cancel() {
+            lock.lock()
+            _cancelled = true
+            lock.unlock()
+        }
+    }
+
+    private static let workQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "dino.mcp.worker"
+        q.maxConcurrentOperationCount = 8
+        return q
+    }()
+    private static let inflightLock = NSLock()
+    private static var inflightRequests: [String: RequestState] = [:]
+
+    private static func requestKey(for id: Any?) -> String? {
+        guard let id = id else { return nil }
+        if let s = id as? String { return "s:\(s)" }
+        if let n = id as? NSNumber { return "n:\(n.stringValue)" }
+        return "\(id)"
     }
 
     // MARK: - Auto-Registration & Configuration Export
@@ -142,22 +178,38 @@ final class DinoMCPServer {
                 }
             }
         }
+        if !buffer.isEmpty,
+           let line = String(data: buffer, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !line.isEmpty {
+            handleMessage(line)
+        }
+        workQueue.waitUntilAllOperationsAreFinished()
     }
 
-    private static func handleMessage(_ rawLine: String) {
+    /// Processes a single JSON-RPC 2.0 request or notification line (internal for unit testing).
+    static func handleMessage(_ rawLine: String) {
         guard let data = rawLine.data(using: .utf8),
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            sendError(id: nil, code: -32700, message: "Parse error: invalid JSON")
             return
         }
 
         let id = json["id"]
-        let method = json["method"] as? String ?? ""
+        guard let method = json["method"] as? String, !method.isEmpty else {
+            if id != nil {
+                sendError(id: id, code: -32600, message: "Invalid Request: missing 'method'")
+            }
+            return
+        }
         let params = json["params"] as? [String: Any] ?? [:]
 
         switch method {
         case "initialize":
+            let requestedVersion = params["protocolVersion"] as? String
+            let supportedVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+            let negotiatedVersion = (requestedVersion.flatMap { supportedVersions.contains($0) ? $0 : nil }) ?? "2025-11-25"
             let result: [String: Any] = [
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": negotiatedVersion,
                 "capabilities": [
                     "tools": [:] as [String: Any],
                     "resources": [:] as [String: Any],
@@ -165,14 +217,21 @@ final class DinoMCPServer {
                 ],
                 "serverInfo": [
                     "name": "dino-browser",
-                    "version": "1.0.0"
+                    "version": DinoVersion.currentVersion
                 ]
             ]
             sendResponse(id: id, result: result)
 
         case "notifications/initialized":
-            // Notification: no response required
             break
+
+        case "notifications/cancelled":
+            if let reqKey = requestKey(for: params["requestId"]) {
+                inflightLock.lock()
+                let state = inflightRequests[reqKey]
+                inflightLock.unlock()
+                state?.cancel()
+            }
 
         case "ping":
             sendResponse(id: id, result: [:] as [String: Any])
@@ -181,20 +240,39 @@ final class DinoMCPServer {
             sendResponse(id: id, result: ["tools": toolsManifest])
 
         case "tools/call":
-            let toolName = params["name"] as? String ?? ""
+            guard let toolName = params["name"] as? String, !toolName.isEmpty else {
+                sendError(id: id, code: -32602, message: "Invalid params: missing tool 'name'")
+                return
+            }
             let toolArgs = params["arguments"] as? [String: Any] ?? [:]
-            // ponytail: Dispatch tool execution onto background thread so stdio message loop
-            // remains non-blocking and instantly handles pings and cancellations.
-            DispatchQueue.global(qos: .userInitiated).async {
-                executeTool(name: toolName, args: toolArgs, id: id)
+            let reqKey = requestKey(for: id)
+            let state = RequestState()
+            if let reqKey = reqKey {
+                inflightLock.lock()
+                inflightRequests[reqKey] = state
+                inflightLock.unlock()
+            }
+            workQueue.addOperation {
+                defer {
+                    if let reqKey = reqKey {
+                        inflightLock.lock()
+                        inflightRequests.removeValue(forKey: reqKey)
+                        inflightLock.unlock()
+                    }
+                }
+                guard !state.isCancelled else { return }
+                executeTool(name: toolName, args: toolArgs, id: id, requestState: state)
             }
 
         case "resources/list":
             sendResponse(id: id, result: ["resources": resourcesManifest])
 
         case "resources/read":
-            let uri = params["uri"] as? String ?? ""
-            DispatchQueue.global(qos: .userInitiated).async {
+            guard let uri = params["uri"] as? String, !uri.isEmpty else {
+                sendError(id: id, code: -32602, message: "Invalid params: missing resource 'uri'")
+                return
+            }
+            workQueue.addOperation {
                 handleResourceRead(uri: uri, id: id)
             }
 
@@ -202,7 +280,10 @@ final class DinoMCPServer {
             sendResponse(id: id, result: ["prompts": promptsManifest])
 
         case "prompts/get":
-            let promptName = params["name"] as? String ?? ""
+            guard let promptName = params["name"] as? String, !promptName.isEmpty else {
+                sendError(id: id, code: -32602, message: "Invalid params: missing prompt 'name'")
+                return
+            }
             let promptArgs = (params["arguments"] as? [String: String]) ?? [:]
             handlePromptGet(name: promptName, args: promptArgs, id: id)
 
@@ -213,43 +294,48 @@ final class DinoMCPServer {
         }
     }
 
-    private static func executeTool(name: String, args: [String: Any], id: Any?) {
+    private static func executeTool(name: String, args: [String: Any], id: Any?, requestState: RequestState? = nil) {
+        func respondIfActive(_ res: Any?, _ err: String?) {
+            if requestState?.isCancelled == true { return }
+            respondTool(id: id, res: res, error: err)
+        }
+
         switch name {
         case "dino_status":
             callDino(method: "GET", path: "/status") { res, err in
-                respondTool(id: id, res: res, error: err)
+                respondIfActive(res, err)
             }
 
         case "dino_tabs":
             callDino(method: "GET", path: "/tabs") { res, err in
-                respondTool(id: id, res: res, error: err)
+                respondIfActive(res, err)
             }
 
         case "dino_new_tab":
             callDino(method: "POST", path: "/tabs/new", body: args) { res, err in
-                respondTool(id: id, res: res, error: err)
+                respondIfActive(res, err)
             }
 
         case "dino_switch_tab":
             callDino(method: "POST", path: "/tabs/switch", body: args) { res, err in
-                respondTool(id: id, res: res, error: err)
+                respondIfActive(res, err)
             }
 
         case "dino_close_tab":
             callDino(method: "POST", path: "/tabs/close", body: args) { res, err in
-                respondTool(id: id, res: res, error: err)
+                respondIfActive(res, err)
             }
 
         case "dino_navigate":
             let action = (args["action"] as? String)?.lowercased()
             if action == "back" {
-                callDino(method: "POST", path: "/navigate/back") { res, err in respondTool(id: id, res: res, error: err) }
+                callDino(method: "POST", path: "/navigate/back", body: args) { res, err in respondIfActive(res, err) }
             } else if action == "forward" {
-                callDino(method: "POST", path: "/navigate/forward") { res, err in respondTool(id: id, res: res, error: err) }
+                callDino(method: "POST", path: "/navigate/forward", body: args) { res, err in respondIfActive(res, err) }
             } else if action == "reload" {
-                callDino(method: "POST", path: "/navigate/reload") { res, err in respondTool(id: id, res: res, error: err) }
+                callDino(method: "POST", path: "/navigate/reload", body: args) { res, err in respondIfActive(res, err) }
             } else {
-                callDino(method: "POST", path: "/navigate", body: args) { res, err in respondTool(id: id, res: res, error: err) }
+                callDino(method: "POST", path: "/navigate", body: args) { res, err in respondIfActive(res, err) }
             }
 
         case "dino_snapshot":
@@ -258,19 +344,20 @@ final class DinoMCPServer {
             if let o = args["offset"] as? Int { qs.append("offset=\(o)") }
             if let v = args["viewportOnly"] as? Bool, v { qs.append("viewportOnly=true") }
             if let it = args["includeText"] as? Bool { qs.append("includeText=\(it)") }
-            if let m = args["mode"] as? String { qs.append("mode=\(m.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? m)") }
-            if let r = args["role"] as? String { qs.append("role=\(r.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? r)") }
-            if let txt = args["text"] as? String { qs.append("text=\(txt.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? txt)") }
-            if let tgt = args["target"] as? String { qs.append("target=\(tgt.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? tgt)") }
+            if let m = args["mode"] as? String { qs.append("mode=\(encodeQuery(m))") }
+            if let r = args["role"] as? String { qs.append("role=\(encodeQuery(r))") }
+            if let txt = args["text"] as? String { qs.append("text=\(encodeQuery(txt))") }
+            if let tgt = args["target"] as? String { qs.append("target=\(encodeQuery(tgt))") }
             if let d = args["depth"] as? Int { qs.append("depth=\(d)") }
             if let trk = args["track"] as? Bool, trk { qs.append("track=true") }
-            if let t = args["tabId"] as? String { qs.append("tabId=\(t.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? t)") }
+            if let t = args["tabId"] as? String { qs.append("tabId=\(encodeQuery(t))") }
             if let u = args["unrestricted"] as? Bool, u { qs.append("unrestricted=true") }
             if let f = args["force"] as? Bool, f { qs.append("force=true") }
             let path = qs.isEmpty ? "/snapshot" : "/snapshot?" + qs.joined(separator: "&")
             callDino(method: "GET", path: path) { res, err in
+                guard requestState?.isCancelled != true else { return }
                 if let err = err {
-                    respondTool(id: id, res: nil, error: err)
+                    respondTool(id: id, res: res, error: err)
                     return
                 }
                 guard let dict = res as? [String: Any] else {
@@ -294,24 +381,34 @@ final class DinoMCPServer {
                 sendToolText(id: id, text: text)
             }
 
+        case "dino_diff":
+            callDino(method: "POST", path: "/diff", body: args) { res, err in
+                respondIfActive(res, err)
+            }
+
+        case "dino_extract":
+            callDino(method: "POST", path: "/extract", body: args) { res, err in
+                respondIfActive(res, err)
+            }
+
         case "dino_action":
             callDino(method: "POST", path: "/action", body: args) { res, err in
-                respondTool(id: id, res: res, error: err)
+                respondIfActive(res, err)
             }
 
         case "dino_upload":
             callDino(method: "POST", path: "/upload", body: args) { res, err in
-                respondTool(id: id, res: res, error: err)
+                respondIfActive(res, err)
             }
 
         case "dino_wait":
             callDino(method: "POST", path: "/wait", body: args) { res, err in
-                respondTool(id: id, res: res, error: err)
+                respondIfActive(res, err)
             }
 
         case "dino_find":
             callDino(method: "POST", path: "/find", body: args) { res, err in
-                respondTool(id: id, res: res, error: err)
+                respondIfActive(res, err)
             }
 
         case "dino_extensions":
@@ -323,11 +420,11 @@ final class DinoMCPServer {
                 if action == "disable" { body["enabled"] = false }
                 if let en = args["enabled"] as? Bool { body["enabled"] = en }
                 callDino(method: "POST", path: "/extensions/toggle", body: body) { res, err in
-                    respondTool(id: id, res: res, error: err)
+                    respondIfActive(res, err)
                 }
             } else {
                 callDino(method: "GET", path: "/extensions") { res, err in
-                    respondTool(id: id, res: res, error: err)
+                    respondIfActive(res, err)
                 }
             }
 
@@ -335,34 +432,39 @@ final class DinoMCPServer {
             let action = (args["action"] as? String)?.lowercased() ?? "get"
             var qs: [String] = []
             if let ad = args["allDomains"] as? Bool, ad { qs.append("allDomains=true") }
-            if let dom = args["domain"] as? String, !dom.isEmpty { qs.append("domain=\(dom.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? dom)") }
-            if let tid = args["tabId"] as? String { qs.append("tabId=\(tid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? tid)") }
+            if let dom = args["domain"] as? String, !dom.isEmpty { qs.append("domain=\(encodeQuery(dom))") }
+            if let tid = args["tabId"] as? String { qs.append("tabId=\(encodeQuery(tid))") }
             let qsStr = qs.isEmpty ? "" : "?" + qs.joined(separator: "&")
 
             if action == "get" {
-                callDino(method: "GET", path: "/cookies\(qsStr)") { res, err in respondTool(id: id, res: res, error: err) }
+                callDino(method: "GET", path: "/cookies\(qsStr)") { res, err in respondIfActive(res, err) }
             } else if action == "clear" {
-                callDino(method: "DELETE", path: "/cookies\(qsStr)") { res, err in respondTool(id: id, res: res, error: err) }
+                callDino(method: "DELETE", path: "/cookies\(qsStr)") { res, err in respondIfActive(res, err) }
             } else {
-                callDino(method: "POST", path: "/cookies", body: args) { res, err in respondTool(id: id, res: res, error: err) }
+                callDino(method: "POST", path: "/cookies", body: args) { res, err in respondIfActive(res, err) }
             }
 
         case "dino_screenshot":
             var qs: [String] = []
             if let l = args["labeled"] as? Bool, l { qs.append("labeled=true") }
-            if let el = args["elementId"] as? String { qs.append("elementId=\(el.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? el)") }
+            if let som = args["somCrop"] as? Bool, som { qs.append("somCrop=true") }
+            if let fp = args["fullPage"] as? Bool, fp { qs.append("fullPage=true") }
+            if let sc = args["scale"] as? NSNumber { qs.append("scale=\(sc)") }
+            if let el = args["elementId"] as? String { qs.append("elementId=\(encodeQuery(el))") }
             if let clip = args["clip"] as? [String: Any],
                let x = clip["x"], let y = clip["y"], let w = clip["width"], let h = clip["height"] {
                 qs.append("clip=\(x),\(y),\(w),\(h)")
             }
-            if let tid = args["tabId"] as? String { qs.append("tabId=\(tid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? tid)") }
+            if let tid = args["tabId"] as? String { qs.append("tabId=\(encodeQuery(tid))") }
             let path = qs.isEmpty ? "/screenshot" : "/screenshot?" + qs.joined(separator: "&")
-            callDinoRaw(method: "GET", path: path) { data, contentType, err in
+            callDinoRaw(method: "GET", path: path) { data, contentType, statusCode, err in
+                guard requestState?.isCancelled != true else { return }
                 if let err = err {
                     sendToolText(id: id, text: err, isError: true)
                     return
                 }
-                guard let data = data, (contentType?.contains("image") == true || data.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) else {
+                guard statusCode < 400, let data = data,
+                      (contentType?.contains("image") == true || data.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) else {
                     let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? "Screenshot capture failed"
                     sendToolText(id: id, text: text, isError: true)
                     return
@@ -381,34 +483,86 @@ final class DinoMCPServer {
                 sendResponse(id: id, result: result)
             }
 
+        case "dino_pdf":
+            callDinoRaw(method: "POST", path: "/pdf", body: args) { data, contentType, statusCode, err in
+                guard requestState?.isCancelled != true else { return }
+                if let err = err {
+                    sendToolText(id: id, text: err, isError: true)
+                    return
+                }
+                guard statusCode < 400, let data = data, contentType?.contains("pdf") == true else {
+                    let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? "PDF export failed"
+                    sendToolText(id: id, text: text, isError: true)
+                    return
+                }
+                let payload: [String: Any] = [
+                    "success": true,
+                    "mimeType": "application/pdf",
+                    "byteCount": data.count,
+                    "base64": data.base64EncodedString()
+                ]
+                if let jsonData = try? JSONSerialization.data(withJSONObject: payload),
+                   let str = String(data: jsonData, encoding: .utf8) {
+                    sendToolText(id: id, text: str)
+                } else {
+                    sendToolText(id: id, text: "Exported PDF (\(data.count) bytes)")
+                }
+            }
+
         case "dino_evaluate":
             callDino(method: "POST", path: "/evaluate", body: args) { res, err in
-                respondTool(id: id, res: res, error: err)
+                respondIfActive(res, err)
             }
 
         case "dino_dialog":
-            callDino(method: "POST", path: "/dialog", body: args) { res, err in
-                respondTool(id: id, res: res, error: err)
+            let hasMutation = args["policy"] != nil || args["action"] != nil || args["response"] != nil
+            if hasMutation {
+                callDino(method: "POST", path: "/dialog", body: args) { res, err in
+                    respondIfActive(res, err)
+                }
+            } else {
+                var qs = ""
+                if let tid = args["tabId"] as? String, !tid.isEmpty {
+                    qs = "?tabId=\(encodeQuery(tid))"
+                }
+                callDino(method: "GET", path: "/dialog\(qs)") { res, err in
+                    respondIfActive(res, err)
+                }
             }
 
         case "dino_console":
             var qs: [String] = []
-            if let c = args["clear"] as? Bool, c { qs.append("clear=true") }
-            if let lvl = args["level"] as? String { qs.append("level=\(lvl)") }
-            if let tid = args["tabId"] as? String { qs.append("tabId=\(tid)") }
+            if let lvl = args["level"] as? String { qs.append("level=\(encodeQuery(lvl))") }
+            if let tid = args["tabId"] as? String { qs.append("tabId=\(encodeQuery(tid))") }
             let path = qs.isEmpty ? "/console" : "/console?" + qs.joined(separator: "&")
+            let shouldClear = (args["clear"] as? Bool) == true
             callDino(method: "GET", path: path) { res, err in
-                respondTool(id: id, res: res, error: err)
+                if shouldClear && err == nil {
+                    let clearQ = (args["tabId"] as? String).map { "?tabId=\(encodeQuery($0))" } ?? ""
+                    callDino(method: "POST", path: "/console/clear\(clearQ)") { _, _ in
+                        respondIfActive(res, err)
+                    }
+                } else {
+                    respondIfActive(res, err)
+                }
             }
 
         case "dino_network":
             var qs: [String] = []
-            if let c = args["clear"] as? Bool, c { qs.append("clear=true") }
-            if let sf = args["statusFilter"] as? String { qs.append("statusFilter=\(sf)") }
-            if let tid = args["tabId"] as? String { qs.append("tabId=\(tid)") }
+            if let sf = args["statusFilter"] as? String { qs.append("statusFilter=\(encodeQuery(sf))") }
+            if let inc = args["includeBody"] as? Bool, inc { qs.append("includeBody=true") }
+            if let tid = args["tabId"] as? String { qs.append("tabId=\(encodeQuery(tid))") }
             let path = qs.isEmpty ? "/network" : "/network?" + qs.joined(separator: "&")
+            let shouldClear = (args["clear"] as? Bool) == true
             callDino(method: "GET", path: path) { res, err in
-                respondTool(id: id, res: res, error: err)
+                if shouldClear && err == nil {
+                    let clearQ = (args["tabId"] as? String).map { "?tabId=\(encodeQuery($0))" } ?? ""
+                    callDino(method: "POST", path: "/network/clear\(clearQ)") { _, _ in
+                        respondIfActive(res, err)
+                    }
+                } else {
+                    respondIfActive(res, err)
+                }
             }
 
         case "dino_downloads":
@@ -417,23 +571,70 @@ final class DinoMCPServer {
                 path += "?limit=\(limit)"
             }
             callDino(method: "GET", path: path) { res, err in
-                respondTool(id: id, res: res, error: err)
+                respondIfActive(res, err)
             }
 
         case "dino_wait_for_download":
             callDino(method: "POST", path: "/downloads/wait", body: args) { res, err in
-                respondTool(id: id, res: res, error: err)
+                respondIfActive(res, err)
             }
 
         case "dino_storage":
             let op = (args["operation"] as? String) ?? "get"
             let method = op == "set" ? "POST" : (op == "clear" ? "DELETE" : "GET")
-            var q = ""
-            if let tabId = args["tabId"] as? String {
-                q = "?tabId=\(tabId)"
+            var qs: [String] = []
+            if let tabId = args["tabId"] as? String, !tabId.isEmpty {
+                qs.append("tabId=\(encodeQuery(tabId))")
             }
+            if let t = args["type"] as? String, !t.isEmpty {
+                qs.append("type=\(encodeQuery(t))")
+            }
+            if let raw = args["raw"] as? Bool, raw {
+                qs.append("raw=true")
+            }
+            let q = qs.isEmpty ? "" : "?" + qs.joined(separator: "&")
             callDino(method: method, path: "/storage\(q)", body: method == "GET" ? nil : args) { res, err in
-                respondTool(id: id, res: res, error: err)
+                respondIfActive(res, err)
+            }
+
+        case "dino_route":
+            let action = (args["action"] as? String)?.lowercased() ?? "list"
+            var q = ""
+            if let tid = args["tabId"] as? String, !tid.isEmpty {
+                q = "?tabId=\(encodeQuery(tid))"
+            }
+            if action == "list" {
+                callDino(method: "GET", path: "/route\(q)") { res, err in respondIfActive(res, err) }
+            } else if action == "clear" {
+                callDino(method: "DELETE", path: "/route\(q)") { res, err in respondIfActive(res, err) }
+            } else {
+                callDino(method: "POST", path: "/route", body: args) { res, err in respondIfActive(res, err) }
+            }
+
+        case "dino_playbook":
+            let action = (args["action"] as? String)?.lowercased() ?? "list"
+            switch action {
+            case "record":
+                callDino(method: "POST", path: "/playbook/record", body: args) { res, err in respondIfActive(res, err) }
+            case "stop":
+                callDino(method: "POST", path: "/playbook/stop", body: args) { res, err in respondIfActive(res, err) }
+            case "replay":
+                callDino(method: "POST", path: "/playbook/replay", body: args) { res, err in respondIfActive(res, err) }
+            case "export":
+                let name = (args["name"] as? String) ?? ""
+                callDino(method: "GET", path: "/playbook/export?name=\(encodeQuery(name))") { res, err in respondIfActive(res, err) }
+            case "delete":
+                callDino(method: "DELETE", path: "/playbook", body: args) { res, err in respondIfActive(res, err) }
+            default:
+                callDino(method: "GET", path: "/playbook/list") { res, err in respondIfActive(res, err) }
+            }
+
+        case "dino_session":
+            let action = (args["action"] as? String)?.lowercased() ?? "export"
+            if action == "import" {
+                callDino(method: "POST", path: "/session/import", body: args) { res, err in respondIfActive(res, err) }
+            } else {
+                callDino(method: "POST", path: "/session/export", body: args) { res, err in respondIfActive(res, err) }
             }
 
         default:
@@ -457,9 +658,14 @@ final class DinoMCPServer {
             return
         }
 
-        let (data, _, error) = callDinoTransport(method: "GET", path: endpoint)
+        let (data, _, statusCode, error) = callDinoTransport(method: "GET", path: endpoint)
         if let error = error {
             sendError(id: id, code: -32603, message: error)
+            return
+        }
+        if statusCode >= 400 {
+            let msg = data.flatMap { String(data: $0, encoding: .utf8) } ?? "HTTP \(statusCode)"
+            sendError(id: id, code: -32603, message: msg)
             return
         }
         let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
@@ -509,28 +715,28 @@ final class DinoMCPServer {
 
     // MARK: - Unified IPC Transport (Local POSIX Unix Socket with Loopback HTTP Fallback)
 
-    private static func callDinoTransport(method: String, path: String, body: [String: Any]? = nil) -> (Data?, String?, String?) {
+    private static func callDinoTransport(method: String, path: String, body: [String: Any]? = nil) -> (Data?, String?, Int, String?) {
         let bodyData = body.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
         let sock = DinoUnixSocketBridge.defaultSocketPath
 
         // 1. First attempt fast local POSIX AF_UNIX domain socket (~/.dino/dino.sock)
         if let resp = DinoCLIClient.sendUnixSocketRequest(method: method, path: path, body: bodyData, socketPath: sock, timeoutSeconds: 30) {
             let contentType = resp.headers["content-type"] ?? resp.headers["Content-Type"]
-            return (resp.body, contentType, nil)
+            return (resp.body, contentType, resp.statusCode, nil)
         }
 
         // 2. Loopback HTTP fallback (:9222)
         let p = UInt16(port)
         if let resp = DinoCLIClient.sendHTTPRequest(method: method, path: path, body: bodyData, port: p, timeoutSeconds: 30) {
             let contentType = resp.headers["content-type"] ?? resp.headers["Content-Type"]
-            return (resp.body, contentType, nil)
+            return (resp.body, contentType, resp.statusCode, nil)
         }
 
-        return (nil, nil, "Could not connect to Dino browser engine at \(sock) or http://127.0.0.1:\(port). Dino browser is not currently running. Please launch Dino to enable automation.")
+        return (nil, nil, 0, "Could not connect to Dino browser engine at \(sock) or http://127.0.0.1:\(port). Dino browser is not currently running. Please launch Dino to enable automation.")
     }
 
     private static func callDino(method: String, path: String, body: [String: Any]? = nil, completion: @escaping (Any?, String?) -> Void) {
-        let (data, _, error) = callDinoTransport(method: method, path: path, body: body)
+        let (data, _, statusCode, error) = callDinoTransport(method: method, path: path, body: body)
         if let error = error {
             completion(nil, error)
             return
@@ -539,7 +745,17 @@ final class DinoMCPServer {
             completion(nil, "Empty response from Dino")
             return
         }
-        if let json = try? JSONSerialization.jsonObject(with: data) {
+        let parsed = try? JSONSerialization.jsonObject(with: data)
+        if statusCode >= 400 {
+            if let dict = parsed as? [String: Any] {
+                let errMsg = (dict["error"] as? String) ?? (dict["message"] as? String) ?? "HTTP \(statusCode)"
+                completion(dict, errMsg)
+            } else {
+                completion(nil, String(data: data, encoding: .utf8) ?? "HTTP \(statusCode)")
+            }
+            return
+        }
+        if let json = parsed {
             completion(json, nil)
         } else if let text = String(data: data, encoding: .utf8) {
             completion(text, nil)
@@ -548,14 +764,20 @@ final class DinoMCPServer {
         }
     }
 
-    private static func callDinoRaw(method: String, path: String, completion: @escaping (Data?, String?, String?) -> Void) {
-        let (data, contentType, error) = callDinoTransport(method: method, path: path, body: nil)
-        completion(data, contentType, error)
+    private static func callDinoRaw(method: String, path: String, body: [String: Any]? = nil, completion: @escaping (Data?, String?, Int, String?) -> Void) {
+        let (data, contentType, statusCode, error) = callDinoTransport(method: method, path: path, body: body)
+        completion(data, contentType, statusCode, error)
     }
 
     private static func respondTool(id: Any?, res: Any?, error: String?) {
         if let error = error {
-            sendToolText(id: id, text: error, isError: true)
+            if let dict = res as? [String: Any],
+               let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]),
+               let str = String(data: data, encoding: .utf8) {
+                sendToolText(id: id, text: str, isError: true)
+            } else {
+                sendToolText(id: id, text: error, isError: true)
+            }
             return
         }
         if let dict = res as? [String: Any] {
@@ -604,10 +826,16 @@ final class DinoMCPServer {
 
     private static let stdoutLock = NSLock()
 
+    nonisolated(unsafe) static var outputSink: ((Data) -> Void)?
+
     private static func outputJSON(_ obj: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: obj) else { return }
         var out = data
         out.append(UInt8(ascii: "\n"))
+        if let sink = outputSink {
+            sink(out)
+            return
+        }
         stdoutLock.lock()
         defer { stdoutLock.unlock() }
         FileHandle.standardOutput.write(out)
@@ -685,7 +913,8 @@ final class DinoMCPServer {
                     "allowLocalFiles": [
                         "type": "boolean",
                         "description": "Explicitly allow navigation to file:// URLs (default false)"
-                    ]
+                    ],
+                    "tabId": ["type": "string", "description": "Optional target tab UUID"]
                 ] as [String: Any],
                 "additionalProperties": false
             ] as [String: Any]
@@ -720,14 +949,17 @@ final class DinoMCPServer {
                 "properties": [
                     "type": [
                         "type": "string",
-                        "enum": ["click", "right_click", "context_menu", "hover", "type", "clear", "press", "selectOption", "scroll", "drag", "highlight", "upload", "native_click", "native_right_click", "native_context_menu", "native_hover", "native_type", "native_press", "native_drag"],
+                        "enum": ["click", "dblclick", "right_click", "context_menu", "hover", "type", "clear", "press", "selectOption", "scroll", "drag", "highlight", "upload", "native_click", "native_right_click", "native_context_menu", "native_hover", "native_type", "native_press", "native_drag"],
                         "description": "Type of action to execute"
                     ] as [String: Any],
                     "elementId": ["type": "string", "description": "Target element ID from dino_snapshot (e.g. 'e1', 'e2', or subframe 'f1:e1')"],
+                    "target": ["type": "string", "description": "Alias for elementId or CSS selector"],
                     "selector": ["type": "string", "description": "CSS selector fallback if elementId is not used (e.g. '.todo-list li .toggle')"],
                     "toElementId": ["type": "string", "description": "Destination element ID from dino_snapshot (e.g. 'e8') for element-to-element drag without manual coordinates"],
                     "toTarget": ["type": "string", "description": "Destination element ID or CSS selector for drag action"],
                     "text": ["type": "string", "description": "Text to enter (for 'type' action) or key name / chord (for 'press' action, e.g. 'Enter', 'Meta+A')"],
+                    "clear": ["type": "boolean", "description": "When true, clears the input field before typing"],
+                    "modifiers": ["type": "array", "items": ["type": "string"], "description": "Optional keyboard modifiers for press/click (e.g. ['Shift', 'Meta'])"] as [String: Any],
                     "native": [
                         "type": "boolean",
                         "description": "Dispatch native AppKit/CoreGraphics hardware input (sets isTrusted: true for Canvas, WebGL, Monaco, and verification sliders)"
@@ -858,7 +1090,8 @@ final class DinoMCPServer {
                     "path": ["type": "string", "description": "Path for the cookie (default: '/')"],
                     "isSecure": ["type": "boolean", "description": "Secure cookie flag"],
                     "isHTTPOnly": ["type": "boolean", "description": "HTTP-only cookie flag"],
-                    "expires": ["type": "number", "description": "Unix timestamp in seconds when the cookie expires"]
+                    "expires": ["type": "number", "description": "Unix timestamp in seconds when the cookie expires"],
+                    "tabId": ["type": "string", "description": "Optional target tab UUID"]
                 ] as [String: Any],
                 "additionalProperties": false
             ] as [String: Any]
@@ -870,6 +1103,9 @@ final class DinoMCPServer {
                 "type": "object",
                 "properties": [
                     "labeled": ["type": "boolean", "description": "If true, renders vision-grounding element number badges over interactive nodes"],
+                    "somCrop": ["type": "boolean", "description": "Auto-crop to semantic container or modal"],
+                    "fullPage": ["type": "boolean", "description": "Capture full scrollable page dimensions"],
+                    "scale": ["type": "number", "description": "Image resize scale factor"],
                     "elementId": ["type": "string", "description": "Optional element ID from dino_snapshot to crop screenshot to (e.g. 'e2')"],
                     "clip": [
                         "type": "object",
@@ -897,7 +1133,7 @@ final class DinoMCPServer {
                     "world": [
                         "type": "string",
                         "enum": ["page", "isolated"],
-                        "description": "Execution context world (default: page)"
+                        "description": "Execution context world (default: isolated)"
                     ] as [String: Any],
                     "tabId": ["type": "string", "description": "Optional target tab UUID"]
                 ] as [String: Any],
@@ -921,7 +1157,8 @@ final class DinoMCPServer {
                         "enum": ["accept", "dismiss"],
                         "description": "Immediate resolution action for any currently waiting dialog ('accept' | 'dismiss')"
                     ] as [String: Any],
-                    "response": ["type": "string", "description": "Default text response for window.prompt dialogs"]
+                    "response": ["type": "string", "description": "Default text response for window.prompt dialogs"],
+                    "tabId": ["type": "string", "description": "Optional target tab UUID"]
                 ] as [String: Any],
                 "additionalProperties": false
             ] as [String: Any]
@@ -947,6 +1184,7 @@ final class DinoMCPServer {
                 "properties": [
                     "clear": ["type": "boolean", "description": "When true, clears the network log buffer after reading (default: false)"],
                     "statusFilter": ["type": "string", "enum": ["all", "errors", "success"], "description": "Filter requests (default: all)"] as [String: Any],
+                    "includeBody": ["type": "boolean", "description": "Include captured response bodies (default: false)"],
                     "tabId": ["type": "string", "description": "Optional target tab UUID"]
                 ] as [String: Any],
                 "additionalProperties": false
@@ -970,7 +1208,8 @@ final class DinoMCPServer {
                 "type": "object",
                 "properties": [
                     "timeoutMs": ["type": "integer", "description": "Maximum time to wait in milliseconds (default: 15000)"],
-                    "since": ["type": "string", "description": "Optional ISO8601 timestamp; returns any download completed after this time"]
+                    "since": ["type": "string", "description": "Optional ISO8601 timestamp; returns any download completed after this time"],
+                    "filename": ["type": "string", "description": "Optional filename substring to wait for"]
                 ] as [String: Any],
                 "additionalProperties": false
             ] as [String: Any]
@@ -986,6 +1225,14 @@ final class DinoMCPServer {
                         "enum": ["get", "set", "clear"],
                         "description": "Storage operation to perform (default: 'get')"
                     ] as [String: Any],
+                    "type": [
+                        "type": "string",
+                        "enum": ["all", "localStorage", "sessionStorage", "cookies"],
+                        "description": "Storage partition to read, set, or clear (default: 'all')"
+                    ] as [String: Any],
+                    "key": ["type": "string", "description": "Single storage key (for 'set' or targeted 'clear')"],
+                    "value": ["type": "string", "description": "Single storage value (for 'set' with 'key')"],
+                    "raw": ["type": "boolean", "description": "Disable sensitive secret redaction when inspecting storage"],
                     "tabId": [
                         "type": "string",
                         "description": "Optional target tab UUID"
@@ -998,6 +1245,97 @@ final class DinoMCPServer {
                         "type": "object",
                         "description": "Key-value dictionary to set in sessionStorage"
                     ]
+                ] as [String: Any],
+                "additionalProperties": false
+            ] as [String: Any]
+        ],
+        [
+            "name": "dino_diff",
+            "description": "Compute DOM mutation diff since last snapshot (~26 tokens).",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "viewportOnly": ["type": "boolean", "description": "Limit diff to viewport elements"],
+                    "mode": ["type": "string", "enum": ["text", "json"], "description": "Output format"] as [String: Any],
+                    "tabId": ["type": "string", "description": "Optional target tab UUID"]
+                ] as [String: Any],
+                "additionalProperties": false
+            ] as [String: Any]
+        ],
+        [
+            "name": "dino_extract",
+            "description": "Extract structured tables, lists, links, or article content cleanly from the active page.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "selector": ["type": "string", "description": "Optional CSS selector scoping extraction"],
+                    "target": ["type": "string", "description": "Alias for selector"],
+                    "mode": ["type": "string", "enum": ["auto", "table", "list", "links", "article", "markdown"], "description": "Extraction mode"] as [String: Any],
+                    "tabId": ["type": "string", "description": "Optional target tab UUID"]
+                ] as [String: Any],
+                "additionalProperties": false
+            ] as [String: Any]
+        ],
+        [
+            "name": "dino_pdf",
+            "description": "Export the active page as PDF and return base64 bytes.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "clip": [
+                        "type": "object",
+                        "properties": [
+                            "x": ["type": "number"],
+                            "y": ["type": "number"],
+                            "width": ["type": "number"],
+                            "height": ["type": "number"]
+                        ] as [String: Any]
+                    ] as [String: Any],
+                    "tabId": ["type": "string", "description": "Optional target tab UUID"]
+                ] as [String: Any],
+                "additionalProperties": false
+            ] as [String: Any]
+        ],
+        [
+            "name": "dino_route",
+            "description": "Block, mock, list, or clear intercepted network routes on a tab.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "action": ["type": "string", "enum": ["list", "block", "mock", "clear"], "description": "Route operation"] as [String: Any],
+                    "pattern": ["type": "string", "description": "URL pattern to block or mock"],
+                    "status": ["type": "integer", "description": "Mock HTTP status code"],
+                    "body": ["type": ["string", "object"], "description": "Mock response body"] as [String: Any],
+                    "tabId": ["type": "string", "description": "Optional target tab UUID"]
+                ] as [String: Any],
+                "additionalProperties": false
+            ] as [String: Any]
+        ],
+        [
+            "name": "dino_playbook",
+            "description": "Record, stop, replay, list, export, or delete repeatable browser action playbooks.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "action": ["type": "string", "enum": ["list", "record", "stop", "replay", "export", "delete"], "description": "Playbook operation"] as [String: Any],
+                    "name": ["type": "string", "description": "Playbook name"],
+                    "variables": ["type": "object", "description": "Template substitution parameters for replay"],
+                    "actions": ["type": "array", "description": "Inline action list for replay"],
+                    "tabId": ["type": "string", "description": "Optional target tab UUID"]
+                ] as [String: Any],
+                "additionalProperties": false
+            ] as [String: Any]
+        ],
+        [
+            "name": "dino_session",
+            "description": "Export or import browser cookies and localStorage session state.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "action": ["type": "string", "enum": ["export", "import"], "description": "Session operation"] as [String: Any],
+                    "cookies": ["type": "array", "description": "Cookies array to import"],
+                    "origins": ["type": "array", "description": "Origin localStorage array to import"],
+                    "tabId": ["type": "string", "description": "Optional target tab UUID"]
                 ] as [String: Any],
                 "additionalProperties": false
             ] as [String: Any]

@@ -176,4 +176,20 @@ final class WebKitIntegrationTests: XCTestCase {
         tab.cleanup()
         await waiter.value
     }
+
+    func testServerResolveTabUsesOneBasedIndexingWithoutZeroCollision() {
+        let store = BrowserStore(headless: true)
+        let t1 = store.newTab(url: nil, isIncognito: true, isGhost: false, select: false)
+        let t2 = store.newTab(url: nil, isIncognito: true, isGhost: false, select: false)
+        DinoAgentServer.shared.store = store
+        defer {
+            DinoAgentServer.shared.store = nil
+            store.closeTab(id: t1.id)
+            store.closeTab(id: t2.id)
+        }
+
+        XCTAssertNil(DinoAgentServer.shared.resolveTab(id: "0"))
+        XCTAssertEqual(DinoAgentServer.shared.resolveTab(id: "1")?.id, store.tabs.first?.id)
+        XCTAssertNotNil(DinoAgentServer.shared.extractTabId(queryItem: { _ in nil }, bodyJSON: ["tabId": t2.id.uuidString]))
+    }
 }

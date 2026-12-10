@@ -69,24 +69,25 @@ extension DinoAgentServer {
         func queryBool(_ name: String, default defaultValue: Bool = false) -> Bool {
             Self.queryBool(name, from: queryItem, default: defaultValue)
         }
+        let bodyJSON: [String: Any]? = bodyData.flatMap { !$0.isEmpty ? (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] : nil }
+        let routeTabId = extractTabId(queryItem: queryItem, bodyJSON: bodyJSON)
 
         switch (method, cleanPath) {
         case ("GET", "/cookies"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             await executeGetCookies(tab: activeTab, targetDomain: queryItem("domain"), allDomains: queryBool("allDomains"), connection: connection, origin: origin)
             return true
 
         case ("POST", "/cookies"):
             guard let bodyData = bodyData, !bodyData.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing cookie JSON body\",\"code\":\"MISSING_BODY\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_BODY", message: "Missing cookie JSON body", origin: origin)
                 return true
             }
-            guard let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Malformed JSON in cookie request body\",\"code\":\"MALFORMED_JSON\",\"success\":false}", origin: origin)
+            guard let json = bodyJSON else {
+                sendError(connection: connection, status: "400 Bad Request", code: "MALFORMED_JSON", message: "Malformed JSON in cookie request body", origin: origin)
                 return true
             }
-            let tid = (json["tabId"] as? String) ?? queryItem("tabId")
-            guard let activeTab = requireTab(id: tid, connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
 
             let action = (json["action"] as? String)?.lowercased()
             let allDomains = queryBool("allDomains") || (json["allDomains"] as? Bool == true)
@@ -114,7 +115,7 @@ extension DinoAgentServer {
             }
 
             if cookiesToSet.isEmpty {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"No cookie definition provided to set (expected 'name' and 'value' or 'cookies' array)\",\"code\":\"INVALID_COOKIE\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_COOKIE", message: "No cookie definition provided to set (expected 'name' and 'value' or 'cookies' array)", origin: origin)
                 return true
             }
 
@@ -147,9 +148,8 @@ extension DinoAgentServer {
             return true
 
         case ("DELETE", "/cookies"):
-            let json = bodyData.flatMap { !$0.isEmpty ? (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] : nil }
-            let tid = (json?["tabId"] as? String) ?? queryItem("tabId")
-            guard let activeTab = requireTab(id: tid, connection: connection, origin: origin) else { return true }
+            let json = bodyJSON
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             var allDomains = queryBool("allDomains")
             var targetDomain = queryItem("domain")?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let json = json {
@@ -181,7 +181,7 @@ extension DinoAgentServer {
                 resp["download"] = last
                 sendJSON(connection: connection, object: resp, origin: origin)
             } else {
-                sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"No downloads found\",\"code\":\"NO_DOWNLOADS\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "404 Not Found", code: "NO_DOWNLOADS", message: "No downloads found", origin: origin)
             }
             return true
 
@@ -209,17 +209,17 @@ extension DinoAgentServer {
                 sinceDate = parseSince(queryItem("since"))
             }
             let res = await DownloadManager.shared.waitForDownload(timeoutMs: timeoutMs, since: sinceDate, filename: targetFilename)
-            sendJSON(connection: connection, object: res, origin: origin)
+            let ok = (res["success"] as? Bool) ?? false
+            sendJSON(connection: connection, status: ok ? "200 OK" : "408 Request Timeout", object: res, origin: origin)
             return true
 
         case ("DELETE", "/downloads"):
             var target: String? = queryItem("filename") ?? queryItem("path")
-            if target == nil, let bodyData = bodyData,
-               let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] {
+            if target == nil, let json = bodyJSON {
                 target = json["filename"] as? String ?? json["path"] as? String
             }
             guard let targetFile = target, !targetFile.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing 'filename' or 'path' in DELETE /downloads\",\"code\":\"MISSING_FILENAME\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_FILENAME", message: "Missing 'filename' or 'path' in DELETE /downloads", origin: origin)
                 return true
             }
             let deleted = await MainActor.run { DownloadManager.shared.deleteDownload(filenameOrPath: targetFile) }
@@ -227,7 +227,7 @@ extension DinoAgentServer {
             return true
 
         case ("GET", "/storage"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             let shouldRedact = queryItem("redact") != "false" && queryItem("raw") != "true"
             let targetType = (queryItem("type") ?? "all").lowercased()
 
@@ -306,10 +306,9 @@ extension DinoAgentServer {
             return true
 
         case ("POST", "/storage"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
-            guard let bodyData = bodyData,
-                  let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing or invalid JSON body in /storage\",\"code\":\"INVALID_PAYLOAD\",\"success\":false}", origin: origin)
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            guard let json = bodyJSON else {
+                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PAYLOAD", message: "Missing or invalid JSON body in /storage", origin: origin)
                 return true
             }
 
@@ -388,10 +387,9 @@ extension DinoAgentServer {
             return true
 
         case ("DELETE", "/storage"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             var targetType = "all"
             if let t = queryItem("type") { targetType = t.lowercased() }
-            let bodyJSON = bodyData.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
             if let t = bodyJSON?["type"] as? String {
                 targetType = t.lowercased()
             }
@@ -436,7 +434,7 @@ extension DinoAgentServer {
             return true
 
         case ("GET", "/session/export"), ("POST", "/session/export"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             let cookieStore = activeTab.webView.configuration.websiteDataStore.httpCookieStore
             let allCookies = await cookieStore.allCookies()
             let cookiesData: [[String: Any]] = allCookies.map { c in
@@ -485,10 +483,9 @@ extension DinoAgentServer {
             return true
 
         case ("POST", "/session/import"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
-            guard let bodyData = bodyData,
-                  let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Invalid or missing JSON payload in /session/import\",\"code\":\"INVALID_PAYLOAD\",\"success\":false}", origin: origin)
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            guard let json = bodyJSON else {
+                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PAYLOAD", message: "Invalid or missing JSON payload in /session/import", origin: origin)
                 return true
             }
             let cookieStore = activeTab.webView.configuration.websiteDataStore.httpCookieStore
@@ -549,8 +546,7 @@ extension DinoAgentServer {
             return true
 
         case ("GET", "/console"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin, errorMessage: "Tab not found") else { return true }
-            let clear = queryBool("clear")
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin, errorMessage: "Tab not found") else { return true }
             let levelFilter = queryItem("level")?.lowercased()
             let filtered = activeTab.consoleEntries.filter { entry in
                 if let lvl = levelFilter, !lvl.isEmpty && lvl != "all" {
@@ -566,9 +562,6 @@ extension DinoAgentServer {
                     "timestamp": entry.timestamp.timeIntervalSince1970 * 1000.0
                 ] as [String: Any]
             }
-            if clear {
-                activeTab.consoleEntries.removeAll()
-            }
             sendJSON(connection: connection, object: [
                 "success": true,
                 "tabId": activeTab.id.uuidString,
@@ -578,14 +571,13 @@ extension DinoAgentServer {
             return true
 
         case ("POST", "/console/clear"), ("DELETE", "/console"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             activeTab.consoleEntries.removeAll()
             sendJSON(connection: connection, object: ["success": true, "cleared": true], origin: origin)
             return true
 
         case ("GET", "/network"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin, errorMessage: "Tab not found") else { return true }
-            let clear = queryBool("clear")
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin, errorMessage: "Tab not found") else { return true }
             let filter = queryItem("statusFilter") ?? "all"
             let includeBody = queryBool("includeBody")
             let filtered = activeTab.networkEntries.filter { entry in
@@ -611,9 +603,6 @@ extension DinoAgentServer {
                 }
                 return d
             }
-            if clear {
-                activeTab.networkEntries.removeAll()
-            }
             sendJSON(connection: connection, object: [
                 "success": true,
                 "tabId": activeTab.id.uuidString,
@@ -623,21 +612,20 @@ extension DinoAgentServer {
             return true
 
         case ("POST", "/network/clear"), ("DELETE", "/network"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             activeTab.networkEntries.removeAll()
             sendJSON(connection: connection, object: ["success": true, "cleared": true], origin: origin)
             return true
 
         case ("POST", "/route"), ("POST", "/network/route"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
-            guard let bodyData = bodyData,
-                  let routeObj = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing or invalid JSON body in /route\",\"code\":\"INVALID_PAYLOAD\",\"success\":false}", origin: origin)
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            guard let routeObj = bodyJSON else {
+                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PAYLOAD", message: "Missing or invalid JSON body in /route", origin: origin)
                 return true
             }
             let pattern = (routeObj["pattern"] as? String) ?? (routeObj["url"] as? String) ?? ""
             guard !pattern.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing required 'pattern' or 'url' in /route\",\"code\":\"MISSING_PATTERN\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_PATTERN", message: "Missing required 'pattern' or 'url' in /route", origin: origin)
                 return true
             }
             let action = ((routeObj["action"] as? String) ?? (routeObj["type"] as? String) ?? "").lowercased()
@@ -666,7 +654,7 @@ extension DinoAgentServer {
             }
 
         case ("GET", "/route"), ("GET", "/route/list"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             sendJSON(connection: connection, object: [
                 "success": true,
                 "routes": activeTab.mockRoutes,
@@ -675,7 +663,7 @@ extension DinoAgentServer {
             return true
 
         case ("DELETE", "/route"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             activeTab.blockedURLPatterns.removeAll()
             activeTab.mockRoutes.removeAll()
             activeTab.syncMockRoutes()
@@ -683,15 +671,14 @@ extension DinoAgentServer {
             return true
 
         case ("POST", "/network/mock"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
-            guard let bodyData = bodyData,
-                  var mockObj = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing or invalid JSON body in /network/mock\",\"code\":\"INVALID_PAYLOAD\",\"success\":false}", origin: origin)
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            guard var mockObj = bodyJSON else {
+                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PAYLOAD", message: "Missing or invalid JSON body in /network/mock", origin: origin)
                 return true
             }
             let mockUrl = (mockObj["url"] as? String) ?? (mockObj["pattern"] as? String) ?? ""
             guard !mockUrl.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing required 'url' in /network/mock\",\"code\":\"MISSING_URL\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_URL", message: "Missing required 'url' in /network/mock", origin: origin)
                 return true
             }
             mockObj["url"] = mockUrl
@@ -707,28 +694,27 @@ extension DinoAgentServer {
             return true
 
         case ("GET", "/network/mock"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             let mocks = activeTab.mockRoutes.filter { !($0["block"] as? Bool ?? false) }
             sendJSON(connection: connection, object: ["success": true, "mocks": mocks], origin: origin)
             return true
 
         case ("DELETE", "/network/mock"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             activeTab.mockRoutes.removeAll(where: { !($0["block"] as? Bool ?? false) })
             activeTab.syncMockRoutes()
             sendJSON(connection: connection, object: ["success": true, "cleared": true], origin: origin)
             return true
 
         case ("POST", "/network/block"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
-            guard let bodyData = bodyData,
-                  let blockObj = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing or invalid JSON body in /network/block\",\"code\":\"INVALID_PAYLOAD\",\"success\":false}", origin: origin)
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            guard let blockObj = bodyJSON else {
+                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PAYLOAD", message: "Missing or invalid JSON body in /network/block", origin: origin)
                 return true
             }
             let blockUrl = (blockObj["url"] as? String) ?? (blockObj["pattern"] as? String) ?? ""
             if blockUrl.isEmpty && blockObj["urls"] == nil {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing 'url' or 'pattern' in /network/block\",\"code\":\"MISSING_URL\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_URL", message: "Missing 'url' or 'pattern' in /network/block", origin: origin)
                 return true
             }
             var rules: [[String: Any]] = []
@@ -756,13 +742,13 @@ extension DinoAgentServer {
             return true
 
         case ("GET", "/network/block"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             let rules = activeTab.blockedURLPatterns.map { ["url": $0, "block": true] }
             sendJSON(connection: connection, object: ["success": true, "blockedRules": rules, "count": rules.count], origin: origin)
             return true
 
         case ("DELETE", "/network/block"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
             activeTab.blockedURLPatterns.removeAll()
             activeTab.mockRoutes.removeAll(where: { ($0["block"] as? Bool ?? false) })
             activeTab.syncMockRoutes()

@@ -178,6 +178,7 @@ extension Tab: WKNavigationDelegate {
         self.syncMockRoutes()
         self.updateNavigationState()
         self.checkMediaPlayback()
+        DinoCDPSessionManager.shared.notifyFrameNavigated(tab: self)
         if let start = self.lastNavigationStartTime {
             let elapsed = Int(Date().timeIntervalSince(start) * 1000.0)
             if let idx = self.networkEntries.lastIndex(where: { $0.type == "document" }) {
@@ -200,6 +201,7 @@ extension Tab: WKNavigationDelegate {
             "title": webView.title ?? self.title,
             "isLoading": false
         ])
+        DinoCDPSessionManager.shared.notifyLoadEventFired(tab: self)
         if webView.magnification != 1.0 {
             webView.setMagnification(1.0, centeredAt: .zero)
         }
@@ -259,6 +261,7 @@ extension Tab: WKNavigationDelegate {
         self.syncMockRoutes()
         self.updateNavigationState()
         self.checkMediaPlayback()
+        DinoCDPSessionManager.shared.notifyFrameNavigated(tab: self)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

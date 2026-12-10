@@ -54,24 +54,24 @@ extension DinoCLIClient {
             queryItems.append("viewportOnly=true")
         }
         if let target = args.stringOption(["--target", "-t"]) {
-            queryItems.append("target=\(target.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? target)")
+            queryItems.append("target=\(encodeQueryComponent(target))")
         }
         if let role = args.stringOption(["--role", "-r"]) {
-            queryItems.append("role=\(role.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? role)")
+            queryItems.append("role=\(encodeQueryComponent(role))")
         }
         if let text = args.stringOption(["--text"]) {
-            queryItems.append("text=\(text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text)")
+            queryItems.append("text=\(encodeQueryComponent(text))")
         }
         if let depth = args.stringOption(["--depth"]) {
-            queryItems.append("depth=\(depth)")
+            queryItems.append("depth=\(encodeQueryComponent(depth))")
         }
         if let limit = args.stringOption(["--limit"]) {
-            queryItems.append("limit=\(limit)")
+            queryItems.append("limit=\(encodeQueryComponent(limit))")
         } else {
             queryItems.append("limit=50")
         }
         if let offset = args.stringOption(["--offset"]) {
-            queryItems.append("offset=\(offset)")
+            queryItems.append("offset=\(encodeQueryComponent(offset))")
         }
         if args.boolFlag(["--track"]) {
             queryItems.append("track=true")
@@ -84,7 +84,7 @@ extension DinoCLIClient {
         }
         if let tabArg = args.stringOption(["--tab"]),
            let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
-            queryItems.append("tabId=\(tid)")
+            queryItems.append("tabId=\(encodeQueryComponent(tid))")
         }
 
         let path = "/snapshot?" + queryItems.joined(separator: "&")
@@ -111,8 +111,7 @@ extension DinoCLIClient {
         }
 
         if let summary = json["summary"] as? String {
-            let formatted = summary.replacingOccurrences(of: "\\n", with: "\n")
-            emitOutput(formatted)
+            emitOutput(summary)
             return
         } else {
             emitOutput(resp.bodyString)
@@ -135,7 +134,7 @@ extension DinoCLIClient {
 
         if let tabArg = args.stringOption(["--tab"]),
            let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
-            queryItems.append("tabId=\(tid)")
+            queryItems.append("tabId=\(encodeQueryComponent(tid))")
         }
 
         let path = queryItems.isEmpty ? "/diff" : "/diff?" + queryItems.joined(separator: "&")
@@ -158,8 +157,7 @@ extension DinoCLIClient {
         }
 
         if let summary = json["summary"] as? String {
-            let formatted = summary.replacingOccurrences(of: "\\n", with: "\n")
-            emitOutput(formatted)
+            emitOutput(summary)
             return
         } else {
             emitOutput(resp.bodyString)
@@ -194,7 +192,7 @@ extension DinoCLIClient {
             throw CLIExitError(code: 1)
         }
 
-        let resp = try request(method: "POST", path: "/navigate", body: bodyData, timeoutSeconds: 30, socketPath: socketPath, port: port)
+        let resp = try request(method: "POST", path: "/navigate", body: bodyData, timeoutSeconds: 30, socketPath: socketPath, port: port, allowAutoSpawn: true)
         guard resp.statusCode == 200 else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             let code = (resp.jsonObject?["code"] as? String) ?? "NAVIGATION_FAILED"
@@ -631,6 +629,7 @@ extension DinoCLIClient {
 
     static func handleWait(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var timeoutMs = 5000
+        var durationMs: Int? = nil
         var selector = args.stringOption(["--selector", "-s", "--target", "-t"]) ?? ""
         var urlPattern = args.stringOption(["--url"]) ?? ""
         let textPattern = args.stringOption(["--text"]) ?? ""
@@ -640,6 +639,7 @@ extension DinoCLIClient {
         for pos in args.positionals {
             if let num = Int(pos) {
                 timeoutMs = num
+                durationMs = num
             } else if pos.hasPrefix("http://") || pos.hasPrefix("https://") {
                 urlPattern = pos
                 if mode == "auto" { mode = "navigation" }
@@ -648,7 +648,12 @@ extension DinoCLIClient {
                 if mode == "auto" && textPattern.isEmpty && stateExpected.isEmpty { mode = "selector" }
             }
         }
-        if let tStr = args.stringOption(["--timeout"]) ?? args.stringOption(["--duration"]), let t = Int(tStr) {
+        if let dStr = args.stringOption(["--duration"]), let d = Int(dStr) {
+            durationMs = d
+            timeoutMs = max(timeoutMs, d)
+            if mode == "auto" { mode = "timeout" }
+        }
+        if let tStr = args.stringOption(["--timeout"]), let t = Int(tStr) {
             timeoutMs = t
         }
         if !textPattern.isEmpty && (mode == "auto" || mode == "default") { mode = "text" }
@@ -660,6 +665,7 @@ extension DinoCLIClient {
             "selector": selector,
             "urlPattern": urlPattern
         ]
+        if let d = durationMs { bodyObj["durationMs"] = d }
         if !textPattern.isEmpty { bodyObj["text"] = textPattern }
         if !stateExpected.isEmpty { bodyObj["state"] = stateExpected }
         if let tabArg = args.stringOption(["--tab"]),
@@ -672,7 +678,8 @@ extension DinoCLIClient {
             throw CLIExitError(code: 1)
         }
 
-        let sockTimeout = max(10, Int(Double(timeoutMs) / 1000.0) + 5)
+        let waitMs = max(timeoutMs, durationMs ?? 0)
+        let sockTimeout = max(10, Int(Double(waitMs) / 1000.0) + 5)
         let resp = try request(method: "POST", path: "/wait", body: bodyData, timeoutSeconds: sockTimeout, socketPath: socketPath, port: port)
         _ = try validateActionResponse(resp, command: "wait")
 
@@ -838,7 +845,7 @@ extension DinoCLIClient {
                 throw CLIExitError(code: 1)
             }
 
-            let resp = try request(method: "POST", path: "/tabs/new", body: bodyData, socketPath: socketPath, port: port)
+            let resp = try request(method: "POST", path: "/tabs/new", body: bodyData, socketPath: socketPath, port: port, allowAutoSpawn: true)
             guard resp.statusCode == 200, let json = resp.jsonObject else {
                 let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
                 emitError("dino tab new: \(errMsg)")
@@ -1031,20 +1038,20 @@ extension DinoCLIClient {
             queryItems.append("somCrop=true")
         }
         if let el = args.stringOption(["--element", "-e"]) {
-            queryItems.append("elementId=\(el)")
+            queryItems.append("elementId=\(encodeQueryComponent(el))")
         }
         if let clip = args.stringOption(["--clip", "-c"]) {
-            queryItems.append("clip=\(clip)")
+            queryItems.append("clip=\(encodeQueryComponent(clip))")
         }
         if let scaleVal = args.stringOption(["--scale"]) {
-            queryItems.append("scale=\(scaleVal)")
+            queryItems.append("scale=\(encodeQueryComponent(scaleVal))")
         }
         if args.boolFlag(["--full-page", "--fullpage"]) {
             queryItems.append("fullPage=true")
         }
         if let tabArg = args.stringOption(["--tab"]),
            let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
-            queryItems.append("tabId=\(tid)")
+            queryItems.append("tabId=\(encodeQueryComponent(tid))")
         }
 
         let path = queryItems.isEmpty ? "/screenshot" : "/screenshot?" + queryItems.joined(separator: "&")
@@ -1102,11 +1109,11 @@ extension DinoCLIClient {
         var queryItems: [String] = []
 
         if let clip = args.stringOption(["--clip", "-c"]) {
-            queryItems.append("clip=\(clip)")
+            queryItems.append("clip=\(encodeQueryComponent(clip))")
         }
         if let tabArg = args.stringOption(["--tab"]),
            let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
-            queryItems.append("tabId=\(tid)")
+            queryItems.append("tabId=\(encodeQueryComponent(tid))")
         }
 
         let path = queryItems.isEmpty ? "/pdf" : "/pdf?" + queryItems.joined(separator: "&")
@@ -1258,14 +1265,14 @@ extension DinoCLIClient {
         var queryItems: [String] = []
 
         if let mode = args.stringOption(["--mode", "-m"]) {
-            queryItems.append("mode=\(mode)")
+            queryItems.append("mode=\(encodeQueryComponent(mode))")
         }
         if let sel = args.positionals.first, !sel.isEmpty {
-            queryItems.append("selector=\(sel.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? sel)")
+            queryItems.append("selector=\(encodeQueryComponent(sel))")
         }
         if let tabArg = args.stringOption(["--tab"]),
            let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
-            queryItems.append("tabId=\(tid)")
+            queryItems.append("tabId=\(encodeQueryComponent(tid))")
         }
 
         let path = queryItems.isEmpty ? "/extract" : "/extract?" + queryItems.joined(separator: "&")
@@ -1338,9 +1345,9 @@ extension DinoCLIClient {
         let tabArg = args.stringOption(["--tab"])
         let resolvedTid = try tabArg.flatMap { try resolveTabId($0, port: port, socketPath: socketPath) }
         var queryParts: [String] = []
-        if let tid = resolvedTid { queryParts.append("tabId=\(tid)") }
+        if let tid = resolvedTid { queryParts.append("tabId=\(encodeQueryComponent(tid))") }
         if args.boolFlag(["--raw"]) { queryParts.append("raw=true") }
-        if let t = args.stringOption(["--type"]) { queryParts.append("type=\(t)") }
+        if let t = args.stringOption(["--type"]) { queryParts.append("type=\(encodeQueryComponent(t))") }
         let qStr = queryParts.isEmpty ? "" : "?" + queryParts.joined(separator: "&")
 
         switch sub {
@@ -1395,8 +1402,8 @@ extension DinoCLIClient {
         let tabArg = args.stringOption(["--tab"])
         let resolvedTid = try tabArg.flatMap { try resolveTabId($0, port: port, socketPath: socketPath) }
         var queryParts: [String] = []
-        if let tid = resolvedTid { queryParts.append("tabId=\(tid)") }
-        if let d = args.stringOption(["--domain", "-d"]) { queryParts.append("domain=\(d)") }
+        if let tid = resolvedTid { queryParts.append("tabId=\(encodeQueryComponent(tid))") }
+        if let d = args.stringOption(["--domain", "-d"]) { queryParts.append("domain=\(encodeQueryComponent(d))") }
         if args.boolFlag(["--all-domains", "--all", "-a"]) { queryParts.append("allDomains=true") }
         let qStr = queryParts.isEmpty ? "" : "?" + queryParts.joined(separator: "&")
 
@@ -1486,22 +1493,25 @@ extension DinoCLIClient {
     static func handleConsole(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var queryParts: [String] = []
         let tabArg = args.stringOption(["--tab"])
-        if let tid = try tabArg.flatMap({ try resolveTabId($0, port: port, socketPath: socketPath) }) {
-            queryParts.append("tabId=\(tid)")
+        let resolvedTid = try tabArg.flatMap { try resolveTabId($0, port: port, socketPath: socketPath) }
+        if let tid = resolvedTid {
+            queryParts.append("tabId=\(encodeQueryComponent(tid))")
         }
         let level = args.stringOption(["--level", "-l"]) ?? args.positionals.first
         if let lvl = level, !lvl.isEmpty {
-            queryParts.append("level=\(lvl.lowercased())")
+            queryParts.append("level=\(encodeQueryComponent(lvl.lowercased()))")
         }
-        if args.boolFlag(["--clear", "-c"]) {
-            queryParts.append("clear=true")
-        }
+        let shouldClear = args.boolFlag(["--clear", "-c"])
         let q = queryParts.isEmpty ? "" : "?" + queryParts.joined(separator: "&")
         let resp = try request(method: "GET", path: "/console\(q)", socketPath: socketPath, port: port)
         guard resp.statusCode == 200, let json = resp.jsonObject else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino console: \(errMsg)")
             throw CLIExitError(code: 1)
+        }
+        if shouldClear {
+            let clearQ = resolvedTid.map { "?tabId=\(encodeQueryComponent($0))" } ?? ""
+            _ = try? request(method: "POST", path: "/console/clear\(clearQ)", socketPath: socketPath, port: port)
         }
         if args.boolFlag(["--json", "-j"]) {
             emitOutput(resp.bodyString)
@@ -1522,16 +1532,15 @@ extension DinoCLIClient {
     static func handleNetwork(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var queryParts: [String] = []
         let tabArg = args.stringOption(["--tab"])
-        if let tid = try tabArg.flatMap({ try resolveTabId($0, port: port, socketPath: socketPath) }) {
-            queryParts.append("tabId=\(tid)")
+        let resolvedTid = try tabArg.flatMap { try resolveTabId($0, port: port, socketPath: socketPath) }
+        if let tid = resolvedTid {
+            queryParts.append("tabId=\(encodeQueryComponent(tid))")
         }
         let filter = args.stringOption(["--filter", "-f"]) ?? args.positionals.first
         if let f = filter, !f.isEmpty {
-            queryParts.append("statusFilter=\(f)")
+            queryParts.append("statusFilter=\(encodeQueryComponent(f))")
         }
-        if args.boolFlag(["--clear", "-c"]) {
-            queryParts.append("clear=true")
-        }
+        let shouldClear = args.boolFlag(["--clear", "-c"])
         let showBody = args.boolFlag(["--body", "-b"]) || args.stringOption(["--body", "-b"]) != nil
         if showBody || args.boolFlag(["--json", "-j"]) {
             queryParts.append("includeBody=true")
@@ -1542,6 +1551,10 @@ extension DinoCLIClient {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino network: \(errMsg)")
             throw CLIExitError(code: 1)
+        }
+        if shouldClear {
+            let clearQ = resolvedTid.map { "?tabId=\(encodeQueryComponent($0))" } ?? ""
+            _ = try? request(method: "POST", path: "/network/clear\(clearQ)", socketPath: socketPath, port: port)
         }
         if args.boolFlag(["--json", "-j"]) {
             emitOutput(resp.bodyString)
@@ -1945,7 +1958,7 @@ extension DinoCLIClient {
             var query = ""
             if let tabArg = args.stringOption(["--tab"]),
                let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
-                query = "?tabId=\(tid)"
+                query = "?tabId=\(encodeQueryComponent(tid))"
             }
             let resp = try request(method: "GET", path: "/route\(query)", socketPath: socketPath, port: port)
             guard resp.statusCode == 200, let json = resp.jsonObject else {
@@ -1983,7 +1996,7 @@ extension DinoCLIClient {
             var query = ""
             if let tabArg = args.stringOption(["--tab"]),
                let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
-                query = "?tabId=\(tid)"
+                query = "?tabId=\(encodeQueryComponent(tid))"
             }
             let resp = try request(method: "DELETE", path: "/route\(query)", socketPath: socketPath, port: port)
             _ = try validateActionResponse(resp, command: "route clear")

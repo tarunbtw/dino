@@ -77,7 +77,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        DinoAgentServer.shared.start()
         Updater.shared.checkIfDue()
     }
 

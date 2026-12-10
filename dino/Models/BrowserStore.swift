@@ -290,8 +290,9 @@ final class BrowserStore: ObservableObject {
         tabs.filter { $0.isGhost }
     }
 
-    init() {
-        if let session = DinoHeadlessManager.isHeadless ? nil : SessionManager.shared.restoreSession(), !session.tabs.isEmpty {
+    init(headless: Bool? = nil) {
+        let isHeadlessMode = headless ?? DinoHeadlessManager.isHeadless
+        if let session = isHeadlessMode ? nil : SessionManager.shared.restoreSession(), !session.tabs.isEmpty {
             self.tabGroups = session.groups
             for (idx, record) in session.tabs.enumerated() {
                 let tab = newTab(url: record.url, select: idx == 0, lazy: idx != 0)
@@ -302,7 +303,7 @@ final class BrowserStore: ObservableObject {
                 tab.homeURL = record.homeURL
             }
         } else {
-            let restoredURLs = DinoHeadlessManager.isHeadless ? [] : SessionManager.shared.restore()
+            let restoredURLs = isHeadlessMode ? [] : SessionManager.shared.restore()
             if !restoredURLs.isEmpty {
                 for (idx, url) in restoredURLs.enumerated() {
                     _ = newTab(url: url, select: idx == 0, lazy: idx != 0)
@@ -311,7 +312,6 @@ final class BrowserStore: ObservableObject {
             pruneEmptyGroups()
         }
         ExtensionManager.shared.start(with: self)
-        DinoAgentServer.shared.start(store: self)
 
         NotificationCenter.default.addObserver(
             forName: .dinoThemeDidChange,

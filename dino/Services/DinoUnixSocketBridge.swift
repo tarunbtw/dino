@@ -11,7 +11,7 @@ import Darwin
 /// High-performance local IPC bridge listening on a POSIX Unix Domain Socket (`~/.dino/dino.sock`).
 /// Provides sub-millisecond local communication for developer CLI tools and SDKs (npm/pip)
 /// with strict 0600 file permissions and automatic bearer token injection for same-user processes.
-final class DinoUnixSocketBridge: @unchecked Sendable {
+nonisolated final class DinoUnixSocketBridge: @unchecked Sendable {
     static let shared = DinoUnixSocketBridge()
 
     private var serverFd: Int32 = -1
@@ -23,7 +23,21 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
     private var authToken: String = ""
 
     private(set) var lastError: String? = nil
-    static var configuredSocketPath: String? = nil
+    private static let pathLock = NSLock()
+    private static var _configuredSocketPath: String? = nil
+    static var configuredSocketPath: String? {
+        get {
+            pathLock.lock()
+            defer { pathLock.unlock() }
+            return _configuredSocketPath
+        }
+        set {
+            pathLock.lock()
+            _configuredSocketPath = newValue
+            pathLock.unlock()
+        }
+    }
+    private var boundSocketPath: String? = nil
 
     /// Returns true if the AF_UNIX domain socket is currently bound and listening.
     var isListening: Bool {
@@ -66,15 +80,36 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
         return false
     }
 
-    /// Safely unlinks a path ONLY if it is an existing UNIX domain socket (S_IFSOCK), never unlinking regular files or directories.
+    /// Checks if the parent directory of a path lives inside ~/.dino or temp directories without following the leaf symlink.
+    private static func isSafeParentDirectory(_ path: String) -> Bool {
+        let dinoDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".dino").resolvingSymlinksInPath().standardizedFileURL.path
+        let tmpDir = URL(fileURLWithPath: NSTemporaryDirectory()).resolvingSymlinksInPath().standardizedFileURL.path
+        let parentCanonical = URL(fileURLWithPath: path).deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+        return parentCanonical == dinoDir ||
+            parentCanonical.hasPrefix(dinoDir + "/") ||
+            parentCanonical == tmpDir ||
+            parentCanonical.hasPrefix(tmpDir + "/") ||
+            parentCanonical.hasPrefix("/tmp/") ||
+            parentCanonical == "/tmp" ||
+            parentCanonical.hasPrefix("/private/tmp/") ||
+            parentCanonical == "/private/tmp"
+    }
+
+    /// Safely unlinks a path ONLY if it is an existing UNIX domain socket (`S_IFSOCK`)
+    /// or a symlink inside approved socket directories (`S_IFLNK`).
     static func safeUnlinkSocket(_ path: String) {
         var statBuf = stat()
         if lstat(path, &statBuf) == 0 {
-            guard (statBuf.st_mode & S_IFMT) == S_IFSOCK else {
-                print("[dino] Refusing to unlink non-socket inode at: \(path)")
+            let fileType = statBuf.st_mode & S_IFMT
+            if fileType == S_IFSOCK {
+                unlink(path)
                 return
             }
-            unlink(path)
+            if fileType == S_IFLNK && isSafeParentDirectory(path) {
+                unlink(path)
+                return
+            }
+            print("[dino] Refusing to unlink non-socket inode at: \(path)")
         }
     }
 
@@ -106,9 +141,7 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
                 completion?(false)
                 return
             }
-            let oldPath = Self.defaultSocketPath
             self.stopSync()
-            Self.safeUnlinkSocket(oldPath)
             Self.configuredSocketPath = nil
             completion?(true)
         }
@@ -121,7 +154,6 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
                 completion?(false, "Disallowed socket path: must reside within ~/.dino or temporary directory")
                 return
             }
-            Self.configuredSocketPath = newPath
         }
         queue.async { [weak self] in
             guard let self = self else {
@@ -129,11 +161,18 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
                 return
             }
             self.stopSync()
+            if let newPath = newPath, !newPath.isEmpty {
+                Self.configuredSocketPath = newPath
+            }
+            self.stateLock.lock()
             let p = self.targetPort
             let tok = self.authToken
+            self.stateLock.unlock()
             self.startSync(port: p, token: tok)
             let active = self.isListening
+            self.stateLock.lock()
             let err = self.lastError
+            self.stateLock.unlock()
             completion?(active, err)
         }
     }
@@ -229,6 +268,7 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
         stateLock.lock()
         self.serverFd = fd
         self.isRunning = true
+        self.boundSocketPath = socketPath
         self.lastError = nil
         stateLock.unlock()
 
@@ -238,7 +278,6 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
         }
         readSource.setCancelHandler {
             Darwin.close(fd)
-            DinoUnixSocketBridge.safeUnlinkSocket(socketPath)
         }
         self.source = readSource
         readSource.resume()
@@ -254,11 +293,13 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
         }
         isRunning = false
         serverFd = -1
+        let pathToUnlink = boundSocketPath ?? Self.defaultSocketPath
+        boundSocketPath = nil
         stateLock.unlock()
 
         source?.cancel()
         source = nil
-        Self.safeUnlinkSocket(Self.defaultSocketPath)
+        Self.safeUnlinkSocket(pathToUnlink)
         print("[dino] IPC socket closed")
     }
 
@@ -297,70 +338,88 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
             }
         }
 
-        // Accepted socket inherits O_NONBLOCK from listening serverFd on BSD/Darwin.
-        // Clear O_NONBLOCK on clientFd to prevent premature EAGAIN drops on large payloads.
+        // Keep O_NONBLOCK enabled on clientFd and drive reads via poll() + bounded deadline to avoid CPU spin.
         let flags = fcntl(clientFd, F_GETFL, 0)
-        _ = fcntl(clientFd, F_SETFL, flags & ~O_NONBLOCK)
-
-        var tv = timeval(tv_sec: 15, tv_usec: 0)
-        setsockopt(clientFd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(clientFd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        if (flags & O_NONBLOCK) == 0 {
+            _ = fcntl(clientFd, F_SETFL, flags | O_NONBLOCK)
+        }
 
         var sockBufSize: Int32 = 1024 * 1024
         setsockopt(clientFd, SOL_SOCKET, SO_SNDBUF, &sockBufSize, socklen_t(MemoryLayout<Int32>.size))
         setsockopt(clientFd, SOL_SOCKET, SO_RCVBUF, &sockBufSize, socklen_t(MemoryLayout<Int32>.size))
 
-        // Read request from client
         var buffer = [UInt8](repeating: 0, count: 65536)
         var requestData = Data()
+        let deadline = Date().addingTimeInterval(15.0)
 
-        while true {
-            let n = Darwin.read(clientFd, &buffer, buffer.count)
-            if n > 0 {
-                requestData.append(buffer, count: n)
-                if requestData.count > HTTPRequestParser.maxBodyBytes + 65536 {
-                    break
-                }
-                if let headerEndRange = requestData.range(of: Data("\r\n\r\n".utf8)) {
-                    let headerData = requestData.subdata(in: 0..<headerEndRange.lowerBound)
-                    let bodyCount = requestData.count - headerEndRange.upperBound
-                    var expectedContentLength = 0
-                    if let headerStr = String(data: headerData, encoding: .utf8) {
-                        for line in headerStr.components(separatedBy: "\r\n") {
-                            let lower = line.lowercased()
-                            if lower.hasPrefix("content-length:") {
-                                let valStr = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                                expectedContentLength = max(0, Int(valStr) ?? 0)
-                                break
+        readLoop: while true {
+            let remainingMs = Int32(max(1, Int(deadline.timeIntervalSinceNow * 1000.0)))
+            guard deadline.timeIntervalSinceNow > 0 else { break }
+
+            var pfd = pollfd(fd: clientFd, events: Int16(POLLIN), revents: 0)
+            let pollRes = Darwin.poll(&pfd, 1, remainingMs)
+            if pollRes == 0 {
+                break
+            }
+            if pollRes < 0 {
+                if errno == EINTR { continue }
+                break
+            }
+
+            while true {
+                let n = Darwin.read(clientFd, &buffer, buffer.count)
+                if n > 0 {
+                    requestData.append(buffer, count: n)
+                    if requestData.count > HTTPRequestParser.maxBodyBytes + 65536 {
+                        break readLoop
+                    }
+                    if let headerEndRange = requestData.range(of: Data("\r\n\r\n".utf8)) {
+                        let headerData = requestData.subdata(in: 0..<headerEndRange.lowerBound)
+                        let bodyCount = requestData.count - headerEndRange.upperBound
+                        var expectedContentLength = 0
+                        if let headerStr = String(data: headerData, encoding: .utf8) {
+                            for line in headerStr.components(separatedBy: "\r\n") {
+                                let lower = line.lowercased()
+                                if lower.hasPrefix("content-length:") {
+                                    let valStr = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
+                                    expectedContentLength = max(0, Int(valStr) ?? 0)
+                                    break
+                                }
                             }
                         }
+                        if bodyCount >= expectedContentLength {
+                            break readLoop
+                        }
                     }
-                    if bodyCount >= expectedContentLength {
-                        break
+                } else if n == 0 {
+                    break readLoop
+                } else {
+                    if errno == EINTR { continue }
+                    if errno == EAGAIN || errno == EWOULDBLOCK {
+                        break // Wait for next poll() POLLIN readiness
                     }
+                    break readLoop
                 }
-            } else if n == 0 {
-                break
-            } else {
-                if errno == EINTR { continue }
-                if errno == EAGAIN || errno == EWOULDBLOCK {
-                    usleep(1000)
-                    continue
-                }
-                break
             }
         }
 
         guard !requestData.isEmpty else { return }
 
-        // If client connected via AF_UNIX without Authorization, inject bearer token for same-user IPC
+        stateLock.lock()
+        let tokenSnapshot = authToken
+        stateLock.unlock()
+
+        // Inject bearer token ONLY after inspecting the HTTP header block (never scanning JSON/binary body bytes)
         var finalRequest = requestData
-        if let headerString = String(data: requestData, encoding: .utf8),
-           !headerString.lowercased().contains("authorization:") {
-            if let firstLineEnd = requestData.range(of: Data("\r\n".utf8)) {
+        if let headerEndRange = requestData.range(of: Data("\r\n\r\n".utf8)),
+           let headerString = String(data: requestData.subdata(in: 0..<headerEndRange.lowerBound), encoding: .utf8) {
+            let hasAuthHeader = headerString.components(separatedBy: "\r\n").dropFirst().contains { line in
+                line.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("authorization:")
+            }
+            if !hasAuthHeader, let firstLineEnd = requestData.range(of: Data("\r\n".utf8)) {
                 let firstLine = requestData.subdata(in: 0..<firstLineEnd.upperBound)
                 let rest = requestData.subdata(in: firstLineEnd.upperBound..<requestData.count)
-                let authHeader = "Authorization: Bearer \(authToken)\r\n"
+                let authHeader = "Authorization: Bearer \(tokenSnapshot)\r\n"
                 var modified = Data()
                 modified.append(firstLine)
                 modified.append(Data(authHeader.utf8))
@@ -371,6 +430,9 @@ final class DinoUnixSocketBridge: @unchecked Sendable {
 
         // Dispatch straight into DinoAgentServer in-process without a loopback TCP proxy hop.
         handedOff = true
-        DinoAgentServer.shared.handleUnixSocketRequest(data: finalRequest, clientFd: clientFd)
+        let reqCopy = finalRequest
+        Task { @MainActor in
+            DinoAgentServer.shared.handleUnixSocketRequest(data: reqCopy, clientFd: clientFd)
+        }
     }
 }

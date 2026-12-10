@@ -10,19 +10,18 @@ import Network
 import WebKit
 
 extension DinoAgentServer {
-    func handleActionRoute(method: String, cleanPath: String, bodyData: Data?, connection: DinoConnection, origin: String?) async -> Bool {
+    func handleActionRoute(method: String, cleanPath: String, bodyData: Data?, queryItem: ((String) -> String?)? = nil, connection: DinoConnection, origin: String?) async -> Bool {
         switch (method, cleanPath) {
         case ("POST", "/action"):
             guard let bodyData = bodyData, !bodyData.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing action body\",\"code\":\"MISSING_BODY\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_BODY", message: "Missing action body", origin: origin)
                 return true
             }
-            let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]
-            if json == nil {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Malformed JSON in action body\",\"code\":\"MALFORMED_JSON\",\"success\":false}", origin: origin)
+            guard let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] else {
+                sendError(connection: connection, status: "400 Bad Request", code: "MALFORMED_JSON", message: "Malformed JSON in action body", origin: origin)
                 return true
             }
-            let tid = json?["tabId"] as? String
+            let tid = extractTabId(queryItem: { queryItem?($0) }, bodyJSON: json)
             guard let activeTab = requireTab(id: tid, connection: connection, origin: origin) else { return true }
             do {
                 let action = try JSONDecoder().decode(DinoAction.self, from: bodyData)
@@ -63,24 +62,24 @@ extension DinoAgentServer {
                     msg = decodingError.localizedDescription
                 }
                 let code = msg.contains("dialog policy") ? "INVALID_POLICY" : "INVALID_ACTION_PAYLOAD"
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"\(msg)\",\"code\":\"\(code)\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: code, message: msg, origin: origin)
             } catch {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"\(error.localizedDescription)\",\"code\":\"ACTION_ERROR\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "ACTION_ERROR", message: error.localizedDescription, origin: origin)
             }
             return true
 
         case ("POST", "/upload"):
             guard let bodyData = bodyData, !bodyData.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing upload body\",\"code\":\"MISSING_BODY\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_BODY", message: "Missing upload body", origin: origin)
                 return true
             }
             guard let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Malformed JSON in upload body\",\"code\":\"MALFORMED_JSON\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MALFORMED_JSON", message: "Malformed JSON in upload body", origin: origin)
                 return true
             }
             let targetId = (json["elementId"] as? String) ?? (json["target"] as? String) ?? (json["selector"] as? String)
             guard let targetId = targetId, !targetId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing required 'elementId' or 'target' in upload body\",\"code\":\"MISSING_TARGET\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_TARGET", message: "Missing required 'elementId' or 'target' in upload body", origin: origin)
                 return true
             }
             var paths: [String] = []
@@ -94,10 +93,10 @@ extension DinoAgentServer {
                 paths = [single]
             }
             guard !paths.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing required 'paths' or 'files' array in upload body\",\"code\":\"MISSING_PATHS\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_PATHS", message: "Missing required 'paths' or 'files' array in upload body", origin: origin)
                 return true
             }
-            let tid = json["tabId"] as? String
+            let tid = extractTabId(queryItem: { queryItem?($0) }, bodyJSON: json)
             guard let activeTab = requireTab(id: tid, connection: connection, origin: origin) else { return true }
             do {
                 let action = DinoAction(action: "upload", target: targetId, paths: paths)
@@ -114,24 +113,24 @@ extension DinoAgentServer {
                 let status: String = result.success ? "200 OK" : ((result.code == "STALE_REF" || result.code == "SELECTOR_NOT_FOUND" || result.code == "ELEMENT_NOT_FOUND") ? "404 Not Found" : "400 Bad Request")
                 sendRaw(connection: connection, status: status, contentType: "application/json; charset=utf-8", data: resData, origin: origin)
             } catch {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"\(error.localizedDescription)\",\"code\":\"UPLOAD_ERROR\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "UPLOAD_ERROR", message: error.localizedDescription, origin: origin)
             }
             return true
 
         case ("POST", "/evaluate"), ("POST", "/eval"):
             guard let bodyData = bodyData, !bodyData.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing body in /evaluate\",\"code\":\"MISSING_BODY\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_BODY", message: "Missing body in /evaluate", origin: origin)
                 return true
             }
             guard let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Malformed JSON in evaluate body\",\"code\":\"MALFORMED_JSON\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MALFORMED_JSON", message: "Malformed JSON in evaluate body", origin: origin)
                 return true
             }
             guard let script = (json["script"] as? String) ?? (json["expression"] as? String) ?? (json["code"] as? String) else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing script or expression string in body\",\"code\":\"MISSING_SCRIPT\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_SCRIPT", message: "Missing script or expression string in body", origin: origin)
                 return true
             }
-            let tid = json["tabId"] as? String
+            let tid = extractTabId(queryItem: { queryItem?($0) }, bodyJSON: json)
             guard let activeTab = requireTab(id: tid, connection: connection, origin: origin) else { return true }
             if activeTab.webView.isLoading {
                 let start = Date()
@@ -139,11 +138,13 @@ extension DinoAgentServer {
                     try? await Task.sleep(nanoseconds: 30_000_000)
                 }
                 if activeTab.webView.isLoading {
-                    sendJSON(connection: connection, object: [
-                        "success": false,
-                        "error": "Cannot evaluate script: active page is currently navigating. Wait for navigation to complete before evaluating scripts.",
-                        "code": "NAVIGATION_BUSY"
-                    ], origin: origin)
+                    sendError(
+                        connection: connection,
+                        status: "409 Conflict",
+                        code: "NAVIGATION_BUSY",
+                        message: "Cannot evaluate script: active page is currently navigating. Wait for navigation to complete before evaluating scripts.",
+                        origin: origin
+                    )
                     return true
                 }
             }
@@ -275,11 +276,7 @@ extension DinoAgentServer {
                 let isCSP = nsErr.domain == "WKErrorDomain" && (errMsg.contains("Content Security Policy") || errMsg.contains("CSP") || errMsg.contains("Refused to evaluate"))
                 let isSyntax = errMsg.contains("SyntaxError") || errMsg.contains("Unexpected token")
                 let errCode = isCSP ? "EVAL_CSP" : (isSyntax ? "SYNTAX_ERROR" : "EVAL_ERROR")
-                sendJSON(connection: connection, object: [
-                    "success": false,
-                    "error": errMsg,
-                    "code": errCode
-                ], origin: origin)
+                sendError(connection: connection, status: "422 Unprocessable Content", code: errCode, message: errMsg, origin: origin)
             }
             return true
 
