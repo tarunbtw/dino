@@ -235,12 +235,9 @@ extension SettingsView {
     private var backdropThumbnail: some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         let customPath = settings.customBackdropPath
-        let customImage = (!customPath.isEmpty && FileManager.default.fileExists(atPath: customPath))
-            ? NSImage(contentsOfFile: customPath)
-            : nil
 
         Group {
-            if let img = customImage {
+            if let img = settings.cachedBackdropImage {
                 let imgSize = img.size.width > 0 && img.size.height > 0 ? img.size : CGSize(width: 64, height: 40)
                 BackdropImageView(image: img, animates: true)
                     .id(customPath)

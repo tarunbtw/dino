@@ -40,7 +40,7 @@ struct ExtensionActionButton: View {
         let context = manager.contexts[extensionItem.id]
         let action = context?.action(for: nil)
         let badgeText = action?.badgeText ?? ""
-        let badgeColor = Color.accentColor
+        let badgeColor = Theme.accent
 
         Button(action: {
             manager.activate(extensionItem.id)
@@ -54,7 +54,7 @@ struct ExtensionActionButton: View {
                 } else {
                     Image(systemName: "puzzlepiece.extension")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Theme.ink)
                 }
 
                 if !badgeText.isEmpty {
@@ -72,7 +72,7 @@ struct ExtensionActionButton: View {
             .frame(width: 24, height: 24)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                    .fill(isHovered ? Theme.hover : Color.clear)
             )
             .contentShape(Rectangle())
         }

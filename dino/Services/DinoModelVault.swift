@@ -11,6 +11,7 @@
 //
 
 import Foundation
+import Combine
 
 enum DinoModelProvider: String,CaseIterable, Identifiable, Codable {
     case openrouter = "openrouter"
@@ -63,7 +64,7 @@ enum DinoModelProvider: String,CaseIterable, Identifiable, Codable {
     }
 }
 
-final class DinoModelVault {
+final class DinoModelVault: ObservableObject {
     static let shared = DinoModelVault()
     private var memoryCache: [DinoModelProvider: String] = [:]
     private var isLoaded: Bool = false
@@ -88,6 +89,7 @@ final class DinoModelVault {
         }
         set {
             UserDefaults.standard.set(newValue.rawValue, forKey: "dino_agent_provider")
+            objectWillChange.send()
         }
     }
 
@@ -106,6 +108,7 @@ final class DinoModelVault {
             } else {
                 UserDefaults.standard.set(clean, forKey: "dino_agent_model_\(activeProvider.rawValue)")
             }
+            objectWillChange.send()
         }
     }
 
@@ -115,6 +118,7 @@ final class DinoModelVault {
         }
         set {
             UserDefaults.standard.set(newValue, forKey: "dino_ollama_endpoint")
+            objectWillChange.send()
         }
     }
 
@@ -158,6 +162,7 @@ final class DinoModelVault {
 
         memoryCache[provider] = clean
         persistVault()
+        objectWillChange.send()
         return true
     }
 
@@ -165,6 +170,7 @@ final class DinoModelVault {
     func deleteKey(for provider: DinoModelProvider) -> Bool {
         memoryCache.removeValue(forKey: provider)
         persistVault()
+        objectWillChange.send()
         return true
     }
 

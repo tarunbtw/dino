@@ -50,13 +50,11 @@ public struct DinoAvatar: View {
     public let seed: String
     public let colorHex: String
     public var size: CGFloat = 20
-    public var animated: Bool = false
 
-    public init(seed: String, colorHex: String, size: CGFloat = 20, animated: Bool = false) {
+    public init(seed: String, colorHex: String, size: CGFloat = 20) {
         self.seed = seed
         self.colorHex = colorHex
         self.size = size
-        self.animated = animated
     }
 
     private var hash: UInt64 {

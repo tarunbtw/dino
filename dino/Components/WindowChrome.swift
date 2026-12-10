@@ -44,8 +44,8 @@ struct WindowSetup: NSViewRepresentable {
 
     final class SetupView: NSView {
         private let store: BrowserStore
-        private var observers: [NSObjectProtocol] = []
-        private var stripObserver: NSObjectProtocol?
+        nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+        nonisolated(unsafe) private var stripObserver: NSObjectProtocol?
         private var lastStripTop: CGFloat = 0
         private var menuBarHeight: CGFloat = 24
 
@@ -84,6 +84,9 @@ struct WindowSetup: NSViewRepresentable {
             hideRealLights()
             readMenuBarHeight()
             readCornerRadius()
+            if window.isKeyWindow {
+                ExtensionManager.shared.didFocusWindow()
+            }
 
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -124,6 +127,14 @@ struct WindowSetup: NSViewRepresentable {
                 MainActor.assumeIsolated {
                     self?.stopWatchingStrip()
                     self?.store.menuBarMoved(to: 0, animated: false)
+                }
+            })
+
+            observers.append(NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    ExtensionManager.shared.didFocusWindow()
                 }
             })
         }
@@ -196,9 +207,9 @@ struct WindowSetup: NSViewRepresentable {
         }
 
         deinit {
-            MainActor.assumeIsolated {
-                observers.forEach(NotificationCenter.default.removeObserver)
-                stopWatchingStrip()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            if let stripObserver {
+                NotificationCenter.default.removeObserver(stripObserver)
             }
         }
     }

@@ -7,6 +7,7 @@
 
 import SwiftUI
 import AppKit
+import WebKit
 
 extension SettingsView {
     var extensionsSection: some View {
@@ -109,7 +110,7 @@ extension SettingsView {
 
                                 Spacer()
 
-                                if ext.optionsPath != nil {
+                                if ext.optionsPath != nil || extensionManager.contexts[ext.id]?.optionsPageURL != nil {
                                     Button(action: {
                                         extensionManager.openOptionsPage(for: ext.id)
                                     }) {

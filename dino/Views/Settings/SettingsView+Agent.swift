@@ -17,7 +17,7 @@ extension SettingsView {
 }
 
 private struct AgentSettingsContent: View {
-    private let vault = DinoModelVault.shared
+    @ObservedObject private var vault = DinoModelVault.shared
 
     @State private var activeProvider: DinoModelProvider = DinoModelVault.shared.activeProvider
     @State private var selectedModel: String = DinoModelVault.shared.selectedModel

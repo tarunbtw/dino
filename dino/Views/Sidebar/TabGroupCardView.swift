@@ -14,7 +14,7 @@ struct TabGroupCardView: View {
 
     @State private var isHoveringHeader = false
     @State private var draft: String = ""
-    @State private var isDropTargeted = false
+    @State private var draggingMemberOffset: CGFloat = 0
     @FocusState private var isFieldFocused: Bool
 
     private var isRenaming: Bool {
@@ -23,6 +23,9 @@ struct TabGroupCardView: View {
 
     var body: some View {
         let memberTabs = store.tabs(in: group)
+        let isDropTargeted = store.hoveredDropGroupId == group.id
+            && store.draggingTabId != nil
+            && !memberTabs.contains(where: { $0.id == store.draggingTabId })
         VStack(spacing: 2) {
             // Group Header
             HStack(spacing: 6) {
@@ -110,7 +113,7 @@ struct TabGroupCardView: View {
                 Button("New Tab in Group", systemImage: "plus") {
                     let tab = store.newTab(url: nil, select: true)
                     tab.groupId = group.id
-                    store.isAddressBarFocused = true
+                    store.openNewTabOmnibox()
                 }
                 Divider()
                 Button("Ungroup", systemImage: "rectangle.stack.badge.minus") {
@@ -133,12 +136,14 @@ struct TabGroupCardView: View {
                             tab: tab,
                             isActive: tab.id == store.activeTabId,
                             isDragging: store.draggingTabId == tab.id,
-                            offsetY: 0,
-                            onDragChanged: { _ in
+                            offsetY: store.draggingTabId == tab.id ? draggingMemberOffset : 0,
+                            onDragChanged: { translation, _ in
                                 store.draggingTabId = tab.id
+                                draggingMemberOffset = translation
                             },
-                            onDragEnded: { translation in
+                            onDragEnded: { translation, _ in
                                 store.draggingTabId = nil
+                                draggingMemberOffset = 0
                                 if abs(translation) > 36 {
                                     store.moveTab(tabId: tab.id, toGroupId: nil)
                                 }
@@ -162,13 +167,6 @@ struct TabGroupCardView: View {
                     lineWidth: isDropTargeted ? 1.0 : 0.5
                 )
         )
-        .onHover { inside in
-            if inside, let draggingId = store.draggingTabId, !memberTabs.contains(where: { $0.id == draggingId }) {
-                isDropTargeted = true
-            } else {
-                isDropTargeted = false
-            }
-        }
         .animation(.spring(response: 0.22, dampingFraction: 0.88), value: isDropTargeted)
         .animation(.spring(response: 0.24, dampingFraction: 0.88), value: group.isFolded)
     }

@@ -117,8 +117,24 @@ final class SettingsStore: ObservableObject {
     }
 
     // MARK: - Backdrop Preferences
+    @Published private(set) var cachedBackdropImage: NSImage? = nil
+
     @AppStorage("dino.customBackdropPath") var customBackdropPath: String = "" {
-        didSet { objectWillChange.send() }
+        didSet {
+            reloadBackdropImage()
+            objectWillChange.send()
+        }
+    }
+
+    func reloadBackdropImage() {
+        let path = customBackdropPath
+        guard !path.isEmpty,
+              FileManager.default.fileExists(atPath: path),
+              let img = NSImage(contentsOfFile: path) else {
+            cachedBackdropImage = nil
+            return
+        }
+        cachedBackdropImage = img
     }
 
     private var backdropDirectoryURL: URL {
@@ -208,6 +224,7 @@ final class SettingsStore: ObservableObject {
 
     init() {
         loadBookmarks()
+        reloadBackdropImage()
         applyTheme()
     }
 

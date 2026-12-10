@@ -17,6 +17,8 @@ struct VerticalSidebarView: View {
     @State private var dragOffset: CGFloat = 0
     @State private var isSettling: Bool = false
     @State private var isHoveringNewTab: Bool = false
+    @State private var dragStartWidth: Double? = nil
+    @State private var groupFrames: [UUID: CGRect] = [:]
 
     private let tabRowHeight: CGFloat = Theme.rowHeight
     private let tabRowSpacing: CGFloat = Theme.rowSpacing
@@ -50,6 +52,14 @@ struct VerticalSidebarView: View {
                     // Tab Groups for Active Space
                     ForEach(store.tabGroupsForActiveSpace) { group in
                         TabGroupCardView(store: store, group: group)
+                            .background(
+                                GeometryReader { geo in
+                                    Color.clear.preference(
+                                        key: TabGroupBoundsPreferenceKey.self,
+                                        value: [group.id: geo.frame(in: .named("VerticalSidebarSpace"))]
+                                    )
+                                }
+                            )
                     }
 
                     // Loose Everyday Tabs & Unified Split Rows
@@ -69,11 +79,11 @@ struct VerticalSidebarView: View {
                                 isActive: tab.id == store.activeTabId,
                                 isDragging: isDragging,
                                 offsetY: offset,
-                                onDragChanged: { translation in
-                                    handleDragChanged(tabId: tab.id, translation: translation)
+                                onDragChanged: { translation, location in
+                                    handleDragChanged(tabId: tab.id, translation: translation, location: location)
                                 },
-                                onDragEnded: { translation in
-                                    handleDragEnded(tabId: tab.id, translation: translation, tabs: loose)
+                                onDragEnded: { translation, location in
+                                    handleDragEnded(tabId: tab.id, translation: translation, location: location, tabs: loose)
                                 }
                             )
                             .animation(draggingTabId == nil ? nil : (isDragging && !isSettling ? nil : .spring(response: 0.18, dampingFraction: 0.95)), value: offset)
@@ -93,6 +103,7 @@ struct VerticalSidebarView: View {
             }
             .scrollIndicators(.hidden)
             .coordinateSpace(name: "VerticalSidebarSpace")
+            .onPreferenceChange(TabGroupBoundsPreferenceKey.self) { groupFrames = $0 }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // Audio & Media Mini-Player Capsule
@@ -103,11 +114,6 @@ struct VerticalSidebarView: View {
                 .padding(.horizontal, 10)
         }
         .frame(width: sidebarWidth)
-        .simultaneousGesture(
-            TapGesture().onEnded {
-                NSApp.keyWindow?.makeFirstResponder(nil)
-            }
-        )
         .background(Theme.frame.ignoresSafeArea())
         .overlay(alignment: .trailing) {
             sidebarResizeHandle
@@ -194,54 +200,6 @@ struct VerticalSidebarView: View {
         .help("New tab (⌘T)")
     }
 
-    // MARK: - Pinned Tabs Section
-    @ViewBuilder
-    private var pinnedTabsSection: some View {
-        let pinned = store.pinnedTabs
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 34, maximum: 44), spacing: 4)], spacing: 4) {
-            ForEach(pinned) { tab in
-                pinnedSquare(tab: tab, size: 34)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func pinnedSquare(tab: Tab, size: CGFloat) -> some View {
-        let isFocused = tab.id == store.activeTabId
-        Button(action: { store.selectTab(id: tab.id) }) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isFocused ? Theme.activeTab : Theme.hover)
-
-                if let favicon = tab.favicon {
-                    Image(nsImage: favicon)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .frame(width: 16, height: 16)
-                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                } else {
-                    let letter = tab.title.isEmpty ? (tab.url?.host?.prefix(1).uppercased() ?? "T") : String(tab.title.prefix(1)).uppercased()
-                    Text(letter)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(isFocused ? Theme.ink : Theme.muted)
-                }
-            }
-            .frame(width: size, height: size)
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .help(tab.title.isEmpty ? (tab.url?.host ?? "Pinned Tab") : tab.title)
-        .contextMenu {
-            Button("Unpin Tab") {
-                store.togglePin(tabId: tab.id)
-            }
-            Button("Close Tab") {
-                store.closeTab(id: tab.id)
-            }
-        }
-    }
-
     // MARK: - Centered Space Row with Downloads & Overflow Buttons
     @ViewBuilder
     private var footerSection: some View {
@@ -261,18 +219,18 @@ struct VerticalSidebarView: View {
             .fill(Color.clear)
             .frame(width: 6)
             .contentShape(Rectangle().inset(by: -3))
-            .onHover { hovering in
-                if hovering {
-                    NSCursor.resizeLeftRight.push()
-                } else {
-                    NSCursor.pop()
-                }
-            }
+            .systemCursor(.resizeLeftRight)
             .gesture(
                 DragGesture(minimumDistance: 1)
                     .onChanged { value in
-                        let newW = min(360, max(180, settings.sidebarWidth + Double(value.translation.width)))
-                        settings.sidebarWidth = newW
+                        let startWidth = dragStartWidth ?? settings.sidebarWidth
+                        if dragStartWidth == nil {
+                            dragStartWidth = startWidth
+                        }
+                        settings.sidebarWidth = min(360, max(180, startWidth + Double(value.translation.width)))
+                    }
+                    .onEnded { _ in
+                        dragStartWidth = nil
                     }
             )
             .onTapGesture(count: 2) {
@@ -342,17 +300,29 @@ struct VerticalSidebarView: View {
         return min(max(fromIndex + movedSlots, 0), count - 1)
     }
 
-    private func handleDragChanged(tabId: UUID, translation: CGFloat) {
+    private func handleDragChanged(tabId: UUID, translation: CGFloat, location: CGPoint) {
         if draggingTabId == nil {
             draggingTabId = tabId
             store.draggingTabId = tabId
             isSettling = false
         }
         dragOffset = translation
+        store.hoveredDropGroupId = groupFrames.first(where: { $0.value.contains(location) })?.key
     }
 
-    private func handleDragEnded(tabId: UUID, translation: CGFloat, tabs: [Tab]) {
+    private func handleDragEnded(tabId: UUID, translation: CGFloat, location: CGPoint, tabs: [Tab]) {
+        let dropGroupId = store.hoveredDropGroupId ?? groupFrames.first(where: { $0.value.contains(location) })?.key
         store.draggingTabId = nil
+        store.hoveredDropGroupId = nil
+
+        if let dropGroupId {
+            draggingTabId = nil
+            dragOffset = 0
+            isSettling = false
+            store.moveTab(tabId: tabId, toGroupId: dropGroupId)
+            return
+        }
+
         guard let fromIdx = tabs.firstIndex(where: { $0.id == tabId }) else {
             draggingTabId = nil
             dragOffset = 0
@@ -364,7 +334,7 @@ struct VerticalSidebarView: View {
             dragOffset = CGFloat(toIdx - fromIdx) * tabStep
         }
         if toIdx != fromIdx {
-            store.moveTab(from: fromIdx, to: toIdx)
+            store.moveTab(id: tabId, before: tabs[toIdx].id)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
             var transaction = Transaction()
@@ -378,6 +348,13 @@ struct VerticalSidebarView: View {
     }
 }
 
+private struct TabGroupBoundsPreferenceKey: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { $1 })
+    }
+}
+
 /// An individual tab row inside the vertical sidebar.
 struct VerticalTabRowView: View {
     @ObservedObject var store: BrowserStore
@@ -385,8 +362,8 @@ struct VerticalTabRowView: View {
     let isActive: Bool
     let isDragging: Bool
     let offsetY: CGFloat
-    let onDragChanged: (CGFloat) -> Void
-    let onDragEnded: (CGFloat) -> Void
+    let onDragChanged: (CGFloat, CGPoint) -> Void
+    let onDragEnded: (CGFloat, CGPoint) -> Void
 
     @State private var isHovered: Bool = false
 
@@ -437,10 +414,10 @@ struct VerticalTabRowView: View {
         .gesture(
             DragGesture(minimumDistance: 3, coordinateSpace: .named("VerticalSidebarSpace"))
                 .onChanged { value in
-                    onDragChanged(value.translation.height)
+                    onDragChanged(value.translation.height, value.location)
                 }
                 .onEnded { value in
-                    onDragEnded(value.translation.height)
+                    onDragEnded(value.translation.height, value.location)
                 }
         )
         .onHover { isHovered = $0 }
@@ -605,6 +582,8 @@ private struct SidebarAddressBar: View {
             }
             .buttonStyle(.plain)
 
+            ExtensionActionBar(store: store)
+
             if (isHovering || isBookmarked) && canBookmark {
                 Button(action: {
                     store.toggleBookmark(for: tab)
@@ -640,8 +619,7 @@ private struct SidebarAddressBar: View {
                 .overlay {
                     LoadingFrost(
                         isLoading: tab.isLoading,
-                        progress: tab.estimatedProgress,
-                        spaceColorHex: store.activeSpace.colorHex
+                        progress: tab.estimatedProgress
                     )
                     .clipShape(fieldShape)
                 }

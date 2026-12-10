@@ -12,7 +12,6 @@ import AppKit
 struct LoadingFrost: View {
     let isLoading: Bool
     let progress: Double
-    let spaceColorHex: String
 
     @State private var formed: Double = 0.0
     @State private var isShown: Bool = false

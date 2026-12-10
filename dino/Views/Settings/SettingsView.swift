@@ -25,8 +25,6 @@ struct SettingsView: View {
     @ObservedObject var downloadManager = DownloadManager.shared
     @State var historySearchQuery: String = ""
     @State var showingClearHistoryAlert: Bool = false
-    @State var hoveredOpenId: UUID? = nil
-    @State var hoveredDeleteId: UUID? = nil
     @State var webStoreInput: String = ""
     @State var extensionErrorMessage: String? = nil
     @State var isInstallingExtension: Bool = false

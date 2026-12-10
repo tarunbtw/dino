@@ -12,7 +12,7 @@ struct AutopilotRailView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject private var runtime = DinoAgentRuntime.shared
     @ObservedObject private var settings = SettingsStore.shared
-    private let vault = DinoModelVault.shared
+    @ObservedObject private var vault = DinoModelVault.shared
 
     @State private var instructionInput: String = ""
     @State private var hitlInput: String = ""

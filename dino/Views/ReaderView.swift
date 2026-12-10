@@ -40,7 +40,7 @@ struct ReaderView: View {
 
         var bg: Color {
             switch self {
-            case .system: return Color(nsColor: .windowBackgroundColor)
+            case .system: return Theme.page
             case .paper: return Color(red: 0.98, green: 0.96, blue: 0.92)
             case .dark: return Color(red: 0.11, green: 0.11, blue: 0.12)
             }
@@ -48,7 +48,7 @@ struct ReaderView: View {
 
         var text: Color {
             switch self {
-            case .system: return Color(nsColor: .textColor)
+            case .system: return Theme.ink
             case .paper: return Color(red: 0.20, green: 0.17, blue: 0.14)
             case .dark: return Color(red: 0.92, green: 0.92, blue: 0.92)
             }
@@ -56,7 +56,7 @@ struct ReaderView: View {
 
         var secondaryText: Color {
             switch self {
-            case .system: return Color(nsColor: .secondaryLabelColor)
+            case .system: return Theme.muted
             case .paper: return Color(red: 0.46, green: 0.40, blue: 0.35)
             case .dark: return Color(red: 0.65, green: 0.65, blue: 0.68)
             }
@@ -64,7 +64,7 @@ struct ReaderView: View {
 
         var tertiaryText: Color {
             switch self {
-            case .system: return Color(nsColor: .tertiaryLabelColor)
+            case .system: return Theme.faint
             case .paper: return Color(red: 0.58, green: 0.52, blue: 0.46)
             case .dark: return Color(red: 0.50, green: 0.50, blue: 0.54)
             }
@@ -72,7 +72,7 @@ struct ReaderView: View {
 
         var controlBg: Color {
             switch self {
-            case .system: return Color.primary.opacity(0.06)
+            case .system: return Theme.hover
             case .paper: return Color(red: 0.20, green: 0.17, blue: 0.14).opacity(0.07)
             case .dark: return Color.white.opacity(0.08)
             }
@@ -80,7 +80,7 @@ struct ReaderView: View {
 
         var divider: Color {
             switch self {
-            case .system: return Color.primary.opacity(0.10)
+            case .system: return Theme.border
             case .paper: return Color(red: 0.20, green: 0.17, blue: 0.14).opacity(0.12)
             case .dark: return Color.white.opacity(0.12)
             }

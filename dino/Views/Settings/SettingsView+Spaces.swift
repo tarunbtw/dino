@@ -98,9 +98,11 @@ extension SettingsView {
                         TextField("Space Name", text: Binding(
                             get: { activeSpace.name },
                             set: { newName in
-                                if let idx = store.spaces.firstIndex(where: { $0.id == activeSpace.id }) {
-                                    store.spaces[idx].name = newName
-                                }
+                                let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !clean.isEmpty,
+                                      let idx = store.spaces.firstIndex(where: { $0.id == activeSpace.id }) else { return }
+                                store.spaces[idx].name = clean
+                                store.persistSession()
                             }
                         ))
                         .textFieldStyle(.roundedBorder)
@@ -119,16 +121,17 @@ extension SettingsView {
                                 Button(action: {
                                     if let idx = store.spaces.firstIndex(where: { $0.id == activeSpace.id }) {
                                         store.spaces[idx].colorHex = item.hex
+                                        store.persistSession()
                                     }
                                 }) {
                                     ZStack {
                                         Circle()
-                                            .fill(Color(hex: item.hex))
+                                            .fill(Theme.spaceColor(item.hex))
                                             .frame(width: 22, height: 22)
 
                                         if isPicked {
                                             Circle()
-                                                .strokeBorder(Color.white, lineWidth: 2)
+                                                .strokeBorder(Theme.ink, lineWidth: 2)
                                                 .frame(width: 22, height: 22)
                                         }
                                     }

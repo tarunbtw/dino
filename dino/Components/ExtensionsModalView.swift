@@ -244,7 +244,7 @@ struct ExtensionsModalView: View {
             if isHover { selectedIndex = index }
         }
         .contextMenu {
-            if ext.optionsPath != nil {
+            if ext.optionsPath != nil || manager.contexts[ext.id]?.optionsPageURL != nil {
                 Button("Options") {
                     dismiss()
                     manager.openOptionsPage(for: ext.id)

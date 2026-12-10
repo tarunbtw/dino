@@ -22,7 +22,7 @@ struct ContentView: View {
 
 private struct BrowserMainView: View {
     @StateObject private var store = BrowserStore()
-    @StateObject private var settings = SettingsStore.shared
+    @ObservedObject private var settings = SettingsStore.shared
 
     var body: some View {
         ZStack {

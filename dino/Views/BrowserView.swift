@@ -11,7 +11,7 @@ import AppKit
 /// Main browser window view coordinating the top bar, loading progress, tab stage, and settings.
 struct BrowserView: View {
     @ObservedObject var store: BrowserStore
-    @StateObject private var settings = SettingsStore.shared
+    @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var windowCorners = WindowCorners.shared
     @State private var isCommandPaletteVisible: Bool = false
     @State private var isSidebarPeeking: Bool = false
@@ -90,17 +90,17 @@ struct BrowserView: View {
                 } else if let split = store.activeSplitPair,
                    let leftTab = store.tabs.first(where: { $0.id == split.leftTabId }),
                    let rightTab = store.tabs.first(where: { $0.id == split.rightTabId }) {
-                    SplitStageView(store: store, split: split, leftTab: leftTab, rightTab: rightTab, settings: settings)
+                    SplitStageView(store: store, split: split, leftTab: leftTab, rightTab: rightTab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
                         .id(split.id)
                 } else if let activeTab = store.activeTab {
-                    TabStageView(store: store, tab: activeTab, settings: settings)
+                    TabStageView(store: store, tab: activeTab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
                         .id(activeTab.id)
                 } else {
                     ZStack {
-                        DinoStageScene(spaceColor: store.activeSpace.colorHex)
+                        DinoStageScene()
 
                         if !store.isAddressBarFocused && !isCommandPaletteVisible {
-                            OmniboxModalView(store: store, isPresented: .constant(true), isEmbeddedStage: true)
+                            OmniboxModalView(store: store, isPresented: .constant(true), isEmbeddedStage: true, isSuppressed: isCommandPaletteVisible)
                         }
                     }
                     .transition(.opacity)
@@ -138,20 +138,14 @@ struct BrowserView: View {
                     .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
                     .zIndex(160)
                 } else {
-                    ZStack(alignment: .bottomTrailing) {
-                        // Invisible click-outside catcher that minimizes the card
-                        Color.black.opacity(0.001)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                withAnimation(Theme.glide) {
-                                    store.isAutopilotMinimized = true
-                                }
-                            }
-
-                        AutopilotRailView(store: store)
-                            .padding(.trailing, 16)
-                            .padding(.bottom, 16)
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            AutopilotRailView(store: store)
+                                .padding(.trailing, 16)
+                                .padding(.bottom, 16)
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.asymmetric(
@@ -283,6 +277,7 @@ struct BrowserView: View {
                 store.cancelSplitPick()
             } else if store.isAddressBarFocused {
                 store.isAddressBarFocused = false
+                store.isEditingCurrentURL = false
             } else if store.peekTab != nil {
                 store.closePeek()
             } else if let tab = store.activeTab, tab.isZapperActive {
@@ -338,10 +333,16 @@ struct BrowserView: View {
             Button("Toggle Sidebar Collapse") { settings.toggleSidebarCollapsed() }.keyboardShortcut("s", modifiers: .command)
             Button("Toggle Pin Tab") { if let id = store.activeTabId { store.togglePin(tabId: id) } }.keyboardShortcut("p", modifiers: [.command, .option])
             Button("Next Space") { store.switchNextSpace() }.keyboardShortcut("]", modifiers: [.command, .control])
-            Button("Prev Space") { store.switchNextSpace() }.keyboardShortcut("[", modifiers: [.command, .control])
+            Button("Prev Space") { store.switchPreviousSpace() }.keyboardShortcut("[", modifiers: [.command, .control])
             Button("Space 1") { store.switchSpace(at: 0) }.keyboardShortcut("1", modifiers: .control)
             Button("Space 2") { store.switchSpace(at: 1) }.keyboardShortcut("2", modifiers: .control)
             Button("Space 3") { store.switchSpace(at: 2) }.keyboardShortcut("3", modifiers: .control)
+            Button("Space 4") { store.switchSpace(at: 3) }.keyboardShortcut("4", modifiers: .control)
+            Button("Space 5") { store.switchSpace(at: 4) }.keyboardShortcut("5", modifiers: .control)
+            Button("Space 6") { store.switchSpace(at: 5) }.keyboardShortcut("6", modifiers: .control)
+            Button("Space 7") { store.switchSpace(at: 6) }.keyboardShortcut("7", modifiers: .control)
+            Button("Space 8") { store.switchSpace(at: 7) }.keyboardShortcut("8", modifiers: .control)
+            Button("Space 9") { store.switchSpace(at: 8) }.keyboardShortcut("9", modifiers: .control)
             Button("Toggle Autopilot") {
                 withAnimation(Theme.glide) {
                     if !store.isAutopilotRailVisible {
@@ -380,6 +381,7 @@ private struct TabStageView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var tab: Tab
     @ObservedObject var settings: SettingsStore
+    var isCommandPaletteVisible: Bool = false
 
     var body: some View {
         ZStack {
@@ -390,7 +392,7 @@ private struct TabStageView: View {
             } else if tab.isBlank {
                 // Calm empty start state when tab has no URL loaded
                 ZStack {
-                    DinoStageScene(spaceColor: store.activeSpace.colorHex)
+                    DinoStageScene()
 
                     if tab.isIncognito {
                         VStack(spacing: 8) {
@@ -407,7 +409,7 @@ private struct TabStageView: View {
                                 .foregroundStyle(Theme.muted)
                         }
                     } else if !store.isAddressBarFocused {
-                        OmniboxModalView(store: store, isPresented: .constant(true), isEmbeddedStage: true)
+                        OmniboxModalView(store: store, isPresented: .constant(true), isEmbeddedStage: true, isSuppressed: isCommandPaletteVisible)
                     }
                 }
                 .contentShape(Rectangle())
@@ -519,13 +521,13 @@ private struct TabStageView: View {
                     HStack {
                         Text(link)
                             .font(.system(size: 11.5))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Theme.ink)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(Color(nsColor: .windowBackgroundColor).opacity(0.92), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+                            .background(Theme.surface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
                             .shadow(color: .black.opacity(0.1), radius: 8, y: 2)
                             .frame(maxWidth: 480, alignment: .leading)
                         Spacer()
@@ -549,6 +551,7 @@ private struct SplitStageView: View {
     @ObservedObject var leftTab: Tab
     @ObservedObject var rightTab: Tab
     @ObservedObject var settings: SettingsStore
+    var isCommandPaletteVisible: Bool = false
 
     private let dividerWidth: CGFloat = 8
 
@@ -582,7 +585,7 @@ private struct SplitStageView: View {
     private func paneView(for tab: Tab, width: CGFloat) -> some View {
         let isFocused = store.activeTabId == tab.id
         ZStack(alignment: .topTrailing) {
-            TabStageView(store: store, tab: tab, settings: settings)
+            TabStageView(store: store, tab: tab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
                 .frame(width: width)
 
             // Pane Active Highlight
@@ -598,10 +601,10 @@ private struct SplitStageView: View {
             }) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.muted)
                     .padding(5)
-                    .background(Color(nsColor: .windowBackgroundColor).opacity(0.85), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
             }
             .buttonStyle(.plain)
             .padding(.top, 8)
@@ -628,23 +631,19 @@ private struct SplitDividerView: View {
 
             // Hairline separator
             Rectangle()
-                .fill(Color(nsColor: .separatorColor).opacity(0.65))
+                .fill(Theme.border)
                 .frame(width: 1)
 
             // Pill Grab Handle
             Capsule()
-                .fill(isHovered ? Color.secondary.opacity(0.65) : Color.secondary.opacity(0.25))
+                .fill(isHovered ? Theme.muted : Theme.faint.opacity(0.5))
                 .frame(width: 3.5, height: 28)
                 .animation(.easeInOut(duration: 0.15), value: isHovered)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .systemCursor(.resizeLeftRight)
         .onHover { hovering in
             isHovered = hovering
-            if hovering {
-                NSCursor.resizeLeftRight.push()
-            } else {
-                NSCursor.pop()
-            }
         }
         .gesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .named("SplitStageCoordinateSpace"))
@@ -686,17 +685,17 @@ private struct SwipeIndicatorView: View {
 
             ZStack {
                 Circle()
-                    .fill(Color(nsColor: .windowBackgroundColor).opacity(0.88))
+                    .fill(Theme.surface)
                     .frame(width: 44, height: 44)
                     .overlay(
                         Circle()
-                            .strokeBorder(swipe.isTriggered ? accentColor.opacity(0.85) : Color.primary.opacity(0.12), lineWidth: swipe.isTriggered ? 2 : 1)
+                            .strokeBorder(swipe.isTriggered ? accentColor.opacity(0.85) : Theme.border, lineWidth: swipe.isTriggered ? 2 : 1)
                     )
                     .shadow(color: Color.black.opacity(0.18), radius: 8, x: 0, y: 3)
 
                 Image(systemName: swipe.direction == .back ? "chevron.left" : "chevron.right")
                     .font(.system(size: 15, weight: swipe.isTriggered ? .bold : .semibold))
-                    .foregroundStyle(swipe.isTriggered ? accentColor : Color.primary)
+                    .foregroundStyle(swipe.isTriggered ? accentColor : Theme.ink)
                     .scaleEffect(swipe.isTriggered ? 1.15 : 1.0)
             }
             .offset(x: swipeOffset)
@@ -757,9 +756,10 @@ private struct ZapperFloatingBar: View {
             HStack(spacing: 5) {
                 Text("Element Zapper")
                     .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
                 Text("— Click elements to hide")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.muted)
             }
 
             // Hidden count & Unhide All button
@@ -767,14 +767,14 @@ private struct ZapperFloatingBar: View {
                 HStack(spacing: 4) {
                     Text("\(zappedCount)")
                         .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Theme.ink)
                     Text("hidden")
                         .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.muted)
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2.5)
-                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                .background(Capsule().fill(Theme.surfaceActive))
 
                 Button(action: {
                     tab.unhideAllZappedElements()
@@ -785,11 +785,12 @@ private struct ZapperFloatingBar: View {
                         Text("Unhide All")
                             .font(.system(size: 10.5, weight: .medium))
                     }
+                    .foregroundStyle(Theme.ink)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(
                         Capsule()
-                            .fill(isUnhideHovered ? Color.primary.opacity(0.14) : Color.primary.opacity(0.08))
+                            .fill(isUnhideHovered ? Theme.surfaceHover : Theme.hover)
                     )
                     .contentShape(Capsule())
                 }
@@ -835,20 +836,20 @@ private struct ZapperFloatingBar: View {
         .padding(.vertical, 6)
         .background(
             Capsule()
-                .fill(.ultraThinMaterial)
+                .fill(Theme.surface)
                 .shadow(color: .black.opacity(0.22), radius: 14, x: 0, y: 6)
                 .shadow(color: .black.opacity(0.10), radius: 3, x: 0, y: 1)
         )
         .overlay(
             Capsule()
-                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+                .strokeBorder(Theme.border, lineWidth: 1)
         )
         .systemCursor(.arrow)
     }
 }
 
 /// AppKit cursor rect provider for SwiftUI views on macOS.
-private struct CursorRectView: NSViewRepresentable {
+struct CursorRectView: NSViewRepresentable {
     let cursor: NSCursor
 
     func makeNSView(context: Context) -> CursorNSView {
@@ -865,7 +866,7 @@ private struct CursorRectView: NSViewRepresentable {
     }
 }
 
-private final class CursorNSView: NSView {
+final class CursorNSView: NSView {
     var cursor: NSCursor = .arrow
 
     override func resetCursorRects() {
@@ -874,7 +875,7 @@ private final class CursorNSView: NSView {
     }
 }
 
-private extension View {
+extension View {
     func systemCursor(_ cursor: NSCursor) -> some View {
         background(CursorRectView(cursor: cursor))
     }

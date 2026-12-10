@@ -45,6 +45,7 @@ final class BrowserStore: ObservableObject {
     @Published var isAutopilotRailVisible: Bool = false
     @Published var isAutopilotMinimized: Bool = false
     @Published var draggingTabId: UUID? = nil
+    @Published var hoveredDropGroupId: UUID? = nil
 
     // MARK: - Split Picker State
     @Published var splitPickAnchor: Tab? = nil
@@ -733,6 +734,14 @@ final class BrowserStore: ObservableObject {
         } else {
             selectTab(id: page.id)
         }
+    }
+
+    /// Reorders a tab by ID relative to another tab ID in `tabs`.
+    func moveTab(id sourceId: UUID, before targetId: UUID) {
+        guard sourceId != targetId,
+              let sourceIndex = tabs.firstIndex(where: { $0.id == sourceId }),
+              let targetIndex = tabs.firstIndex(where: { $0.id == targetId }) else { return }
+        moveTab(from: sourceIndex, to: targetIndex)
     }
 
     /// Reorders a tab from one index to another with animated sliding.

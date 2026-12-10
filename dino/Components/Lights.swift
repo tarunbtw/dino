@@ -18,7 +18,7 @@ struct WindowLights: NSViewRepresentable {
 
     final class LightsView: NSView {
         private var buttons: [NSButton] = []
-        private var observers: [NSObjectProtocol] = []
+        nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
         private var pointerInside = false
 
         override var isFlipped: Bool { true }
@@ -93,7 +93,7 @@ struct WindowLights: NSViewRepresentable {
         @objc func _mouseInGroup(_ button: NSButton) -> Bool { pointerInside }
 
         deinit {
-            MainActor.assumeIsolated { observers.forEach(NotificationCenter.default.removeObserver) }
+            observers.forEach(NotificationCenter.default.removeObserver)
         }
     }
 }

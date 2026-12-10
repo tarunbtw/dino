@@ -118,117 +118,9 @@ extension SettingsView {
         }
     }
 
-    private func historyRow(item: HistoryItem) -> some View {
-        HStack(spacing: 12) {
-            // Localized Time (e.g. 18:30)
-            Text(formattedTime(for: item.timestamp))
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(Theme.faint)
-                .frame(width: 58, alignment: .leading)
-
-            // Favicon or Globe
-            if let cached = FaviconService.shared.cachedFavicon(for: item.host) {
-                Image(nsImage: cached)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: 14, height: 14)
-            } else {
-                Image(systemName: "globe")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.muted)
-                    .frame(width: 14, height: 14)
-            }
-
-            // Title & Domain (clickable to open)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-
-                Text(item.host.isEmpty ? item.url : item.host)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(1)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if let url = URL(string: item.url) {
-                    store.newTab(url: url, select: true)
-                }
-            }
-
-            Spacer()
-
-            // Open Action
-            Button(action: {
-                if let url = URL(string: item.url) {
-                    store.newTab(url: url, select: true)
-                }
-            }) {
-                Text("Open")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(
-                        hoveredOpenId == item.id ? Theme.accentFaint : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    )
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .onHover { isHovered in
-                hoveredOpenId = isHovered ? item.id : nil
-            }
-
-            // Delete Visit Record Action
-            Button(action: {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    historyStore.removeItem(id: item.id)
-                }
-            }) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(hoveredDeleteId == item.id ? Theme.ink : Theme.faint)
-                    .frame(width: 20, height: 20)
-                    .background(
-                        hoveredDeleteId == item.id ? Theme.hover : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    )
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { isHovered in
-                hoveredDeleteId = isHovered ? item.id : nil
-            }
-            .help("Remove from history")
-        }
-        .padding(.vertical, 7)
-        .contentShape(Rectangle())
-        .contextMenu {
-            Button("Open in New Tab") {
-                if let url = URL(string: item.url) {
-                    store.newTab(url: url, select: true)
-                }
-            }
-            Button("Copy Link Address") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(item.url, forType: .string)
-            }
-            Divider()
-            Button("Delete from History", role: .destructive) {
-                historyStore.removeItem(id: item.id)
-            }
-        }
-    }
-
-    private func formattedTime(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.timeStyle = .short
-        formatter.dateStyle = .none
-        return formatter.string(from: date)
+    @ViewBuilder
+    func historyRow(item: HistoryItem) -> some View {
+        HistoryRowView(item: item, store: store, historyStore: historyStore)
     }
 
     private var emptyHistoryView: some View {
@@ -267,4 +159,117 @@ extension SettingsView {
 
     // MARK: - Extensions Section
 
+}
+
+private struct HistoryRowView: View {
+    let item: HistoryItem
+    @ObservedObject var store: BrowserStore
+    @ObservedObject var historyStore: HistoryStore
+
+    @State private var isOpenHovered: Bool = false
+    @State private var isDeleteHovered: Bool = false
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.timeStyle = .short
+        formatter.dateStyle = .none
+        return formatter
+    }()
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(Self.timeFormatter.string(from: item.timestamp))
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Theme.faint)
+                .frame(width: 58, alignment: .leading)
+
+            if let cached = FaviconService.shared.cachedFavicon(for: item.host) {
+                Image(nsImage: cached)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 14, height: 14)
+            } else {
+                Image(systemName: "globe")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: 14, height: 14)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+
+                Text(item.host.isEmpty ? item.url : item.host)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if let url = URL(string: item.url) {
+                    store.newTab(url: url, select: true)
+                }
+            }
+
+            Spacer()
+
+            Button(action: {
+                if let url = URL(string: item.url) {
+                    store.newTab(url: url, select: true)
+                }
+            }) {
+                Text("Open")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        isOpenHovered ? Theme.accentFaint : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .onHover { isOpenHovered = $0 }
+
+            Button(action: {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    historyStore.removeItem(id: item.id)
+                }
+            }) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(isDeleteHovered ? Theme.ink : Theme.faint)
+                    .frame(width: 20, height: 20)
+                    .background(
+                        isDeleteHovered ? Theme.hover : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isDeleteHovered = $0 }
+            .help("Remove from history")
+        }
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("Open in New Tab") {
+                if let url = URL(string: item.url) {
+                    store.newTab(url: url, select: true)
+                }
+            }
+            Button("Copy Link Address") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(item.url, forType: .string)
+            }
+            Divider()
+            Button("Delete from History", role: .destructive) {
+                historyStore.removeItem(id: item.id)
+            }
+        }
+    }
 }
