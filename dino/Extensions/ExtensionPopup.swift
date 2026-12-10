@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import SwiftUI
 import WebKit
 
 /// Manages an extension's action popup in a native NSPopover, accurately sized
@@ -46,14 +47,14 @@ final class ExtensionPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSPopo
         let initialSize = ExtensionPopup.lastSize[context.uniqueIdentifier] ?? NSSize(width: 360, height: 600)
         let stage = NSView(frame: NSRect(origin: .zero, size: initialSize))
         stage.wantsLayer = true
-        stage.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        stage.layer?.backgroundColor = NSColor(Theme.surface).cgColor
 
         let web = WKWebView(frame: NSRect(origin: .zero, size: initialSize), configuration: configuration)
         web.isInspectable = true
         web.uiDelegate = self
         web.navigationDelegate = self
         web.autoresizingMask = [.width, .height]
-        web.underPageBackgroundColor = NSColor.windowBackgroundColor
+        web.underPageBackgroundColor = NSColor(Theme.page)
         web.alphaValue = 1.0
         web.load(URLRequest(url: url))
         stage.addSubview(web)
@@ -192,6 +193,25 @@ final class ExtensionPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSPopo
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let id = extensionID,
+           let extContext = ExtensionManager.shared.contexts[id],
+           windowFeatures.width != nil || windowFeatures.height != nil {
+            let w = CGFloat(windowFeatures.width?.doubleValue ?? 400)
+            let h = CGFloat(windowFeatures.height?.doubleValue ?? 600)
+            let reqFrame = CGRect(x: .nan, y: .nan, width: max(280, w), height: max(240, h))
+            let returnWin = button?.window ?? NSApp.keyWindow
+            if let popWin = ExtensionPopupWindow(
+                requestedFrame: reqFrame,
+                webConfiguration: configuration,
+                extensionContext: extContext,
+                manager: ExtensionManager.shared,
+                returnWindow: returnWin
+            ) {
+                let targetURLs = action.request.url.map { [$0] } ?? []
+                popWin.present(urls: targetURLs, focused: true)
+                return popWin.webView
+            }
+        }
         if let url = action.request.url {
             let isOwnExtension = (url.scheme == ExtensionManager.scheme || url.scheme == "webkit-extension") && url.host == extensionID
             ExtensionManager.shared.store?.newTab(url: url, configuration: isOwnExtension ? configuration : nil, select: true)
@@ -226,7 +246,7 @@ final class PopupPage: NSObject, WKWebExtensionTab {
     }
 
     func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
-        ExtensionManager.shared.currentWindow
+        ExtensionManager.shared.activeExtensionWindow ?? ExtensionManager.shared.currentWindow
     }
 
     func indexInWindow(for context: WKWebExtensionContext) -> Int {

@@ -110,6 +110,19 @@ extension SettingsView {
 
                                 Spacer()
 
+                                if extensionManager.hasRequestedHostPermissions(for: ext.id) {
+                                    let allSites = extensionManager.hasAllHostPermissions(for: ext.id)
+                                    Button(action: {
+                                        extensionManager.setAllHostPermissions(!allSites, for: ext.id)
+                                    }) {
+                                        Image(systemName: allSites ? "globe.badge.chevron.backward" : "globe")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(allSites ? Theme.accent : Theme.muted)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(allSites ? "Website Access: Allowed on all requested sites (click to revoke)" : "Website Access: Not granted (click to allow)")
+                                }
+
                                 if ext.optionsPath != nil || extensionManager.contexts[ext.id]?.optionsPageURL != nil {
                                     Button(action: {
                                         extensionManager.openOptionsPage(for: ext.id)

@@ -663,11 +663,7 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         webView.tab = nil
 
         let clonedConfig = (targetConfig.copy() as? WKWebViewConfiguration) ?? targetConfig
-        let newUCC = WKUserContentController()
-        for script in targetConfig.userContentController.userScripts {
-            newUCC.addUserScript(script)
-        }
-        clonedConfig.userContentController = newUCC
+        let newUCC = clonedConfig.userContentController
 
         let newWebView = BrowserWebView(frame: NSRect(x: 0, y: 0, width: 1180, height: 730), configuration: clonedConfig)
         newWebView.appearance = SettingsStore.shared.currentAppearance

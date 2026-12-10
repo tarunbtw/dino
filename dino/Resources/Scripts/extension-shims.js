@@ -334,80 +334,106 @@
     }
   }
 
-  // storage.session fallback and storage.onChanged relay for popup pages.
+  // Native-backed shared storage.session across background, popups, tabs, and offscreen contexts.
   if (chrome.storage && !chrome.storage.session) {
-    const _sessionMap = new Map();
+    const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("dino-session-" + runtime.id) : null;
     const _sessionOnChanged = event();
+    if (sessionChannel) {
+      kept.add(_sessionOnChanged);
+      sessionChannel.onmessage = ({ data }) => {
+        if (!data || !data.changes || !Object.keys(data.changes).length) return;
+        _sessionOnChanged.dispatch(data.changes);
+        if (chrome.storage.onChanged && chrome.storage.onChanged.dispatch) {
+          chrome.storage.onChanged.dispatch(data.changes, "session");
+        }
+      };
+    }
+    const emitSessionChanges = (changes) => {
+      if (!changes || typeof changes !== "object" || !Object.keys(changes).length) return;
+      _sessionOnChanged.dispatch(changes);
+      if (chrome.storage.onChanged && chrome.storage.onChanged.dispatch) {
+        chrome.storage.onChanged.dispatch(changes, "session");
+      }
+      if (sessionChannel) {
+        try { sessionChannel.postMessage({ changes }); } catch (e) {}
+      }
+    };
+    const withSessionCb = (promise, callback) => {
+      if (typeof callback !== "function") return promise;
+      promise.then((v) => callback(v), (e) => withLastError(e, callback));
+    };
     chrome.storage.session = {
       get: (keys, callback) => {
-        let res = {};
-        if (typeof keys === "string") {
-          if (_sessionMap.has(keys)) res[keys] = _sessionMap.get(keys);
-        } else if (Array.isArray(keys)) {
-          for (const k of keys) if (_sessionMap.has(k)) res[k] = _sessionMap.get(k);
-        } else if (keys && typeof keys === "object") {
-          res = Object.assign({}, keys);
-          for (const k in keys) if (_sessionMap.has(k)) res[k] = _sessionMap.get(k);
-        } else {
-          _sessionMap.forEach((v, k) => { res[k] = v; });
-        }
-        if (typeof callback === "function") callback(res);
-        return Promise.resolve(res);
+        if (typeof keys === "function") { callback = keys; keys = null; }
+        return withSessionCb(native("storage.session.get", [keys ?? null]), callback);
       },
       set: (items, callback) => {
-        if (items && typeof items === "object") {
-          const changes = {};
-          for (const k in items) {
-            changes[k] = { oldValue: _sessionMap.get(k), newValue: items[k] };
-            _sessionMap.set(k, items[k]);
-          }
-          if (chrome.storage.onChanged?.dispatch) chrome.storage.onChanged.dispatch(changes, "session");
-        }
-        if (typeof callback === "function") callback();
-        return Promise.resolve();
+        const p = native("storage.session.set", [items || {}]).then((changes) => {
+          emitSessionChanges(changes);
+        });
+        return withSessionCb(p, callback);
       },
       remove: (keys, callback) => {
-        for (const k of (Array.isArray(keys) ? keys : [keys])) _sessionMap.delete(k);
-        if (typeof callback === "function") callback();
-        return Promise.resolve();
+        const p = native("storage.session.remove", [keys ?? []]).then((changes) => {
+          emitSessionChanges(changes);
+        });
+        return withSessionCb(p, callback);
       },
       clear: (callback) => {
-        _sessionMap.clear();
-        if (typeof callback === "function") callback();
-        return Promise.resolve();
+        const p = native("storage.session.clear", []).then((changes) => {
+          emitSessionChanges(changes);
+        });
+        return withSessionCb(p, callback);
       },
-      getBytesInUse: (_keys, callback) => {
-        if (typeof callback === "function") callback(0);
-        return Promise.resolve(0);
+      getBytesInUse: (keys, callback) => {
+        if (typeof keys === "function") { callback = keys; keys = null; }
+        return withSessionCb(native("storage.session.getBytesInUse", [keys ?? null]), callback);
       },
       setAccessLevel: (_opts, callback) => {
-        if (typeof callback === "function") callback();
-        return Promise.resolve();
+        const p = Promise.resolve();
+        return withSessionCb(p, callback);
       },
       onChanged: _sessionOnChanged
     };
   }
 
   if (chrome.storage && !embedded && typeof BroadcastChannel === "function") {
-    const action = manifest.action || manifest.browser_action || {};
-    let popupPath = null;
-    try { if (typeof action.default_popup === "string" && action.default_popup) popupPath = new URL(action.default_popup, location.origin + "/").pathname; } catch (e) {}
-    const relay = popupPath ? new BroadcastChannel("dino-storage") : null;
-    if (relay && background && chrome.storage.onChanged) {
+    const relay = new BroadcastChannel("dino-storage");
+    if (background && chrome.storage.onChanged) {
       kept.add(chrome.storage.onChanged);
       chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === "session") return;
         try { relay.postMessage({ changes, area }); } catch (e) {}
       });
-    } else if (relay && !background && typeof location !== "undefined" && location.pathname === popupPath) {
+    } else if (!background) {
       const all = new Set();
-      const mend = (ev, set) => {
-        if (!ev || typeof ev !== "object") return;
-        put(ev, "addListener", (f) => { if (typeof f === "function") set.add(f); });
-        put(ev, "removeListener", (f) => { set.delete(f); });
-        put(ev, "hasListener", (f) => set.has(f));
-        put(ev, "hasListeners", () => set.size > 0);
+      const origDispatch = chrome.storage.onChanged && typeof chrome.storage.onChanged.dispatch === "function"
+        ? chrome.storage.onChanged.dispatch.bind(chrome.storage.onChanged)
+        : null;
+      const dispatchAll = (changes, area) => {
+        for (const f of [...all]) try { f(changes, area); } catch (e) {}
+        if (origDispatch) try { origDispatch(changes, area); } catch (e) {}
       };
-      mend(chrome.storage.onChanged, all);
+      if (chrome.storage.onChanged) {
+        const nativeAdd = typeof chrome.storage.onChanged.addListener === "function"
+          ? chrome.storage.onChanged.addListener.bind(chrome.storage.onChanged)
+          : null;
+        const nativeRemove = typeof chrome.storage.onChanged.removeListener === "function"
+          ? chrome.storage.onChanged.removeListener.bind(chrome.storage.onChanged)
+          : null;
+        put(chrome.storage.onChanged, "addListener", (f) => {
+          if (typeof f !== "function") return;
+          all.add(f);
+          if (nativeAdd) nativeAdd(f);
+        });
+        put(chrome.storage.onChanged, "removeListener", (f) => {
+          all.delete(f);
+          if (nativeRemove) nativeRemove(f);
+        });
+        put(chrome.storage.onChanged, "hasListener", (f) => all.has(f));
+        put(chrome.storage.onChanged, "hasListeners", () => all.size > 0);
+        put(chrome.storage.onChanged, "dispatch", dispatchAll);
+      }
       relay.onmessage = ({ data }) => {
         if (!data || !data.changes) return;
         for (const f of [...all]) try { f(data.changes, data.area); } catch (e) {}

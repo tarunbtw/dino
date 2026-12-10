@@ -214,4 +214,59 @@ final class WebKitIntegrationTests: XCTestCase {
         XCTAssertEqual(result["success"] as? Bool, false)
         XCTAssertEqual(dlItem.state, .cancelled)
     }
+
+    func testExtensionSessionStorageAndMainWorldPreparation() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dino-ext-mv3-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let src = tmp.appendingPathComponent("raw")
+        let dst = tmp.appendingPathComponent("prepared")
+        try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
+
+        let manifest = """
+        {
+          "manifest_version": 3,
+          "name": "Wallet Mock",
+          "version": "1.0",
+          "permissions": ["storage"],
+          "host_permissions": ["<all_urls>"],
+          "background": { "service_worker": "bg.js" },
+          "content_scripts": [
+            { "matches": ["<all_urls>"], "js": ["inpage.js"], "world": "MAIN", "run_at": "document_start" },
+            { "matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_start" }
+          ]
+        }
+        """
+        try manifest.write(to: src.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try "console.log('bg');".write(to: src.appendingPathComponent("bg.js"), atomically: true, encoding: .utf8)
+        try "window.ethereum = { isMock: true };".write(to: src.appendingPathComponent("inpage.js"), atomically: true, encoding: .utf8)
+        try "console.log('content');".write(to: src.appendingPathComponent("content.js"), atomically: true, encoding: .utf8)
+
+        try ExtensionShims.prepareStagedCopy(from: src, into: dst, forceRefresh: true)
+        let stagedManifestData = try Data(contentsOf: dst.appendingPathComponent("manifest.json"))
+        let stagedManifest = try XCTUnwrap(try JSONSerialization.jsonObject(with: stagedManifestData) as? [String: Any])
+        let contentScripts = try XCTUnwrap(stagedManifest["content_scripts"] as? [[String: Any]])
+        XCTAssertEqual(contentScripts[0]["js"] as? [String], ["inpage.js"])
+        XCTAssertEqual(contentScripts[1]["js"] as? [String], [ExtensionShims.file, "content.js"])
+
+        let ext = try await WKWebExtension(resourceBaseURL: dst)
+        let ctx = WKWebExtensionContext(for: ext)
+        ctx.uniqueIdentifier = "wallet-mock-\(UUID().uuidString)"
+        defer { ExtensionShims.purgeState(for: ctx.uniqueIdentifier) }
+
+        let setReply = try await ExtensionShims.answer(["api": "storage.session.set", "args": [["unlocked": true, "account": "0xabc"]]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
+        XCTAssertNotNil((setReply?["value"] as? [String: Any])?["unlocked"])
+
+        let getReply = try await ExtensionShims.answer(["api": "storage.session.get", "args": [["unlocked", "missing"]]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
+        let gotDict = try XCTUnwrap(getReply?["value"] as? [String: Any])
+        XCTAssertEqual(gotDict["unlocked"] as? Bool, true)
+        XCTAssertNil(gotDict["missing"])
+
+        let rmReply = try await ExtensionShims.answer(["api": "storage.session.remove", "args": ["unlocked"]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
+        XCTAssertNotNil((rmReply?["value"] as? [String: Any])?["unlocked"])
+
+        let afterClear = try await ExtensionShims.answer(["api": "storage.session.get", "args": []], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
+        XCTAssertEqual((afterClear?["value"] as? [String: Any])?.count, 1)
+    }
 }

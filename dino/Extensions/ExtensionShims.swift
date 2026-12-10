@@ -90,7 +90,8 @@ enum ExtensionShims {
         if let entries = manifest["content_scripts"] as? [[String: Any]] {
             manifest["content_scripts"] = entries.map { entry -> [String: Any] in
                 var entry = entry
-                if var js = entry["js"] as? [String] {
+                let world = (entry["world"] as? String)?.uppercased()
+                if world != "MAIN", var js = entry["js"] as? [String] {
                     if !js.contains(file) { js.insert(file, at: 0) }
                     entry["js"] = js
                 }
@@ -162,11 +163,14 @@ enum ExtensionShims {
     static var panelPath: [String: String] = [:]
     static var panelOnClick: Set<String> = []
     static var popups: [String: String] = [:]
+    static var sessionStorage: [String: [String: Any]] = [:]
+    static let sessionQuotaBytes = 10 * 1024 * 1024
 
     static func purgeState(for id: String) {
         panelPath.removeValue(forKey: id)
         panelOnClick.remove(id)
         popups.removeValue(forKey: id)
+        sessionStorage.removeValue(forKey: id)
     }
 
     static func answer(_ message: Any, from context: WKWebExtensionContext, manager: ExtensionManager) async throws -> Any? {
@@ -277,12 +281,25 @@ enum ExtensionShims {
                 add("BACKGROUND", script.map { context.baseURL.appendingPathComponent($0) })
             }
             if ExtensionPopup.shared.extensionID == id { add("POPUP", ExtensionPopup.shared.view?.url) }
+            for pop in manager.popupWindows where pop.extensionID == id {
+                add("POPUP", pop.webView.url)
+            }
+            if let store = manager.store {
+                for tab in store.tabs where !tab.isIncognito && !tab.isGhost {
+                    if let url = tab.webView.url, url.host == id {
+                        add("TAB", url)
+                    }
+                }
+            }
             found += ExtensionOffscreen.contexts(for: id, matching: filter)
             return found
 
         case "clients.pages":
             var pages: [[String: Any]] = []
             if let popup = ExtensionPopup.shared.client(of: id) { pages.append(popup) }
+            for pop in manager.popupWindows where pop.extensionID == id {
+                if let record = pop.clientRecord() { pages.append(record) }
+            }
             if let store = manager.store {
                 for tab in store.tabs where !tab.isIncognito && !tab.isGhost {
                     guard let url = tab.webView.url, url.host == id else { continue }
@@ -294,6 +311,85 @@ enum ExtensionShims {
                 pages.append(["id": "offscreen", "url": url.absoluteString, "visible": false, "focused": false])
             }
             return pages
+
+        case "storage.session.get":
+            let storeMap = sessionStorage[id] ?? [:]
+            if let single = first as? String {
+                if let v = storeMap[single] { return [single: v] }
+                return [String: Any]()
+            } else if let list = first as? [String] {
+                var out: [String: Any] = [:]
+                for k in list {
+                    if let v = storeMap[k] { out[k] = v }
+                }
+                return out
+            } else if let defaults = first as? [String: Any] {
+                var out = defaults
+                for (k, _) in defaults {
+                    if let v = storeMap[k] { out[k] = v }
+                }
+                return out
+            } else {
+                return storeMap
+            }
+
+        case "storage.session.set":
+            guard let items = first as? [String: Any] else { return [String: Any]() }
+            var current = sessionStorage[id] ?? [:]
+            var changes: [String: [String: Any]] = [:]
+            var candidate = current
+            for (k, v) in items {
+                candidate[k] = v
+            }
+            if let encoded = try? JSONSerialization.data(withJSONObject: candidate),
+               encoded.count > sessionQuotaBytes {
+                throw Unsupported(what: "QUOTA_BYTES quota exceeded for chrome.storage.session")
+            }
+            for (k, v) in items {
+                let oldVal: Any = current[k] ?? NSNull()
+                changes[k] = ["oldValue": oldVal, "newValue": v]
+                current[k] = v
+            }
+            sessionStorage[id] = current
+            return changes
+
+        case "storage.session.remove":
+            let keys: [String] = (first as? String).map { [$0] } ?? (first as? [String]) ?? []
+            var current = sessionStorage[id] ?? [:]
+            var changes: [String: [String: Any]] = [:]
+            for k in keys {
+                if let oldVal = current.removeValue(forKey: k) {
+                    changes[k] = ["oldValue": oldVal]
+                }
+            }
+            sessionStorage[id] = current
+            return changes
+
+        case "storage.session.clear":
+            let old = sessionStorage.removeValue(forKey: id) ?? [:]
+            var changes: [String: [String: Any]] = [:]
+            for (k, v) in old {
+                changes[k] = ["oldValue": v]
+            }
+            return changes
+
+        case "storage.session.getBytesInUse":
+            let storeMap = sessionStorage[id] ?? [:]
+            let subset: [String: Any]
+            if let single = first as? String {
+                subset = storeMap[single].map { [single: $0] } ?? [:]
+            } else if let keys = first as? [String] {
+                var dict: [String: Any] = [:]
+                for k in keys {
+                    if let v = storeMap[k] { dict[k] = v }
+                }
+                subset = dict
+            } else {
+                subset = storeMap
+            }
+            guard !subset.isEmpty,
+                  let data = try? JSONSerialization.data(withJSONObject: subset) else { return 0 }
+            return data.count
 
         // MARK: fonts & management
         case "fontSettings.getFontList":
