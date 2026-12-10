@@ -15,7 +15,8 @@ nonisolated enum ScriptLoader {
     private static let modularScripts: [String: [String]] = [
         "dino-dom-core": [
             "dino-dom-01-utils",
-            "dino-dom-02-tree",
+            "dino-dom-02a-traversal",
+            "dino-dom-02b-snapshot",
             "dino-dom-03-actions",
             "dino-dom-04-perception"
         ]

@@ -9,7 +9,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const scriptNames = [
   'dino-dom-01-utils.js',
-  'dino-dom-02-tree.js',
+  'dino-dom-02a-traversal.js',
+  'dino-dom-02b-snapshot.js',
   'dino-dom-03-actions.js',
   'dino-dom-04-perception.js',
 ];

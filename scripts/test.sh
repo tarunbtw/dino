@@ -130,7 +130,8 @@ echo "==> Syntax-checking injected JavaScript bundles..."
 node --check "$PROJECT_ROOT/dino/Resources/Scripts/extension-shims.js"
 cat \
   "$PROJECT_ROOT/dino/Resources/Scripts/dino-dom-01-utils.js" \
-  "$PROJECT_ROOT/dino/Resources/Scripts/dino-dom-02-tree.js" \
+  "$PROJECT_ROOT/dino/Resources/Scripts/dino-dom-02a-traversal.js" \
+  "$PROJECT_ROOT/dino/Resources/Scripts/dino-dom-02b-snapshot.js" \
   "$PROJECT_ROOT/dino/Resources/Scripts/dino-dom-03-actions.js" \
   "$PROJECT_ROOT/dino/Resources/Scripts/dino-dom-04-perception.js" | node --check
 node --test "$PROJECT_ROOT/dinoTests/dom_bundle_test.mjs"
