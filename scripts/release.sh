@@ -27,6 +27,11 @@ if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ] || [ "${1:-}" = "help" ]; then
 fi
 
 RELEASE_SUCCESS=false
+PRE_RELEASE_HEAD=$(git rev-parse HEAD)
+PRE_RELEASE_TAP_HEAD=$(git -C "$TAP_DIR" rev-parse HEAD 2>/dev/null || true)
+CREATED_RELEASE_COMMIT=false
+CREATED_LOCAL_TAG=false
+PUSHED_DINO=false
 ZIP_PATH=""
 BUILT_APP=""
 
@@ -50,13 +55,24 @@ cleanup_build_artifacts() {
 
 rollback_on_failure() {
   if [ "$RELEASE_SUCCESS" = "false" ]; then
+    cd "$PROJECT_ROOT"
     echo "" >&2
     echo "⚠️  Release aborted or failed. Rolling back local changes..." >&2
-    # Restore any modified version files in dino repository
-    git checkout -- dino.xcodeproj/project.pbxproj dino/Services/DinoVersion.swift packaging/homebrew/dino.rb appcast.json sdks/typescript/package.json sdks/typescript/bin/dino.js sdks/python/pyproject.toml sdks/python/dino_browser/__init__.py 2>/dev/null || true
-    # Restore tap repository cask
-    if [ -d "$TAP_DIR" ]; then
-      (cd "$TAP_DIR" && git checkout -- Casks/dino.rb 2>/dev/null || true)
+    if [ "$PUSHED_DINO" = "false" ]; then
+      if [ "$CREATED_LOCAL_TAG" = "true" ] && [ -n "${NEW_VERSION:-}" ]; then
+        git tag -d "v${NEW_VERSION}" >/dev/null 2>&1 || true
+      fi
+      if [ "$CREATED_RELEASE_COMMIT" = "true" ]; then
+        git reset --hard "$PRE_RELEASE_HEAD" >/dev/null 2>&1 || true
+      else
+        git checkout -- dino.xcodeproj/project.pbxproj dino/Services/DinoVersion.swift packaging/homebrew/dino.rb appcast.json sdks/typescript/package.json sdks/typescript/bin/dino.js sdks/python/pyproject.toml sdks/python/dino_browser/__init__.py 2>/dev/null || true
+      fi
+    else
+      echo "⚠️  Note: main and v${NEW_VERSION} were already pushed to origin before failure." >&2
+    fi
+    # Restore tap repository cleanly unless its release bump already pushed
+    if [ -d "$TAP_DIR" ] && [ -n "${PRE_RELEASE_TAP_HEAD:-}" ]; then
+      git -C "$TAP_DIR" reset --hard "$PRE_RELEASE_TAP_HEAD" >/dev/null 2>&1 || git -C "$TAP_DIR" checkout -- Casks/dino.rb 2>/dev/null || true
     fi
     # Unregister and clean staging, build, and DerivedData directories
     cleanup_build_artifacts
@@ -103,6 +119,12 @@ echo "  Previous Version:      v${CURRENT_VERSION} (build ${CURRENT_BUILD})"
 echo "=========================================================="
 
 # 2. Pre-flight Validation
+CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+if [ "$CURRENT_BRANCH" != "main" ]; then
+  echo "❌ Error: Release must run from 'main' (currently on '$CURRENT_BRANCH'). Run 'git checkout main && git pull --ff-only origin main' first." >&2
+  exit 1
+fi
+
 if [ ! -d "$TAP_DIR/Casks" ]; then
   echo "❌ Error: Homebrew tap directory not found at $TAP_DIR" >&2
   exit 1
@@ -119,9 +141,34 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
-# Ensure tap repo is clean
+# Ensure tap repo is clean and on main
+TAP_BRANCH=$(git -C "$TAP_DIR" rev-parse --abbrev-ref HEAD)
+if [ "$TAP_BRANCH" != "main" ]; then
+  echo "❌ Error: Homebrew tap must be on 'main' (currently on '$TAP_BRANCH')." >&2
+  exit 1
+fi
+
 if [ -n "$(cd "$TAP_DIR" && git status --porcelain)" ]; then
   echo "❌ Error: $TAP_DIR has uncommitted changes. Please clean or commit them first." >&2
+  exit 1
+fi
+
+# Ensure remotes are reachable and neither main branch nor version tag conflicts
+echo "==> Verifying origin sync and release tag availability..."
+git fetch origin main --tags
+if ! git merge-base --is-ancestor origin/main HEAD; then
+  echo "❌ Error: Local 'main' is behind or diverged from 'origin/main'. Run 'git pull --ff-only origin main' first." >&2
+  exit 1
+fi
+
+if git rev-parse "refs/tags/v${NEW_VERSION}" >/dev/null 2>&1 || git ls-remote --exit-code --tags origin "refs/tags/v${NEW_VERSION}" >/dev/null 2>&1; then
+  echo "❌ Error: Tag v${NEW_VERSION} already exists locally or on origin." >&2
+  exit 1
+fi
+
+git -C "$TAP_DIR" fetch origin main
+if ! git -C "$TAP_DIR" merge-base --is-ancestor origin/main HEAD; then
+  echo "❌ Error: Homebrew tap local 'main' is behind 'origin/main'. Pull tap changes first." >&2
   exit 1
 fi
 
@@ -324,16 +371,15 @@ if git diff --cached --quiet; then
   echo "==> Working directory clean, no new changes to commit in dino."
 else
   git commit -m "release: v${NEW_VERSION}"
+  CREATED_RELEASE_COMMIT=true
 fi
 
-if git rev-parse "v${NEW_VERSION}" >/dev/null 2>&1; then
-  echo "==> Git tag v${NEW_VERSION} already exists."
-else
-  git tag -a "v${NEW_VERSION}" -m "Dino ${NEW_VERSION}"
-fi
+git tag -a "v${NEW_VERSION}" -m "Dino ${NEW_VERSION}"
+CREATED_LOCAL_TAG=true
 
-echo "==> Pushing commits and tags to origin main..."
-git push origin main --tags
+echo "==> Pushing main and tag v${NEW_VERSION} atomically to origin..."
+git push --atomic origin main "refs/tags/v${NEW_VERSION}"
+PUSHED_DINO=true
 
 # 11. Create GitHub Release & Upload Asset via gh CLI
 echo "==> Publishing release to GitHub via gh..."
