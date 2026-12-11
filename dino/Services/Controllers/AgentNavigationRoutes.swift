@@ -64,39 +64,23 @@ extension DinoAgentServer {
             if let action = action, ["back", "forward", "reload"].contains(action) {
                 handleNavAction(action, tab: activeTab, connection: connection, origin: origin)
             } else {
-                guard let urlStr = json["url"] as? String, let url = URL(string: urlStr), let scheme = url.scheme?.lowercased() else {
+                guard let urlStr = json["url"] as? String, let url = URL(string: urlStr), url.scheme != nil else {
                     sendError(connection: connection, status: "400 Bad Request", code: "INVALID_URL", message: "Missing or invalid url in body", origin: origin)
                     return true
                 }
-                if scheme == "javascript" {
-                    sendError(connection: connection, status: "400 Bad Request", code: "INVALID_URL_SCHEME", message: "javascript: URLs are not permitted in navigate. Use /evaluate instead.", origin: origin)
-                    return true
-                }
                 let allowLocal = (json["allowLocalFiles"] as? Bool) ?? false
-                if scheme == "file" {
-                    if !allowLocal {
-                        sendError(connection: connection, status: "403 Forbidden", code: "FILE_URLS_DISABLED", message: "file:// URLs are disabled by default. Pass allowLocalFiles: true to navigate local files.", origin: origin)
-                        return true
+                if let violation = DinoAgentServer.shared.validateNavigationURL(url, allowLocalFiles: allowLocal) {
+                    if violation.code == "DOMAIN_NOT_ALLOWED", let host = url.host {
+                        sendJSON(connection: connection, status: violation.status, object: [
+                            "success": false,
+                            "error": violation.message,
+                            "code": violation.code,
+                            "domain": host,
+                            "policyMode": DinoAgentServer.shared.policyMode
+                        ], origin: origin)
+                    } else {
+                        sendError(connection: connection, status: violation.status, code: violation.code, message: violation.message, origin: origin)
                     }
-                    let filePath = url.path
-                    if !FileManager.default.fileExists(atPath: filePath) {
-                        sendError(connection: connection, status: "404 Not Found", code: "FILE_NOT_FOUND", message: "File not found at path '\(filePath)'", origin: origin)
-                        return true
-                    }
-                    if DinoAgentServer.isSensitivePath(filePath) {
-                        sendError(connection: connection, status: "403 Forbidden", code: "ACCESS_DENIED", message: "Access to sensitive directory or credential file is blocked by Dino security policy.", origin: origin)
-                        return true
-                    }
-                }
-                if let host = url.host, !host.isEmpty, !DinoAgentServer.shared.isDomainAllowed(host) {
-                    DinoAgentServer.shared.recordSecurityAudit(type: "navigation_blocked", message: "Navigation to domain '\(host)' blocked by policy (\(DinoAgentServer.shared.policyMode))", isBlocked: true)
-                    sendJSON(connection: connection, status: "403 Forbidden", object: [
-                        "success": false,
-                        "error": "Navigation to domain '\(host)' is blocked by Dino security policy (\(DinoAgentServer.shared.policyMode)).",
-                        "code": "DOMAIN_NOT_ALLOWED",
-                        "domain": host,
-                        "policyMode": DinoAgentServer.shared.policyMode
-                    ], origin: origin)
                     return true
                 }
                 let mySeq = activeTab.navigationSeq + 1
@@ -104,6 +88,7 @@ extension DinoAgentServer {
                 // Await navigation resolution (commitment or provisional failure) up to 5.0 seconds
                 var navError: String? = nil
                 var superseded = false
+                var didComplete = false
                 let navStart = Date()
                 while Date().timeIntervalSince(navStart) < 5.0 {
                     try? await Task.sleep(nanoseconds: 30_000_000)
@@ -118,6 +103,7 @@ extension DinoAgentServer {
                     if activeTab.finishedNavigationSeq >= mySeq || (activeTab.committedNavigationSeq >= mySeq && !activeTab.webView.isLoading) {
                         let readyState = (try? await activeTab.webView.evaluateJavaScript("document.readyState")) as? String
                         if readyState == "interactive" || readyState == "complete" || readyState == nil {
+                            didComplete = true
                             break
                         }
                     }
@@ -128,6 +114,9 @@ extension DinoAgentServer {
                 } else if let navError = navError {
                     DinoRouteCache.shared.record(eventType: "navigationError", message: "Navigation failed for \(url.absoluteString): \(navError)", tabId: activeTab.id.uuidString)
                     sendJSON(connection: connection, status: "502 Bad Gateway", object: ["success": false, "error": navError, "code": "NAVIGATION_FAILED", "navigatedTo": url.absoluteString], origin: origin)
+                } else if !didComplete {
+                    DinoRouteCache.shared.record(eventType: "navigationTimeout", message: "Navigation timed out for \(url.absoluteString)", tabId: activeTab.id.uuidString)
+                    sendJSON(connection: connection, status: "408 Request Timeout", object: ["success": false, "timeout": true, "code": "NAVIGATION_TIMEOUT", "error": "Navigation did not finish within 5.0s", "navigatedTo": url.absoluteString], origin: origin)
                 } else {
                     var resolvedTitle = activeTab.webView.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     if resolvedTitle.isEmpty && activeTab.title != "New Tab" && !activeTab.title.isEmpty {

@@ -135,7 +135,8 @@ class StorageNamespace:
         self._client = client
 
     def get(self, storage_type: str = "all", redact: bool = True, tab_id: Optional[str] = None) -> Dict[str, Any]:
-        params: Dict[str, str] = {"type": storage_type}
+        mapped = {"localStorage": "local", "sessionStorage": "session"}.get(storage_type, storage_type)
+        params: Dict[str, str] = {"type": mapped}
         if not redact:
             params["redact"] = "false"
         if tab_id:
@@ -192,6 +193,48 @@ class DownloadsNamespace:
         return self._client._request("DELETE", "/downloads", {"filename": filename})
 
 
+class WindowsNamespace:
+    def __init__(self, client: "Dino"):
+        self._client = client
+
+    def list(self) -> Dict[str, Any]:
+        return self._client._request("GET", "/windows")
+
+    def create(self, url: Optional[str] = None) -> Dict[str, Any]:
+        body: Dict[str, Any] = {}
+        if url:
+            body["url"] = url
+        return self._client._request("POST", "/windows/new", body)
+
+    def focus(self, window_id: str) -> Dict[str, Any]:
+        return self._client._request("POST", "/windows/focus", {"windowId": window_id})
+
+    def close(self, window_id: Optional[str] = None) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"windowId": window_id} if window_id else {}
+        return self._client._request("POST", "/windows/close", body)
+
+
+class DialogNamespace:
+    def __init__(self, client: "Dino"):
+        self._client = client
+
+    def get(self, tab_id: Optional[str] = None) -> Dict[str, Any]:
+        qs = urllib.parse.urlencode({"tabId": tab_id}) if tab_id else ""
+        return self._client._request("GET", f"/dialog?{qs}" if qs else "/dialog")
+
+    def handle(self, policy: Optional[str] = None, action: Optional[str] = None, response: Optional[str] = None, tab_id: Optional[str] = None) -> Dict[str, Any]:
+        body: Dict[str, Any] = {}
+        if policy:
+            body["policy"] = policy
+        if action:
+            body["action"] = action
+        if response is not None:
+            body["response"] = response
+        if tab_id:
+            body["tabId"] = tab_id
+        return self._client._request("POST", "/dialog", body)
+
+
 class SessionNamespace:
     def __init__(self, client: "Dino"):
         self._client = client
@@ -237,6 +280,8 @@ class Dino:
         self.storage = StorageNamespace(self)
         self.downloads = DownloadsNamespace(self)
         self.session = SessionNamespace(self)
+        self.windows = WindowsNamespace(self)
+        self.dialog = DialogNamespace(self)
 
     @staticmethod
     def _load_token() -> str:
@@ -730,18 +775,34 @@ class Dino:
         mode: str = "auto",
         selector: Optional[str] = None,
         timeout: Optional[int] = None,
+        timeout_ms: Optional[int] = None,
         duration: Optional[float] = None,
+        duration_ms: Optional[int] = None,
+        url_pattern: Optional[str] = None,
+        state: Optional[str] = None,
+        quiet_ms: Optional[int] = None,
+        idle_ms: Optional[int] = None,
         text: Optional[str] = None,
         tab_id: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Waits for page conditions: auto stability, selector, networkidle, or duration."""
+        """Waits for page conditions: auto stability, selector, networkidle, url, state, or duration."""
         body: Dict[str, Any] = {"mode": mode}
         if selector:
             body["selector"] = selector
-        if timeout is not None:
-            body["timeout"] = timeout
-        if duration is not None:
-            body["duration"] = duration
+        resolved_timeout = timeout_ms if timeout_ms is not None else timeout
+        resolved_duration = duration_ms if duration_ms is not None else (int(duration) if duration is not None else None)
+        if resolved_timeout is not None:
+            body["timeoutMs"] = resolved_timeout
+        if resolved_duration is not None:
+            body["durationMs"] = resolved_duration
+        if url_pattern:
+            body["urlPattern"] = url_pattern
+        if state:
+            body["state"] = state
+        if quiet_ms is not None:
+            body["quietMs"] = quiet_ms
+        if idle_ms is not None:
+            body["idleMs"] = idle_ms
         if text:
             body["text"] = text
         if tab_id:

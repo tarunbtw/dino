@@ -105,6 +105,9 @@ class DinoPythonSDKTests(unittest.TestCase):
         client.network(status_filter="errors", include_body=True)
         client.cookies.get(domain="example.com")
         client.storage.set("k", "v", storage_type="sessionStorage")
+        client.storage.get(storage_type="localStorage")
+        client.wait(mode="timeout", duration_ms=250, timeout_ms=3000)
+        client.windows.list()
         client.downloads.list(limit=5)
         client.session.export()
         client.close()
@@ -136,7 +139,10 @@ class DinoPythonSDKTests(unittest.TestCase):
         self.assertIn("/find/semantic", _MockHandler.seen[6]["path"])
         self.assertEqual(_MockHandler.seen[7]["path"], "/extract?mode=table&selector=table")
         self.assertEqual(_MockHandler.seen[8]["body"], {"target": "e3", "paths": ["/tmp/doc.pdf"]})
-        self.assertEqual(_MockHandler.seen[15]["path"], "/tabs/close")
+        self.assertEqual(_MockHandler.seen[13]["path"], "/storage?type=local")
+        self.assertEqual(_MockHandler.seen[14]["body"], {"mode": "timeout", "timeoutMs": 3000, "durationMs": 250})
+        self.assertEqual(_MockHandler.seen[15]["path"], "/windows")
+        self.assertEqual(_MockHandler.seen[18]["path"], "/tabs/close")
 
 
 if __name__ == "__main__":

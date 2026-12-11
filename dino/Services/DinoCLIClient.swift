@@ -136,7 +136,7 @@ enum DinoCLIClient {
         let console = spec(["--tab", "--level", "-l", "--clear", "-c", "--json", "-j"], values: ["--level", "-l"])
         let network = spec(["--tab", "--filter", "-f", "--body", "-b", "--clear", "-c", "--json", "-j"], values: ["--filter", "-f", "--body", "-b"])
         let cookies = spec(["--domain", "-d", "--path", "--secure", "--all-domains", "--all", "-a", "--tab", "--json", "-j"], values: ["--domain", "-d", "--path"])
-        let downloads = spec(["--wait", "-w", "--timeout", "-t", "--delete", "-d", "--clear", "--json", "-j", "--filename", "-f"], values: ["--timeout", "-t", "--delete", "-d", "--wait", "-w", "--filename", "-f"])
+        let downloads = spec(["--wait", "-w", "--timeout", "-t", "--delete", "-d", "--clear", "--json", "-j", "--filename", "-f"], values: ["--timeout", "-t", "--delete", "-d", "--filename", "-f"])
         let token = spec(["--header", "-H", "--json", "-j"])
         let playbook = spec(["--tab", "--wait", "-w", "--name", "--var", "-V", "--param"], values: ["--name", "--wait", "-w", "--var", "-V", "--param"])
         let route = spec(["--tab", "--status", "--body", "--header", "--exact", "--method"], values: ["--status", "--body", "--header", "--method"])
@@ -223,7 +223,10 @@ enum DinoCLIClient {
                 if activeValueKeys.contains(token), i + 1 < args.count {
                     let nextTok = args[i + 1]
                     let isNegativeNumber = nextTok.range(of: #"^-\d+(\.\d+)?$"#, options: .regularExpression) != nil
-                    if !nextTok.hasPrefix("-") || isNegativeNumber {
+                    let isWaitOption = (token == "--wait" || token == "-w")
+                    let waitValidModes: Set<String> = ["auto", "stability", "stable", "selector", "networkidle", "network_idle", "navigation", "url", "timeout", "text", "state"]
+                    let matchesWaitArg = !isWaitOption || waitValidModes.contains(nextTok.lowercased()) || Int(nextTok) != nil
+                    if matchesWaitArg && (!nextTok.hasPrefix("-") || isNegativeNumber) {
                         parsed.options[token] = nextTok
                         parsed.multiOptions[token, default: []].append(nextTok)
                         i += 2

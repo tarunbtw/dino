@@ -123,15 +123,22 @@ extension DinoAgentServer {
             var isIncognito = false
             var isGhost = false
 
+            var allowLocal = false
             if let bodyData = bodyData,
                let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] {
                 if let urlStr = json["url"] as? String, let parsed = URL(string: urlStr) {
                     targetURL = parsed
                 }
+                if let local = json["allowLocalFiles"] as? Bool { allowLocal = local }
                 if let sel = json["select"] as? Bool { select = sel }
                 if let inc = json["isIncognito"] as? Bool { isIncognito = inc }
                 if let gh = json["isGhost"] as? Bool { isGhost = gh } else if let gh = json["ghost"] as? Bool { isGhost = gh }
                 if isGhost && json["select"] == nil { select = false }
+            }
+            if let url = targetURL,
+               let violation = DinoAgentServer.shared.validateNavigationURL(url, allowLocalFiles: allowLocal) {
+                sendError(connection: connection, status: violation.status, code: violation.code, message: violation.message, origin: origin)
+                return true
             }
 
             let newTab = store.newTab(url: targetURL, isIncognito: isIncognito, isGhost: isGhost, select: select)

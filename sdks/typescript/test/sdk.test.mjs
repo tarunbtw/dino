@@ -75,6 +75,9 @@ test('Dino TypeScript SDK serializes all REST methods, coords, wait, binary resp
     await client.network({ statusFilter: 'errors', includeBody: true });
     await client.cookies.get({ domain: 'example.com' });
     await client.storage.set('k', 'v', { type: 'sessionStorage' });
+    await client.storage.get({ type: 'localStorage' });
+    await client.wait({ mode: 'timeout', durationMs: 250, timeoutMs: 3000 });
+    await client.windows.list();
     await client.downloads.list(5);
     await client.session.export();
     await client.close();
@@ -102,9 +105,12 @@ test('Dino TypeScript SDK serializes all REST methods, coords, wait, binary resp
     assert.equal(seen[11].url, '/network?statusFilter=errors&includeBody=true');
     assert.equal(seen[12].url, '/cookies?domain=example.com');
     assert.deepEqual(seen[13].body, { key: 'k', value: 'v', type: 'sessionStorage' });
-    assert.equal(seen[14].url, '/downloads?limit=5');
-    assert.equal(seen[15].url, '/session/export');
-    assert.equal(seen[16].url, '/tabs/close');
+    assert.equal(seen[14].url, '/storage?type=local');
+    assert.deepEqual(seen[15].body, { mode: 'timeout', durationMs: 250, timeoutMs: 3000 });
+    assert.equal(seen[16].url, '/windows');
+    assert.equal(seen[17].url, '/downloads?limit=5');
+    assert.equal(seen[18].url, '/session/export');
+    assert.equal(seen[19].url, '/tabs/close');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
     await new Promise((resolve) => server.close(resolve));

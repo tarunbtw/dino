@@ -60,19 +60,27 @@ function downloadBinary(targetPath) {
     fs.mkdirSync(extractDir, { recursive: true });
     execSync(`ditto -x -k "${zipPath}" "${extractDir}"`, { stdio: 'ignore' });
 
-    let binary = path.join(extractDir, 'Dino.app', 'Contents', 'MacOS', 'dino');
-    if (!fs.existsSync(binary)) {
-      binary = path.join(extractDir, 'Dino.app', 'Contents', 'MacOS', 'Dino');
+    const extractedApp = path.join(extractDir, 'Dino.app');
+    let binaryName = 'Dino';
+    if (!fs.existsSync(path.join(extractedApp, 'Contents', 'MacOS', binaryName))) {
+      binaryName = 'dino';
     }
-
-    if (!fs.existsSync(binary)) {
+    if (!fs.existsSync(path.join(extractedApp, 'Contents', 'MacOS', binaryName))) {
       throw new Error('Dino binary not found inside release archive.');
     }
 
+    const installedApp = path.join(dinoDir, 'Dino.app');
+    if (fs.existsSync(installedApp)) {
+      fs.rmSync(installedApp, { recursive: true, force: true });
+    }
+    execSync(`ditto "${extractedApp}" "${installedApp}"`, { stdio: 'ignore' });
+    const appBinary = path.join(installedApp, 'Contents', 'MacOS', binaryName);
+    fs.chmodSync(appBinary, 0o755);
+
     fs.mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o755 });
-    fs.copyFileSync(binary, targetPath);
-    fs.chmodSync(targetPath, 0o755);
-    console.log(`\x1b[32m[dino]\x1b[0m Native engine installed successfully to ${targetPath}`);
+    try { fs.unlinkSync(targetPath); } catch {}
+    fs.symlinkSync(appBinary, targetPath);
+    console.log(`\x1b[32m[dino]\x1b[0m Native engine installed successfully to ${installedApp} (linked at ${targetPath})`);
     return targetPath;
   } catch (err) {
     console.error(`\x1b[31m[dino]\x1b[0m Failed to download binary: ${err.message}`);

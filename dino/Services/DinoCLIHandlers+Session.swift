@@ -534,7 +534,7 @@ extension DinoCLIClient {
                 throw CLIExitError(code: 1)
             }
             let name = args.positionals.count > 1 ? args.positionals[1] : args.stringOption(["--name"])!
-            let path = "/playbook/export?name=\(name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? name)"
+            let path = "/playbook/export?name=\(URLParser.encodeQueryComponent(name))"
             let resp = try request(method: "GET", path: path, socketPath: socketPath, port: port)
             guard resp.statusCode == 200 else {
                 emitError("dino playbook export: playbook '\(name)' not found")
@@ -549,7 +549,7 @@ extension DinoCLIClient {
                 throw CLIExitError(code: 1)
             }
             let name = args.positionals.count > 1 ? args.positionals[1] : args.stringOption(["--name"])!
-            let path = "/playbook?name=\(name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? name)"
+            let path = "/playbook?name=\(URLParser.encodeQueryComponent(name))"
             let resp = try request(method: "DELETE", path: path, socketPath: socketPath, port: port)
             _ = try validateActionResponse(resp, command: "playbook delete")
             emitOutput("Deleted playbook '\(name)'")

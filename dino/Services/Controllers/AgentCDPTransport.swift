@@ -191,12 +191,16 @@ nonisolated enum CDPWebSocketFrameParser {
         let b1 = buffer[buffer.startIndex + 1]
 
         let fin = (b0 & 0x80) != 0
+        let rsv = b0 & 0x70
         let opcode = b0 & 0x0F
         let isMasked = (b1 & 0x80) != 0
         var payloadLen = UInt64(b1 & 0x7F)
 
-        // RFC 6455 §5.1 requires every client-to-server frame to be masked.
-        guard isMasked else {
+        // RFC 6455 §5.1 / §5.2: RSV1-3 must be 0 when no extensions are negotiated; client frames must be masked; control frames cannot fragment or exceed 125 bytes.
+        guard rsv == 0, isMasked else {
+            return .protocolError(1002)
+        }
+        if (opcode & 0x08) != 0 && (!fin || payloadLen > 125) {
             return .protocolError(1002)
         }
 
@@ -313,8 +317,7 @@ final class DinoCDPWebSocketSession {
             case .incomplete:
                 return
             case .protocolError(let closeCode):
-                sendCloseFrame(code: closeCode)
-                close()
+                sendCloseFrame(code: closeCode, closeAfter: true)
                 return
             case .frame(let opcode, let fin, let payload, let consumed):
                 buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + consumed))
@@ -327,13 +330,11 @@ final class DinoCDPWebSocketSession {
         switch opcode {
         case 0x0: // Continuation frame
             guard let activeOp = fragmentedOpcode else {
-                sendCloseFrame(code: 1002)
-                close()
+                sendCloseFrame(code: 1002, closeAfter: true)
                 return
             }
             if UInt64(fragmentedPayload.count + payload.count) > CDPWebSocketFrameParser.maxPayloadBytes {
-                sendCloseFrame(code: 1009)
-                close()
+                sendCloseFrame(code: 1009, closeAfter: true)
                 return
             }
             fragmentedPayload.append(payload)
@@ -345,8 +346,7 @@ final class DinoCDPWebSocketSession {
             }
         case 0x1, 0x2: // Text or binary data frame
             guard fragmentedOpcode == nil else {
-                sendCloseFrame(code: 1002)
-                close()
+                sendCloseFrame(code: 1002, closeAfter: true)
                 return
             }
             if fin {
@@ -356,15 +356,13 @@ final class DinoCDPWebSocketSession {
                 fragmentedPayload = payload
             }
         case 0x8: // Close frame
-            sendCloseFrame(code: 1000)
-            close()
+            sendCloseFrame(code: 1000, closeAfter: true)
         case 0x9: // Ping frame
             sendPongFrame(payload: payload)
         case 0xA: // Pong frame
             break
         default:
-            sendCloseFrame(code: 1002)
-            close()
+            sendCloseFrame(code: 1002, closeAfter: true)
         }
     }
 
@@ -372,33 +370,29 @@ final class DinoCDPWebSocketSession {
         if opcode == 0x1 || opcode == 0x2 {
             if let text = String(data: payload, encoding: .utf8) {
                 handleMessage(text)
+            } else if opcode == 0x1 {
+                sendCloseFrame(code: 1007, closeAfter: true)
             }
         }
     }
 
-    private func sendCloseFrame(code: UInt16 = 1000) {
+    private func sendCloseFrame(code: UInt16 = 1000, closeAfter: Bool = false) {
         var frame = Data([0x88, 0x02])
         var beCode = code.bigEndian
         withUnsafeBytes(of: &beCode) { frame.append(contentsOf: $0) }
-        connection.send(content: frame, completion: .contentProcessed { _ in })
+        connection.send(content: frame, completion: .contentProcessed { [weak self] _ in
+            if closeAfter {
+                Task { @MainActor [weak self] in
+                    self?.close()
+                }
+            }
+        })
     }
 
     private func sendPongFrame(payload: Data) {
-        var frame = Data()
-        frame.append(0x8A)
-        let len = payload.count
-        if len < 126 {
-            frame.append(UInt8(len))
-        } else if len <= 0xFFFF {
-            frame.append(126)
-            var be16 = UInt16(len).bigEndian
-            withUnsafeBytes(of: &be16) { frame.append(contentsOf: $0) }
-        } else {
-            frame.append(127)
-            var be64 = UInt64(len).bigEndian
-            withUnsafeBytes(of: &be64) { frame.append(contentsOf: $0) }
-        }
-        frame.append(payload)
+        let bounded = payload.prefix(125)
+        var frame = Data([0x8A, UInt8(bounded.count)])
+        frame.append(bounded)
         connection.send(content: frame, completion: .contentProcessed { _ in })
     }
 
@@ -488,6 +482,8 @@ final class DinoCDPWebSocketSession {
         return server?.store?.activeTab
     }
 
+    private var lastCommandTask: Task<Void, Never>? = nil
+
     func handleMessage(_ text: String) {
         DinoHeadlessManager.shared.recordActivity()
         guard let data = text.data(using: .utf8),
@@ -500,7 +496,9 @@ final class DinoCDPWebSocketSession {
         let params = (json["params"] as? [String: Any]) ?? [:]
         let sessionId = json["sessionId"] as? String
 
-        Task { @MainActor in
+        let prevTask = lastCommandTask
+        lastCommandTask = Task { @MainActor in
+            _ = await prevTask?.value
             await self.dispatchCDP(id: id, method: method, params: params, sessionId: sessionId)
         }
     }

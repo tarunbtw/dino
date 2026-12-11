@@ -169,7 +169,7 @@ final class CoreUnitTests: XCTestCase {
     }
 
     func testHTTPRequestParserValidationAndLimits() throws {
-        let validRaw = "POST /navigate?tabId=abc HTTP/1.1\r\nHost: 127.0.0.1:9222\r\nContent-Length: 13\r\n\r\n{\"ok\":true}"
+        let validRaw = "POST /navigate?tabId=abc HTTP/1.1\r\nHost: 127.0.0.1:9222\r\nContent-Length: 11\r\n\r\n{\"ok\":true}"
         switch HTTPRequestParser.parse(Data(validRaw.utf8)) {
         case .success(let req):
             XCTAssertEqual(req.method, "POST")
@@ -672,5 +672,39 @@ final class CoreUnitTests: XCTestCase {
         XCTAssertTrue(KeychainVault.matchesHost("example.com", targetHost: "app.example.com"))
         XCTAssertFalse(KeychainVault.matchesHost("user.github.io", targetHost: "github.io"))
         XCTAssertFalse(KeychainVault.matchesHost("evil-example.com", targetHost: "example.com"))
+    }
+
+    func testBatch2ProtocolAndCLIParsingGuards() {
+        // 1. Truncated Content-Length rejection
+        let truncated = Data("POST /action HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 20\r\n\r\nabcd".utf8)
+        XCTAssertEqual(try? HTTPRequestParser.parse(truncated).get().path, nil)
+
+        // 2. RFC 6455 non-zero RSV & fragmented control frame rejection
+        let rsvFrame = Data([0xC1, 0x80, 0x00, 0x00, 0x00, 0x00])
+        if case .protocolError(let code) = CDPWebSocketFrameParser.decodeNextFrame(from: rsvFrame) {
+            XCTAssertEqual(code, 1002)
+        } else {
+            XCTFail("Expected 1002 for non-zero RSV bits")
+        }
+        let fragPing = Data([0x09, 0x80, 0x00, 0x00, 0x00, 0x00])
+        if case .protocolError(let code) = CDPWebSocketFrameParser.decodeNextFrame(from: fragPing) {
+            XCTAssertEqual(code, 1002)
+        } else {
+            XCTFail("Expected 1002 for fragmented control frame")
+        }
+
+        // 3. CLI --wait flag must not swallow positional target ref or URL
+        let clickParsed = DinoCLIClient.parseArguments(["--wait", "e5"], command: "click")
+        XCTAssertTrue(clickParsed.flags.contains("--wait"))
+        XCTAssertEqual(clickParsed.positionals, ["e5"])
+
+        let openParsed = DinoCLIClient.parseArguments(["--wait", "https://example.com"], command: "open")
+        XCTAssertTrue(openParsed.flags.contains("--wait"))
+        XCTAssertEqual(openParsed.positionals, ["https://example.com"])
+
+        // 4. Shared URL policy validation
+        let sensitive = URL(fileURLWithPath: NSHomeDirectory() + "/.dino/agent-token")
+        let vSensitive = DinoAgentServer.shared.validateNavigationURL(sensitive, allowLocalFiles: true)
+        XCTAssertEqual(vSensitive?.code, "ACCESS_DENIED")
     }
 }
