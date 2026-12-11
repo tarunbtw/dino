@@ -256,11 +256,19 @@ final class WebKitIntegrationTests: XCTestCase {
         defer { ExtensionShims.purgeState(for: ctx.uniqueIdentifier) }
 
         let setReply = try await ExtensionShims.answer(["api": "storage.session.set", "args": [["unlocked": true, "account": "0xabc"]]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
-        XCTAssertNotNil((setReply?["value"] as? [String: Any])?["unlocked"])
+        let setChanges = try XCTUnwrap(setReply?["value"] as? [String: Any])
+        let unlockedChange = try XCTUnwrap(setChanges["unlocked"] as? [String: Any])
+        XCTAssertNil(unlockedChange["oldValue"])
+        XCTAssertEqual(unlockedChange["newValue"] as? Bool, true)
+
+        let updateReply = try await ExtensionShims.answer(["api": "storage.session.set", "args": [["unlocked": false]]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
+        let updateUnlocked = try XCTUnwrap(((updateReply?["value"] as? [String: Any])?["unlocked"] as? [String: Any]))
+        XCTAssertEqual(updateUnlocked["oldValue"] as? Bool, true)
+        XCTAssertEqual(updateUnlocked["newValue"] as? Bool, false)
 
         let getReply = try await ExtensionShims.answer(["api": "storage.session.get", "args": [["unlocked", "missing"]]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
         let gotDict = try XCTUnwrap(getReply?["value"] as? [String: Any])
-        XCTAssertEqual(gotDict["unlocked"] as? Bool, true)
+        XCTAssertEqual(gotDict["unlocked"] as? Bool, false)
         XCTAssertNil(gotDict["missing"])
 
         let rmReply = try await ExtensionShims.answer(["api": "storage.session.remove", "args": ["unlocked"]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]

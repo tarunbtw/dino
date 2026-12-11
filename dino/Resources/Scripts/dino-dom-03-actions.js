@@ -55,6 +55,15 @@
                                 };
                             }
                             try {
+                                if (ifr.contentDocument) {
+                                    var directSubEl = ifr.contentDocument.querySelector('[data-dino-id="' + eId + '"]');
+                                    if (directSubEl) {
+                                        el = directSubEl;
+                                    }
+                                }
+                            } catch(crossOriginErr) {}
+                            if (!el) {
+                            try {
                                 return await new Promise(function(resolve) {
                                     var settled = false;
                                     var channel = new MessageChannel();
@@ -100,6 +109,7 @@
                                     message: 'Failed to dispatch action to frame ' + fId + ': ' + String(err),
                                     elementId: targetId
                                 };
+                            }
                             }
                         }
 
@@ -736,7 +746,7 @@
 
                         var kdown = new KeyboardEvent('keydown', kopts);
                         var kup = new KeyboardEvent('keyup', kopts);
-                        targetNode.dispatchEvent(kdown);
+                        var kdownNotCancelled = targetNode.dispatchEvent(kdown);
                         targetNode.dispatchEvent(kup);
 
                         // Execute standard browser editing actions for chords like Meta+A, Backspace
@@ -758,6 +768,15 @@
                         } else if (normMain === 'backspace' || normMain === 'delete') {
                             if (isTextEditable(targetNode)) {
                                 if (targetNode.tagName === 'INPUT' || targetNode.tagName === 'TEXTAREA') {
+                                    var setNativeNodeVal = function(node, nextVal) {
+                                        var proto = node.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+                                        var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                                        if (desc && desc.set) {
+                                            desc.set.call(node, nextVal);
+                                        } else {
+                                            node.value = nextVal;
+                                        }
+                                    };
                                     var inputType = (targetNode.type || '').toLowerCase();
                                     var supportsSelection = targetNode.tagName === 'TEXTAREA' || !NON_TEXT_INPUT_TYPES[inputType] && inputType !== 'email' && inputType !== 'number';
                                     var start = null;
@@ -770,18 +789,18 @@
                                     }
                                     if (start !== null && end !== null && start !== end) {
                                         var oldVal = targetNode.value || '';
-                                        targetNode.value = oldVal.slice(0, start) + oldVal.slice(end);
+                                        setNativeNodeVal(targetNode, oldVal.slice(0, start) + oldVal.slice(end));
                                         try { targetNode.selectionStart = targetNode.selectionEnd = start; } catch(e) {}
                                         targetNode.dispatchEvent(new Event('input', { bubbles: true }));
                                         targetNode.dispatchEvent(new Event('change', { bubbles: true }));
                                     } else if (start !== null && start > 0) {
                                         var oldVal = targetNode.value || '';
-                                        targetNode.value = oldVal.slice(0, start - 1) + oldVal.slice(start);
+                                        setNativeNodeVal(targetNode, oldVal.slice(0, start - 1) + oldVal.slice(start));
                                         try { targetNode.selectionStart = targetNode.selectionEnd = start - 1; } catch(e) {}
                                         targetNode.dispatchEvent(new Event('input', { bubbles: true }));
                                         targetNode.dispatchEvent(new Event('change', { bubbles: true }));
                                     } else if (!supportsSelection && normMain === 'backspace' && (targetNode.value || '').length > 0) {
-                                        targetNode.value = targetNode.value.slice(0, -1);
+                                        setNativeNodeVal(targetNode, targetNode.value.slice(0, -1));
                                         targetNode.dispatchEvent(new Event('input', { bubbles: true }));
                                         targetNode.dispatchEvent(new Event('change', { bubbles: true }));
                                     }
@@ -821,8 +840,8 @@
                             }
                         }
 
-                        // If Enter is pressed, trigger form submit if inside a form
-                        if (mainKey === 'Enter' || rawKey === 'Enter') {
+                        // If Enter is pressed (and keydown was not preventDefault'd), trigger form submit if inside a form
+                        if (kdownNotCancelled && (mainKey === 'Enter' || rawKey === 'Enter')) {
                             var formNode = (targetNode && targetNode.form) || (targetNode && targetNode.closest ? targetNode.closest('form') : null);
                             if (formNode) {
                                 try {

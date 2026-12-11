@@ -536,7 +536,7 @@
                 var el = null;
 
                 if (elementId) {
-                    if (this.elements && this.elements[elementId]) {
+                    if (this.elements && this.elements[elementId] && this.isNodeConnected(this.elements[elementId])) {
                         el = this.elements[elementId];
                     } else {
                         el = this.findInTree(document, elementId);
@@ -815,9 +815,11 @@
                     if (!targetTable) targetTable = pickBestDataTable();
                     if (targetTable) {
                         var headers = [];
-                        var ths = targetTable.querySelectorAll('thead th, tr:first-child th, tr:first-child td');
+                        var ths = targetTable.tHead
+                            ? targetTable.tHead.querySelectorAll('th, td')
+                            : targetTable.querySelectorAll('tr:first-child th, tr:first-child td');
                         for (var h = 0; h < ths.length; h++) {
-                            var hText = (ths[h].innerText || ths[h].textContent || '').trim();
+                            var hText = stripBreakoutTokens(scrubSensitiveText((ths[h].innerText || ths[h].textContent || '').trim()));
                             headers.push(hText || ('col_' + (h + 1)));
                         }
                         var rows = [];
@@ -830,7 +832,7 @@
                             var rowObj = {};
                             for (var c = 0; c < cells.length; c++) {
                                 var key = headers[c] || ('col_' + (c + 1));
-                                var val = (cells[c].innerText || cells[c].textContent || '').trim();
+                                var val = stripBreakoutTokens(scrubSensitiveText((cells[c].innerText || cells[c].textContent || '').trim()));
                                 var link = cells[c].querySelector('a');
                                 if (link && link.href) {
                                     rowObj[key] = val;
@@ -860,7 +862,7 @@
                         if (!itemText && !item.querySelector('img, a')) continue;
 
                         var record = {
-                            text: itemText.split('\n').map(function(s) { return s.trim(); }).filter(Boolean).slice(0, 5).join(' ')
+                            text: stripBreakoutTokens(scrubSensitiveText(itemText.split('\n').map(function(s) { return s.trim(); }).filter(Boolean).slice(0, 5).join(' ')))
                         };
                         var a = item.tagName === 'A' ? item : item.querySelector('a');
                         if (a && a.href) {

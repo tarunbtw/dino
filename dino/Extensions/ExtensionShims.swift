@@ -207,7 +207,7 @@ enum ExtensionShims {
     static func openPanel(_ context: WKWebExtensionContext, manager: ExtensionManager) {
         guard let path = panelPath[context.uniqueIdentifier] ?? defaultPanel(context) else { return }
         guard let url = ExtensionShims.page(path, in: context) else { return }
-        manager.store?.newTab(url: url, select: true)
+        manager.store?.newTab(url: url, configuration: context.webViewConfiguration, select: true)
     }
 
     private static func run(_ api: String, _ args: [Any], context: WKWebExtensionContext, manager: ExtensionManager) async throws -> Any? {
@@ -284,7 +284,7 @@ enum ExtensionShims {
             for pop in manager.popupWindows where pop.extensionID == id {
                 add("POPUP", pop.webView.url)
             }
-            if let store = manager.store {
+            for store in AppWindowCoordinator.shared.allStores {
                 for tab in store.tabs where !tab.isIncognito && !tab.isGhost {
                     if let url = tab.webView.url, url.host == id {
                         add("TAB", url)
@@ -300,10 +300,10 @@ enum ExtensionShims {
             for pop in manager.popupWindows where pop.extensionID == id {
                 if let record = pop.clientRecord() { pages.append(record) }
             }
-            if let store = manager.store {
+            for store in AppWindowCoordinator.shared.allStores {
                 for tab in store.tabs where !tab.isIncognito && !tab.isGhost {
                     guard let url = tab.webView.url, url.host == id else { continue }
-                    let shown = tab.id == store.activeTabId
+                    let shown = (store === AppWindowCoordinator.shared.activeStore) && (tab.id == store.activeTabId)
                     pages.append(["id": tab.id.uuidString, "url": url.absoluteString, "visible": shown, "focused": shown])
                 }
             }
@@ -346,8 +346,11 @@ enum ExtensionShims {
                 throw Unsupported(what: "QUOTA_BYTES quota exceeded for chrome.storage.session")
             }
             for (k, v) in items {
-                let oldVal: Any = current[k] ?? NSNull()
-                changes[k] = ["oldValue": oldVal, "newValue": v]
+                var change: [String: Any] = ["newValue": v]
+                if let oldVal = current[k] {
+                    change["oldValue"] = oldVal
+                }
+                changes[k] = change
                 current[k] = v
             }
             sessionStorage[id] = current

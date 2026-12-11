@@ -397,3 +397,21 @@ test('rejects dropzone upload without real file input and routes malformed frame
   const badFrame = await dino.performAction({ action: 'click', elementId: 'f0:e1' });
   assert.equal(badFrame.success, false);
 });
+
+test('isolateState preserves window.__dino.elements and embedded SSN/card strings redact', () => {
+  const embedded = makeElement('input', {
+    id: 'embedded',
+    type: 'text',
+    name: 'memo',
+    value: 'SSN: 123-45-6789 Card: 4111-1111-1111-1111',
+  });
+  const btn = makeElement('button', { id: 'b', text: 'Next' });
+  const { dino } = createHarness([embedded, btn]);
+  const snap = dino.getSemanticTree({ limit: 50 });
+  const embeddedEl = snap.elements.find((e) => e.domId === 'embedded');
+  assert.equal(embeddedEl.value, '[REDACTED]');
+
+  const keysBefore = Object.keys(dino.elements).length;
+  dino.getSemanticTree({ limit: -1, isolateState: true });
+  assert.equal(Object.keys(dino.elements).length, keysBefore);
+});

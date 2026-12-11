@@ -311,8 +311,9 @@ nonisolated enum CrxDownloader {
                 guard idx + 8 <= bytes.count else { throw DownloadError.invalidCRXFormat }
                 idx += 8
             case 2:
-                let length = Int(try readVarint())
-                guard length >= 0, idx + length <= bytes.count else { throw DownloadError.invalidCRXFormat }
+                let rawLength = try readVarint()
+                guard rawLength <= UInt64(bytes.count - idx) else { throw DownloadError.invalidCRXFormat }
+                let length = Int(rawLength)
                 result[fieldNumber, default: []].append(Data(bytes[idx..<(idx + length)]))
                 idx += length
             case 5:
@@ -349,7 +350,9 @@ nonisolated enum CrxDownloader {
             }
             i -= 1
         }
-        guard let eocd = eocdOffset else { throw DownloadError.invalidCRXFormat }
+        guard let eocd = eocdOffset, eocd + 22 <= bytes.count else { throw DownloadError.invalidCRXFormat }
+        let eocdCommentLen = u16(eocd + 20)
+        guard eocd + 22 + eocdCommentLen == bytes.count else { throw DownloadError.invalidCRXFormat }
 
         let totalEntries = u16(eocd + 10)
         let cdOffset = Int(u32(eocd + 16))
@@ -449,12 +452,17 @@ nonisolated enum CrxDownloader {
         var name = (json["name"] as? String) ?? "Unnamed Extension"
         if name.hasPrefix("__MSG_") && name.hasSuffix("__") {
             let key = String(name.dropFirst(6).dropLast(2))
-            let localesFile = folder.appendingPathComponent("_locales/en/messages.json")
-            if let lData = try? Data(contentsOf: localesFile),
-               let lJson = (try? JSONSerialization.jsonObject(with: lData)) as? [String: Any],
-               let entry = lJson[key] as? [String: Any],
-               let message = entry["message"] as? String {
-                name = message
+            let defaultLocale = (json["default_locale"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "en"
+            let candidates = [defaultLocale, "en", "en_US"]
+            for locale in candidates where !locale.isEmpty {
+                let localesFile = folder.appendingPathComponent("_locales/\(locale)/messages.json")
+                if let lData = try? Data(contentsOf: localesFile),
+                   let lJson = (try? JSONSerialization.jsonObject(with: lData)) as? [String: Any],
+                   let entry = lJson[key] as? [String: Any],
+                   let message = entry["message"] as? String {
+                    name = message
+                    break
+                }
             }
         }
 

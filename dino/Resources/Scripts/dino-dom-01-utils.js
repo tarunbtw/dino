@@ -111,11 +111,17 @@
             return docFallback.querySelector ? docFallback.querySelector('input[type="file"]') : null;
         }
 
+        function getClassString(node) {
+            if (!node || !node.className) return '';
+            if (typeof node.className === 'string') return node.className;
+            return (node.className.baseVal !== undefined) ? String(node.className.baseVal) : '';
+        }
+
         // Checks whether an element is an upload dropzone target
         function isDropzone(node) {
             if (!node || !node.getAttribute) return false;
             if (node.getAttribute('ondrop') !== null || node.getAttribute('ondragover') !== null) return true;
-            var cls = String(node.className || '').toLowerCase();
+            var cls = getClassString(node).toLowerCase();
             var nid = String(node.id || '').toLowerCase();
             var aria = String(node.getAttribute('aria-label') || '').toLowerCase();
             return cls.indexOf('drop') !== -1 || cls.indexOf('upload') !== -1 ||
@@ -151,7 +157,21 @@
             return (sum % 10 === 0);
         }
 
-        // Payment cards, CVVs, SSNs, and sensitive tokens
+        // Payment cards, CVVs, SSNs, and embedded secrets
+        function scrubSensitiveText(str) {
+            if (str === undefined || str === null) return '';
+            var text = String(str);
+            text = text.replace(/\b\d{3}-\d{2}-\d{4}\b/g, '[REDACTED_SSN]');
+            text = text.replace(/\b(?:\d[ -]*?){13,19}\b/g, function(match) {
+                var digits = match.replace(/[\s-]/g, '');
+                if (digits.length >= 13 && digits.length <= 19 && isLuhnValid(digits)) {
+                    return '[REDACTED_CARD]';
+                }
+                return match;
+            });
+            return text;
+        }
+
         function isSensitiveValue(val) {
             if (val === undefined || val === null) return false;
             var str = String(val).trim();
@@ -163,24 +183,33 @@
                 }
             }
             if (/^\d{3}-\d{2}-\d{4}$/.test(str)) return true;
+            if (/\b\d{3}-\d{2}-\d{4}\b/.test(str)) return true;
+            var embedded = str.match(/\b(?:\d[ -]*?){13,19}\b/g);
+            if (embedded) {
+                for (var ei = 0; ei < embedded.length; ei++) {
+                    if (isLuhnValid(embedded[ei])) return true;
+                }
+            }
             return false;
         }
 
-        // Sensitive field detection (passwords, credentials, credit cards, CVVs, SSNs, tokens, PINs)
+        // Sensitive field detection (passwords, credentials, credit cards, CVVs, SSNs, tokens, PINs, wallet seeds)
         function isSensitiveField(el) {
-            if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA')) return false;
+            if (!el) return false;
+            var isFormOrEditable = (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable || (el.getAttribute && el.getAttribute('role') === 'textbox'));
+            if (!isFormOrEditable) return false;
             if (el.type === 'password') return true;
             var rawHint = (
-                (el.name || el.getAttribute('name') || '') + ' ' +
+                (el.name || (el.getAttribute && el.getAttribute('name')) || '') + ' ' +
                 (el.id || '') + ' ' +
                 (el.autocomplete || '') + ' ' +
                 (el.placeholder || '') + ' ' +
-                (el.getAttribute('aria-label') || '') + ' ' +
-                (el.getAttribute('aria-placeholder') || '') + ' ' +
-                (el.className || '')
+                ((el.getAttribute && el.getAttribute('aria-label')) || '') + ' ' +
+                ((el.getAttribute && el.getAttribute('aria-placeholder')) || '') + ' ' +
+                getClassString(el)
             ).toLowerCase();
             var hint = rawHint.replace(/[-_.]/g, ' ');
-            var sensitive = ['password', 'passwd', 'passcode', 'pass', 'api key', 'apikey', 'otp', 'pin', 'card', 'cvv', 'cvc', 'ssn', 'social security', 'secret', 'token', 'credit card', 'cc number', 'cc csc', 'cc exp', 'auth token', 'private key'];
+            var sensitive = ['password', 'passwd', 'passcode', 'pass', 'api key', 'apikey', 'otp', 'pin', 'card', 'cvv', 'cvc', 'ssn', 'social security', 'secret', 'token', 'credit card', 'cc number', 'cc csc', 'cc exp', 'auth token', 'private key', 'seed phrase', 'mnemonic', 'recovery phrase', 'bip39', 'keystore'];
             for (var s = 0; s < sensitive.length; s++) {
                 var kw = sensitive[s];
                 if (kw === 'pin' || kw === 'otp' || kw === 'pass') {
@@ -190,7 +219,8 @@
                     if (hint.indexOf(kw) !== -1 || rawHint.indexOf(kw) !== -1) return true;
                 }
             }
-            if (isSensitiveValue(el.value)) return true;
+            var rawVal = (el.value !== undefined && el.value !== '') ? el.value : (el.isContentEditable ? (el.innerText || el.textContent || '') : '');
+            if (isSensitiveValue(rawVal)) return true;
             return false;
         }
 

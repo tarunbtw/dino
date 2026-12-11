@@ -17,9 +17,8 @@ final class ExtensionOffscreen: NSObject, WKNavigationDelegate, WKUIDelegate, WK
               let preferences = configuration.preferences.copy() as? WKPreferences
         else { throw ExtensionShims.Unsupported(what: "The offscreen document must belong to this extension.") }
 
-        // This page has no window by design. Let its DOM and message replies
-        // keep working, with WebKit's background CPU throttling still in place.
-        preferences.inactiveSchedulingPolicy = .throttle
+        // Offscreen documents often run crypto, WebSocket, or audio work without a window; keep timers unthrottled while open.
+        preferences.inactiveSchedulingPolicy = .none
         // One made to record from the microphone may start while nobody sees
         // it, as in Chrome.
         configuration.preferences = preferences

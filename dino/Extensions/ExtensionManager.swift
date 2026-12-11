@@ -58,6 +58,17 @@ final class ExtensionManager: NSObject, ObservableObject {
         return browserWindows.values.first ?? currentWindow
     }
 
+    func store(for tab: Tab) -> BrowserStore? {
+        AppWindowCoordinator.shared.allStores.first(where: { $0.tabs.contains(where: { $0.id == tab.id }) }) ?? store
+    }
+
+    func window(for tab: Tab) -> ExtensionWindow? {
+        if let s = store(for: tab), let w = browserWindows[s.windowId] {
+            return w
+        }
+        return activeExtensionWindow ?? currentWindow
+    }
+
     func registerPopupWindow(_ popup: ExtensionPopupWindow) {
         if !popupWindows.contains(where: { $0 === popup }) {
             popupWindows.append(popup)
