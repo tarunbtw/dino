@@ -269,20 +269,6 @@ final class BrowserStore: ObservableObject {
         persistSession()
     }
 
-    func checkDrift() {
-        let cutoff = Date().addingTimeInterval(-12 * 3600)
-        let toDrift = tabs.filter {
-            $0.place == .open &&
-            !$0.isPinned &&
-            $0.groupId == nil &&
-            $0.lastActiveTime < cutoff &&
-            $0.id != activeTabId
-        }
-        for tab in toDrift {
-            drift(tab: tab)
-        }
-    }
-
     var pinnedTabs: [Tab] {
         tabs.filter { ($0.place == .basecamp || $0.isPinned) && !$0.isGhost }
     }
@@ -305,11 +291,16 @@ final class BrowserStore: ObservableObject {
     }
 
     func cleanup() {
+        closePeek()
         for tab in tabs {
             tab.cleanup()
             ExtensionManager.shared.didCloseTab(id: tab.id)
         }
         tabs.removeAll()
+        splitPairs.removeAll()
+        tabGroups.removeAll()
+        tabSnapshots.removeAll()
+        recentlyClosedTabs.removeAll()
         activeTabId = nil
         ExtensionManager.shared.didCloseWindow(windowId: windowId)
     }
@@ -817,6 +808,7 @@ final class BrowserStore: ObservableObject {
         let tab = updated.remove(at: sourceIndex)
         updated.insert(tab, at: destinationIndex)
         tabs = updated
+        persistSession()
     }
 
     /// Selects the previous visible tab in the active space (⌘{).

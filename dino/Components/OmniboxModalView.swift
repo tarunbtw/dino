@@ -278,7 +278,7 @@ struct OmniboxModalView: View {
                             .onChange(of: text) { _, newText in
                                 selectedIndex = 0
                                 suggestionTask?.cancel()
-                                guard SearchSuggestions.mayAsk(about: newText), !store.isPickingSplit else {
+                                guard settings.searchSuggestions, SearchSuggestions.mayAsk(about: newText), !store.isPickingSplit else {
                                     liveSuggestions = []
                                     return
                                 }

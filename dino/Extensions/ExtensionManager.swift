@@ -79,8 +79,13 @@ final class ExtensionManager: NSObject, ObservableObject {
         popupWindows.removeAll { $0 === popup }
     }
 
-    /// Finds the NSView anchor for an extension's button, falling back to the puzzle menu anchor.
+    /// Finds the NSView anchor for an extension's button, scoping by active window first.
     func anchor(for id: String) -> NSView? {
+        if let activeId = AppWindowCoordinator.shared.activeWindowId,
+           let scoped = anchors["\(activeId.uuidString):\(id)"]?.view,
+           scoped.window != nil {
+            return scoped
+        }
         let own = anchors[id]?.view
         return own?.window != nil ? own : anchors["extensions_menu_anchor"]?.view
     }

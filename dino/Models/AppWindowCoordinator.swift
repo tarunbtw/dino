@@ -244,6 +244,8 @@ final class AppWindowCoordinator: ObservableObject {
                 primaryTabs = persistentTabs
                 primaryGroups = store.tabGroups
                 primarySpaceId = store.activeSpaceId
+            }
+            if id == activeWindowId {
                 primarySpaces = store.spaces
             }
             windowSnapshots.append(StoredWindowSession(
@@ -254,6 +256,7 @@ final class AppWindowCoordinator: ObservableObject {
                 activeTabIndex: activeIdx
             ))
         }
+        sharedSpaces = primarySpaces
 
         guard !DinoApp.isUITesting, !windowSnapshots.isEmpty else { return }
         SessionManager.shared.saveWindows(

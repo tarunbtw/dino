@@ -63,15 +63,21 @@ struct VerticalSidebarView: View {
                     }
 
                     // Loose Everyday Tabs & Unified Split Rows
-                    let loose = store.looseTabs
-                    ForEach(looseTabItems) { item in
+                    let items = looseTabItems
+                    let visualAnchorTabs: [Tab] = items.map { item in
+                        switch item {
+                        case .single(let tab): return tab
+                        case .split(_, let leftTab, _): return leftTab
+                        }
+                    }
+                    ForEach(items) { item in
                         switch item {
                         case .split(let split, let leftTab, let rightTab):
                             SplitRowView(store: store, split: split, leftTab: leftTab, rightTab: rightTab)
                         case .single(let tab):
                             let isDragging = draggingTabId == tab.id
-                            let index = loose.firstIndex(where: { $0.id == tab.id }) ?? 0
-                            let offset = tabOffsetY(for: tab, index: index, tabs: loose)
+                            let index = visualAnchorTabs.firstIndex(where: { $0.id == tab.id }) ?? 0
+                            let offset = tabOffsetY(for: tab, index: index, tabs: visualAnchorTabs)
 
                             VerticalTabRowView(
                                 store: store,
@@ -83,7 +89,7 @@ struct VerticalSidebarView: View {
                                     handleDragChanged(tabId: tab.id, translation: translation, location: location)
                                 },
                                 onDragEnded: { translation, location in
-                                    handleDragEnded(tabId: tab.id, translation: translation, location: location, tabs: loose)
+                                    handleDragEnded(tabId: tab.id, translation: translation, location: location, tabs: visualAnchorTabs)
                                 }
                             )
                             .animation(draggingTabId == nil ? nil : (isDragging && !isSettling ? nil : .spring(response: 0.18, dampingFraction: 0.95)), value: offset)
@@ -338,8 +344,10 @@ struct VerticalSidebarView: View {
         withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
             dragOffset = CGFloat(toIdx - fromIdx) * tabStep
         }
-        if toIdx != fromIdx {
-            store.moveTab(id: tabId, before: tabs[toIdx].id)
+        if toIdx != fromIdx,
+           let fullFrom = store.tabs.firstIndex(where: { $0.id == tabId }),
+           let fullTo = store.tabs.firstIndex(where: { $0.id == tabs[toIdx].id }) {
+            store.moveTab(from: fullFrom, to: fullTo)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
             var transaction = Transaction()
@@ -565,27 +573,27 @@ private struct SidebarAddressBar: View {
                         .foregroundStyle(displaySite.isEmpty ? Theme.faint : Theme.ink)
                         .lineLimit(1)
                         .truncationMode(.tail)
-
-                    if tab.currentZoom != 1.0 {
-                        Button {
-                            tab.resetZoom()
-                        } label: {
-                            Text("\(Int(round(tab.currentZoom * 100)))%")
-                                .font(Theme.font(size: 10, weight: .semibold))
-                                .foregroundStyle(Theme.muted)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(Theme.surfaceActive, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Reset Zoom (⌘0)")
-                    }
                     Spacer(minLength: 4)
                 }
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            if tab.currentZoom != 1.0 {
+                Button {
+                    tab.resetZoom()
+                } label: {
+                    Text("\(Int(round(tab.currentZoom * 100)))%")
+                        .font(Theme.font(size: 10, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Theme.surfaceActive, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Reset Zoom (⌘0)")
+            }
 
             ExtensionActionBar(store: store)
 
