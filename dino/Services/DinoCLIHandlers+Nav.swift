@@ -212,14 +212,16 @@ extension DinoCLIClient {
             bodyObj["response"] = resp
             bodyObj["promptResponse"] = resp
         }
-        if let tabArg = args.stringOption(["--tab"]),
-           let tid = try resolveTabId(tabArg, port: port, socketPath: socketPath) {
+        let isMutation = !bodyObj.isEmpty
+        let resolvedTid = try args.stringOption(["--tab"]).flatMap { try resolveTabId($0, port: port, socketPath: socketPath) }
+        if isMutation, let tid = resolvedTid {
             bodyObj["tabId"] = tid
         }
 
-        let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj)
-        let method = bodyObj.isEmpty ? "GET" : "POST"
-        let resp = try request(method: method, path: "/dialog", body: bodyData, socketPath: socketPath, port: port)
+        let path = (!isMutation && resolvedTid != nil) ? "/dialog?tabId=\(encodeQueryComponent(resolvedTid!))" : "/dialog"
+        let bodyData = isMutation ? (try? JSONSerialization.data(withJSONObject: bodyObj)) : nil
+        let method = isMutation ? "POST" : "GET"
+        let resp = try request(method: method, path: path, body: bodyData, socketPath: socketPath, port: port)
         if resp.statusCode >= 200 && resp.statusCode < 300, let json = resp.jsonObject {
             let policy = json["policy"] as? String ?? "unknown"
             let hasPending = json["hasPendingDialog"] as? Bool ?? false

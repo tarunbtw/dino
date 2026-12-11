@@ -589,6 +589,10 @@ extension TabAutomationDriver {
                 let amount = action.amount ?? 120
                 let dir = (action.direction ?? "down").lowercased()
                 switch dir {
+                case "top":
+                    rawDeltaY = -100_000
+                case "bottom":
+                    rawDeltaY = 100_000
                 case "up":
                     rawDeltaY = -amount
                 case "down":

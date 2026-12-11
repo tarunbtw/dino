@@ -316,6 +316,15 @@ try {
   assert.equal(evalRes.status, 200);
   assert.equal(JSON.parse(evalRes.body.toString('utf8')).result, 'Dino E2E 🚀:beta');
 
+  // Diff uses prior /snapshot baseline cleanly, /dialog GET responds, and mock routes capture body telemetry
+  const diffJson = JSON.parse((await unixRequest(sockPath, 'GET', '/diff', undefined, token)).body.toString('utf8'));
+  assert.equal(diffJson.hasBaseline, true, 'snapshot must seed /diff baseline');
+  assert.equal((await unixRequest(sockPath, 'GET', '/dialog', undefined, token)).status, 200);
+  assert.equal((await unixRequest(sockPath, 'POST', '/route', { pattern: '*/api/e2e_mock', action: 'mock', body: { ok: true } }, token)).status, 200);
+  assert.equal((await unixRequest(sockPath, 'POST', '/eval', { expression: "fetch('/api/e2e_mock').then(r => r.text())" }, token)).status, 200);
+  const netJson = JSON.parse((await unixRequest(sockPath, 'GET', '/network?includeBody=true', undefined, token)).body.toString('utf8'));
+  assert(netJson.entries.some((e) => (e.url || '').includes('/api/e2e_mock') && (e.body || '').includes('"ok":true')), 'Mocked network entry must capture body');
+
   // Storage set & get
   assert.equal((await unixRequest(sockPath, 'POST', '/storage', { action: 'set', type: 'local', key: 'e2e_k', value: 'ok' }, token)).status, 200);
   const storRes = await unixRequest(sockPath, 'GET', '/storage?type=local&redact=false', undefined, token);

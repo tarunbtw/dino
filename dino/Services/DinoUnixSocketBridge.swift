@@ -68,11 +68,12 @@ nonisolated final class DinoUnixSocketBridge: @unchecked Sendable {
     /// Checks if a socket path is within approved directories (~/.dino or temporary directories) and not a sensitive OS file.
     static func isSafeSocketPath(_ raw: String) -> Bool {
         let expanded = resolvePath(raw)
-        let dinoDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".dino").standardizedFileURL.path
-        let tmpDir = URL(fileURLWithPath: NSTemporaryDirectory()).standardizedFileURL.path
-        let canonical = URL(fileURLWithPath: expanded).standardizedFileURL.resolvingSymlinksInPath().path
-        if canonical.hasPrefix(dinoDir + "/") || canonical == dinoDir {
-            return !DinoAgentServer.isSensitivePath(canonical)
+        let dinoDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".dino").resolvingSymlinksInPath().standardizedFileURL.path
+        let tmpDir = URL(fileURLWithPath: NSTemporaryDirectory()).resolvingSymlinksInPath().standardizedFileURL.path
+        let canonicalURL = URL(fileURLWithPath: expanded).resolvingSymlinksInPath().standardizedFileURL
+        let canonical = canonicalURL.path
+        if canonical.hasPrefix(dinoDir + "/") {
+            return canonicalURL.pathExtension.lowercased() == "sock"
         }
         if canonical.hasPrefix(tmpDir + "/") || canonical.hasPrefix("/tmp/dino-") || canonical.hasPrefix("/private/tmp/dino-") {
             return !DinoAgentServer.isSensitivePath(canonical)

@@ -706,5 +706,12 @@ final class CoreUnitTests: XCTestCase {
         let sensitive = URL(fileURLWithPath: NSHomeDirectory() + "/.dino/agent-token")
         let vSensitive = DinoAgentServer.shared.validateNavigationURL(sensitive, allowLocalFiles: true)
         XCTAssertEqual(vSensitive?.code, "ACCESS_DENIED")
+
+        // 5. Socket path whitelist allows ~/.dino/dino.sock and ~/.dino/workers/*.sock while blocking credentials
+        XCTAssertTrue(DinoUnixSocketBridge.isSafeSocketPath("~/.dino/dino.sock"))
+        XCTAssertTrue(DinoUnixSocketBridge.isSafeSocketPath("~/.dino/workers/worker-12345.sock"))
+        XCTAssertFalse(DinoUnixSocketBridge.isSafeSocketPath("~/.dino/agent-token"))
+        XCTAssertFalse(DinoUnixSocketBridge.isSafeSocketPath("~/.dino/sessions/default.json"))
+        XCTAssertFalse(DinoUnixSocketBridge.isSafeSocketPath("/etc/passwd"))
     }
 }

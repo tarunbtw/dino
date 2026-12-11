@@ -338,12 +338,14 @@ final class DinoAgentServer: ObservableObject {
                         self.isRunning = true
                         if DinoHeadlessManager.isHeadless {
                             let pid = getpid()
-                            let workerSocket = DinoCLIManager.workerSocketPath(for: pid)
+                            let explicitSocket = DinoUnixSocketBridge.configuredSocketPath ?? ProcessInfo.processInfo.environment["DINO_SOCKET_PATH"]
+                            let hasExplicitSocket = (explicitSocket?.isEmpty == false)
+                            let workerSocket = hasExplicitSocket ? DinoUnixSocketBridge.resolvePath(explicitSocket!) : DinoCLIManager.workerSocketPath(for: pid)
                             DinoUnixSocketBridge.shared.start(port: self.port, token: self.token, socketPath: workerSocket)
-                            if DinoCLIManager.getRunningGUIPID() == nil {
+                            if !hasExplicitSocket && DinoCLIManager.getRunningGUIPID() == nil {
                                 let defaultSock = "\(DinoCLIManager.dinoDirectory)/dino.sock"
                                 if defaultSock != workerSocket {
-                                    unlink(defaultSock)
+                                    DinoUnixSocketBridge.safeUnlinkSocket(defaultSock)
                                     symlink(workerSocket, defaultSock)
                                 }
                             }
@@ -417,7 +419,7 @@ final class DinoAgentServer: ObservableObject {
         isRunning = false
         if DinoHeadlessManager.isHeadless {
             let defaultSock = "\(DinoCLIManager.dinoDirectory)/dino.sock"
-            let expectedTarget = DinoCLIManager.workerSocketPath(for: getpid())
+            let expectedTarget = DinoUnixSocketBridge.configuredSocketPath ?? DinoCLIManager.workerSocketPath(for: getpid())
             if let linkDest = try? FileManager.default.destinationOfSymbolicLink(atPath: defaultSock),
                linkDest == expectedTarget {
                 try? FileManager.default.removeItem(atPath: defaultSock)

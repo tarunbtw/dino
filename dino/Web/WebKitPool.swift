@@ -380,7 +380,8 @@ enum WebKitPool {
                                     url: url,
                                     status: mockStatus,
                                     duration: duration,
-                                    type: 'fetch (mocked)'
+                                    type: 'fetch (mocked)',
+                                    body: mockBody.length <= 65536 ? mockBody : (mockBody.slice(0, 65536) + '... [truncated]')
                                 });
                                 return new Response(mockBody, {
                                     status: mockStatus,
@@ -492,7 +493,8 @@ enum WebKitPool {
                             url: reqUrl,
                             status: mockStatus,
                             duration: duration,
-                            type: 'xhr (mocked)'
+                            type: 'xhr (mocked)',
+                            body: mockBody.length <= 65536 ? mockBody : (mockBody.slice(0, 65536) + '... [truncated]')
                         });
                         Object.defineProperty(xhr, 'readyState', { value: 4, configurable: true });
                         Object.defineProperty(xhr, 'status', { value: mockStatus, configurable: true });

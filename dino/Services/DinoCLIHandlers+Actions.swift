@@ -373,6 +373,8 @@ extension DinoCLIClient {
 
         if let target = targetElement {
             emitOutput("Scrolled \(target) into view")
+        } else if direction == "top" || direction == "bottom" {
+            emitOutput("Scrolled to \(direction)\(isNative ? " (native)" : "")")
         } else {
             emitOutput("Scrolled \(direction) \(Int(amount))px\(isNative ? " (native)" : "")")
         }

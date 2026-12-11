@@ -332,18 +332,23 @@ extension DinoCLIManager {
             try proc.run()
             let childPid = proc.processIdentifier
 
-            // Poll up to 1.5s for child worker to register its descriptor and create its IPC socket
+            // Poll up to 6.0s for child worker to register its descriptor and accept /health requests
             var workerDesc: DinoWorkerDescriptor? = nil
-            let deadline = Date().addingTimeInterval(1.5)
+            let deadline = Date().addingTimeInterval(6.0)
             while Date() < deadline {
                 if kill(childPid, 0) != 0 { break }
                 let workers = getRunningWorkers()
-                if let found = workers.first(where: { $0.pid == childPid }),
-                   FileManager.default.fileExists(atPath: found.socketPath) {
-                    workerDesc = found
-                    break
+                if let found = workers.first(where: { $0.pid == childPid }) {
+                    let sockHealthy = FileManager.default.fileExists(atPath: found.socketPath) &&
+                        (DinoCLIClient.sendUnixSocketRequest(method: "GET", path: "/health", body: nil, socketPath: found.socketPath, timeoutSeconds: 1)?.statusCode == 200)
+                    let httpHealthy = !sockHealthy &&
+                        (DinoCLIClient.sendHTTPRequest(method: "GET", path: "/health", body: nil, port: found.port, timeoutSeconds: 1)?.statusCode == 200)
+                    if sockHealthy || httpHealthy {
+                        workerDesc = found
+                        break
+                    }
                 }
-                Thread.sleep(forTimeInterval: 0.03)
+                Thread.sleep(forTimeInterval: 0.05)
             }
 
             if kill(childPid, 0) == 0 {
@@ -426,7 +431,11 @@ extension DinoCLIManager {
                     unlink(workerDescriptorPath(for: w.pid))
                     unlink(w.socketPath)
                 }
-                print("[dino] Stopped \(workers.count) headless worker(s). GUI browser remains active.")
+                if let gui = guiPid {
+                    print("[dino] Stopped \(workers.count) headless worker(s). GUI browser remains active (PID \(gui)).")
+                } else {
+                    print("[dino] Stopped \(workers.count) headless worker(s)")
+                }
             }
             exit(0)
         }

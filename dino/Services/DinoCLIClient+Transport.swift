@@ -177,8 +177,10 @@ extension DinoCLIClient {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = TimeInterval(timeoutSeconds)
-        request.httpBody = body
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if method.uppercased() != "GET", let body, !body.isEmpty {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
 
         let token = DinoAgentServer.loadOrCreateAgentToken()
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

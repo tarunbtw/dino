@@ -257,21 +257,13 @@
                 return res;
             },
 
-            // Computes compact DOM mutation diff between sequential actions
-            getDiff: function(options) {
-                options = options || {};
-                var snap = this.getSemanticTree({
-                    limit: -1,
-                    viewportOnly: options.viewportOnly || false,
-                    includeText: true,
-                    isolateState: true
-                });
-                var currentElements = (snap && snap.elements) ? snap.elements : [];
-                var currentMap = {};
-                for (var i = 0; i < currentElements.length; i++) {
-                    var el = currentElements[i];
+            _buildSnapshotMap: function(elements) {
+                var map = {};
+                if (!elements) return map;
+                for (var i = 0; i < elements.length; i++) {
+                    var el = elements[i];
                     if (el && el.id) {
-                        currentMap[el.id] = {
+                        map[el.id] = {
                             id: el.id,
                             tag: el.tag,
                             role: el.role,
@@ -287,6 +279,20 @@
                         };
                     }
                 }
+                return map;
+            },
+
+            // Computes compact DOM mutation diff between sequential actions
+            getDiff: function(options) {
+                options = options || {};
+                var snap = this.getSemanticTree({
+                    limit: -1,
+                    viewportOnly: options.viewportOnly || false,
+                    includeText: true,
+                    isolateState: true
+                });
+                var currentElements = (snap && snap.elements) ? snap.elements : [];
+                var currentMap = this._buildSnapshotMap(currentElements);
 
                 var prevMap = this._lastSnapshotMap;
                 var hasBaseline = Boolean(prevMap);

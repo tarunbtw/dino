@@ -573,6 +573,9 @@
                 }
                 if (!isolateState) {
                     this._lastTrackedIds = curTrackedIds;
+                    if (!targetFilter && typeof this._buildSnapshotMap === 'function') {
+                        this._lastSnapshotMap = this._buildSnapshotMap(results);
+                    }
                 }
 
                 var trackedInfo = null;

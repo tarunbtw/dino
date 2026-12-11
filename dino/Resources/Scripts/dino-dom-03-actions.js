@@ -83,7 +83,8 @@
                                         settled = true;
                                         clearTimeout(timer);
                                         try { channel.port1.close(); } catch(e) {}
-                                        resolve((evt && evt.data) ? evt.data : {
+                                        var payload = (evt && evt.data && evt.data.result !== undefined) ? evt.data.result : (evt && evt.data);
+                                        resolve(payload || {
                                             success: false,
                                             code: 'FRAME_ROUTING_ERROR',
                                             message: 'Empty response from subframe ' + fId,
@@ -902,6 +903,9 @@
                             return { success: true, message: 'Scrolled ' + targetId + ' into view', elementId: targetId };
                         }
 
+                        var prevScrollY = window.scrollY || window.pageYOffset || 0;
+                        var prevScrollX = window.scrollX || window.pageXOffset || 0;
+                        var dir = String(actionObj.direction || 'down').toLowerCase();
                         var dx = 0;
                         var dy = 0;
                         if (actionObj.scrollDeltaY !== undefined && actionObj.scrollDeltaY !== null) {
@@ -915,18 +919,21 @@
                             dx = Number(actionObj.deltaX) || 0;
                         }
 
-                        if (dx === 0 && dy === 0) {
-                            var dir = actionObj.direction || 'down';
-                            var amt = actionObj.amount !== undefined ? Number(actionObj.amount) : 400;
-                            if (dir === 'down') dy = amt;
-                            else if (dir === 'up') dy = -amt;
-                            else if (dir === 'right') dx = amt;
-                            else if (dir === 'left') dx = -amt;
+                        if (dir === 'top' || dir === 'bottom') {
+                            var docH = (document.documentElement && document.documentElement.scrollHeight) || 0;
+                            var bodyH = (document.body && document.body.scrollHeight) || 0;
+                            var targetY = dir === 'top' ? 0 : Math.max(docH, bodyH);
+                            window.scrollTo({ left: prevScrollX, top: targetY, behavior: 'instant' });
+                        } else {
+                            if (dx === 0 && dy === 0) {
+                                var amt = actionObj.amount !== undefined ? Number(actionObj.amount) : 400;
+                                if (dir === 'down') dy = amt;
+                                else if (dir === 'up') dy = -amt;
+                                else if (dir === 'right') dx = amt;
+                                else if (dir === 'left') dx = -amt;
+                            }
+                            window.scrollBy({ left: dx, top: dy, behavior: 'instant' });
                         }
-
-                        var prevScrollY = window.scrollY || window.pageYOffset || 0;
-                        var prevScrollX = window.scrollX || window.pageXOffset || 0;
-                        window.scrollBy({ left: dx, top: dy, behavior: 'instant' });
                         var actualDy = Math.round((window.scrollY || window.pageYOffset || 0) - prevScrollY);
                         var actualDx = Math.round((window.scrollX || window.pageXOffset || 0) - prevScrollX);
 

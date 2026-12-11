@@ -250,7 +250,18 @@ function createHarness(elements = []) {
     innerHeight: 800,
     scrollX: 0,
     scrollY: 0,
-    scrollBy() {},
+    scrollBy(opts) {
+      if (opts && typeof opts === 'object') {
+        sandbox.scrollX += Number(opts.left || 0);
+        sandbox.scrollY += Number(opts.top || 0);
+      }
+    },
+    scrollTo(opts) {
+      if (opts && typeof opts === 'object') {
+        if (opts.left !== undefined) sandbox.scrollX = Number(opts.left);
+        if (opts.top !== undefined) sandbox.scrollY = Number(opts.top);
+      }
+    },
     getComputedStyle: () => ({
       display: 'block',
       visibility: 'visible',
@@ -274,7 +285,7 @@ function createHarness(elements = []) {
 
   const ctx = vm.createContext(sandbox);
   vm.runInContext(bundleSource, ctx);
-  return { dino: ctx.window.__dino, ctx, doc };
+  return { dino: ctx.window.__dino, ctx, doc, sandbox };
 }
 
 test('single click dispatch fires once per button click', async () => {
@@ -414,4 +425,59 @@ test('isolateState preserves window.__dino.elements and embedded SSN/card string
   const keysBefore = Object.keys(dino.elements).length;
   dino.getSemanticTree({ limit: -1, isolateState: true });
   assert.equal(Object.keys(dino.elements).length, keysBefore);
+});
+
+test('scroll top/bottom jumps to boundary, snap seeds diff baseline, and subframe wrapper unwraps cleanly', async () => {
+  const btn = makeElement('button', { id: 'b', text: 'Initial' });
+  const { dino, doc, sandbox } = createHarness([btn]);
+  doc.documentElement.scrollHeight = 2400;
+  sandbox.scrollY = 1200;
+
+  const topRes = await dino.performAction({ type: 'scroll', direction: 'top' });
+  assert.equal(topRes.success, true);
+  assert.equal(sandbox.scrollY, 0);
+
+  const botRes = await dino.performAction({ type: 'scroll', direction: 'bottom' });
+  assert.equal(botRes.success, true);
+  assert.equal(sandbox.scrollY, 2400);
+
+  // Snap seeds diff baseline so next getDiff detects mutations directly
+  dino.getSemanticTree({ limit: 50 });
+  btn.textContent = 'Changed';
+  btn.innerText = 'Changed';
+  const diff = dino.getDiff({});
+  assert.equal(diff.hasBaseline, true);
+  assert.equal(diff.changedCount, 1);
+
+  // Cross-origin subframe wrapper { type, result } unwraps to inner DinoActionResult
+  const ifr = makeElement('iframe', { id: 'subframe' });
+  ifr.contentWindow = {
+    postMessage(_msg, _target, ports) {
+      ports[0].postMessage({
+        type: '__dino_frame_action_result',
+        __nonce: '',
+        result: { success: true, message: 'Executed click on e1 in frame', elementId: 'e1' },
+      });
+    },
+  };
+  const origQuerySelector = doc.querySelector;
+  doc.querySelector = (sel) => (sel.includes('data-dino-frame="f1"') ? ifr : origQuerySelector(sel));
+  sandbox.MessageChannel = class {
+    constructor() {
+      let handler = null;
+      this.port1 = {
+        close() {},
+        set onmessage(fn) { handler = fn; },
+        get onmessage() { return handler; },
+      };
+      this.port2 = {
+        postMessage(data) {
+          setTimeout(() => { if (handler) handler({ data }); }, 0);
+        },
+      };
+    }
+  };
+  const frameRes = await dino.performAction({ type: 'click', elementId: 'f1:e1' });
+  assert.equal(frameRes.success, true);
+  assert.equal(frameRes.elementId, 'e1');
 });
