@@ -266,6 +266,9 @@ enum DinoCLIClient {
         let preferWorker = args.boolFlag(["--worker"])
         let explicitPort = args.stringOption(["--port"]).flatMap(UInt16.init) ?? port
         let explicitSocket = args.stringOption(["--socket"]) ?? socketPath
+        activeTargetExplicit = (explicitPort != nil || explicitSocket != nil)
+        activePreferGUI = preferGUI
+        activePreferWorker = preferWorker
 
         if args.boolFlag(["--help", "-h"]) {
             showCommandHelp(command.lowercased())

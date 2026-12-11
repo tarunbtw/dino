@@ -83,14 +83,15 @@ extension DinoAgentServer {
                     }
                     return true
                 }
+                let navTimeoutSecs = min(max(Double((json["timeoutMs"] as? Int) ?? 15000) / 1000.0, 0.5), 30.0)
                 let mySeq = activeTab.navigationSeq + 1
                 activeTab.load(url: url)
-                // Await navigation resolution (commitment or provisional failure) up to 5.0 seconds
+                // Await navigation resolution (commitment or provisional failure)
                 var navError: String? = nil
                 var superseded = false
                 var didComplete = false
                 let navStart = Date()
-                while Date().timeIntervalSince(navStart) < 5.0 {
+                while Date().timeIntervalSince(navStart) < navTimeoutSecs {
                     try? await Task.sleep(nanoseconds: 30_000_000)
                     if activeTab.navigationSeq != mySeq {
                         superseded = true
@@ -116,7 +117,7 @@ extension DinoAgentServer {
                     sendJSON(connection: connection, status: "502 Bad Gateway", object: ["success": false, "error": navError, "code": "NAVIGATION_FAILED", "navigatedTo": url.absoluteString], origin: origin)
                 } else if !didComplete {
                     DinoRouteCache.shared.record(eventType: "navigationTimeout", message: "Navigation timed out for \(url.absoluteString)", tabId: activeTab.id.uuidString)
-                    sendJSON(connection: connection, status: "408 Request Timeout", object: ["success": false, "timeout": true, "code": "NAVIGATION_TIMEOUT", "error": "Navigation did not finish within 5.0s", "navigatedTo": url.absoluteString], origin: origin)
+                    sendJSON(connection: connection, status: "408 Request Timeout", object: ["success": false, "timeout": true, "code": "NAVIGATION_TIMEOUT", "error": "Navigation did not finish within \(String(format: "%.1fs", navTimeoutSecs))", "navigatedTo": url.absoluteString], origin: origin)
                 } else {
                     var resolvedTitle = activeTab.webView.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     if resolvedTitle.isEmpty && activeTab.title != "New Tab" && !activeTab.title.isEmpty {

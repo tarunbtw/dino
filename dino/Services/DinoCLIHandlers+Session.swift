@@ -84,12 +84,13 @@ extension DinoCLIClient {
             let url = json["url"] as? String ?? ""
 
             // Compound --wait support (e.g. dino tab new https://example.com --wait)
+            let followUp = resolveFollowUpEndpoint(port: port, socketPath: socketPath)
             let waitMode = args.stringOption(["--wait", "-w"]) ?? (args.boolFlag(["--wait", "-w"]) ? "auto" : nil)
             if let waitArg = waitMode {
                 var waitBody: [String: Any] = ["mode": waitArg]
                 if !tabId.isEmpty { waitBody["tabId"] = tabId }
                 if let wData = try? JSONSerialization.data(withJSONObject: waitBody) {
-                    let waitResp = try request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: socketPath, port: port)
+                    let waitResp = try request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: followUp.socketPath, port: followUp.port)
                     _ = try validateActionResponse(waitResp, command: "wait")
                 }
             }

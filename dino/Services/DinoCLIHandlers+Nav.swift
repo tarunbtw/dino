@@ -54,13 +54,16 @@ extension DinoCLIClient {
             throw CLIExitError(code: 1)
         }
 
+        // Re-resolve endpoint in case allowAutoSpawn just booted a new worker
+        let followUp = resolveFollowUpEndpoint(port: port, socketPath: socketPath)
+
         // Compound --wait support for open (e.g. dino open https://example.com --wait auto)
         let waitMode = args.stringOption(["--wait", "-w"]) ?? (args.boolFlag(["--wait", "-w"]) ? "auto" : nil)
         if let waitArg = waitMode {
             var waitBody: [String: Any] = ["mode": waitArg]
             if let tid = resolvedTid { waitBody["tabId"] = tid }
             if let wData = try? JSONSerialization.data(withJSONObject: waitBody) {
-                let waitResp = try request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: socketPath, port: port)
+                let waitResp = try request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: followUp.socketPath, port: followUp.port)
                 _ = try validateActionResponse(waitResp, command: "wait")
             }
         }
@@ -71,7 +74,7 @@ extension DinoCLIClient {
             if !snapArgs.boolFlag(["--all"]) {
                 snapArgs.flags.insert("--viewport")
             }
-            try handleSnap(args: snapArgs, port: port, socketPath: socketPath)
+            try handleSnap(args: snapArgs, port: followUp.port, socketPath: followUp.socketPath)
             return
         }
 

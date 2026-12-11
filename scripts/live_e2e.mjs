@@ -391,7 +391,37 @@ try {
   );
   assert(pyOut.includes('PY_E2E_OK'));
 
-  console.log('✔ Live E2E passed: REST/Socket, Multi-Window, Storage, PDF, CDP WebSocket, MCP stdio, TS SDK, Python SDK');
+  // 6. Real cold CLI auto-boot ('dino goto <url> -s' with empty HOME and no pre-started worker)
+  worker.kill('SIGKILL');
+  worker = null;
+  const autoHome = fs.mkdtempSync(path.join(os.tmpdir(), 'dino_autoboot_'));
+  try {
+    const autoEnv = { ...process.env, HOME: autoHome };
+    delete autoEnv.DINO_AGENT_PORT;
+    delete autoEnv.DINO_SOCKET_PATH;
+    delete autoEnv.DINO_TOKEN;
+    const { execFile } = await import('node:child_process');
+    const autoOut = await new Promise((resolve, reject) => {
+      execFile(binaryPath, ['goto', `http://127.0.0.1:${fixturePort}/`, '-s'], { env: autoEnv, encoding: 'utf8' }, (err, stdout, stderr) => {
+        if (err) {
+          reject(new Error(`Cold auto-boot failed: ${stderr || err.message}`));
+          return;
+        }
+        resolve(stdout);
+      });
+    });
+    assert(autoOut.includes('E2E Fixture'), `Cold auto-boot snap output missing fixture title: ${autoOut}`);
+  } finally {
+    try {
+      execFileSync(binaryPath, ['stop', '--workers'], {
+        env: { ...process.env, HOME: autoHome },
+        stdio: 'ignore',
+      });
+    } catch {}
+    fs.rmSync(autoHome, { recursive: true, force: true });
+  }
+
+  console.log('✔ Live E2E passed: REST/Socket, Multi-Window, Storage, PDF, CDP WebSocket, MCP stdio, TS SDK, Python SDK, Cold Auto-Boot');
 } finally {
   if (worker) {
     worker.kill('SIGKILL');

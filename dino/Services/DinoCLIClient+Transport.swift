@@ -14,6 +14,20 @@ extension DinoCLIClient {
         URLParser.encodeQueryComponent(value)
     }
 
+    nonisolated(unsafe) static var activeTargetExplicit: Bool = false
+    nonisolated(unsafe) static var activePreferGUI: Bool = false
+    nonisolated(unsafe) static var activePreferWorker: Bool = false
+
+    static func resolveFollowUpEndpoint(port: UInt16?, socketPath: String?) -> (port: UInt16?, socketPath: String?) {
+        let t = DinoCLIManager.resolveTargetEndpoint(
+            explicitPort: activeTargetExplicit ? port : nil,
+            explicitSocket: activeTargetExplicit ? socketPath : nil,
+            preferGUI: activePreferGUI,
+            preferWorker: activePreferWorker || (port == 0 && socketPath == nil)
+        )
+        return (t.port, t.socketPath)
+    }
+
     static func request(
         method: String,
         path: String,
@@ -39,8 +53,8 @@ extension DinoCLIClient {
             }
         }
 
-        // Auto-spawn a temporary worker when allowed and no target worker is active (or when --worker forced)
-        let shouldAutoSpawn = allowAutoSpawn && (isStrictWorker || (socketPath == nil && port == nil &&
+        // Auto-spawn a temporary worker when allowed and no target worker is active (or default implicit target with nothing running)
+        let shouldAutoSpawn = allowAutoSpawn && (isStrictWorker || (!activeTargetExplicit && !activePreferGUI &&
             DinoCLIManager.getRunningWorkers().isEmpty && DinoCLIManager.getRunningGUIPID() == nil))
         if shouldAutoSpawn {
             if let desc = DinoCLIManager.spawnWorker(profile: "agent", noReap: false) {
