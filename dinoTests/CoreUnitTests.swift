@@ -657,4 +657,20 @@ final class CoreUnitTests: XCTestCase {
         XCTAssertEqual(decoded.windows?.count, 1)
         XCTAssertEqual(decoded.windows?.first?.id, id1)
     }
+
+    func testOfflinePageEscapesScriptBreakoutAndKeychainHostScope() {
+        let evil = URL(string: "https://example.com/</script><script>alert(1)</script>")!
+        let html = DinoOfflinePage.html(for: evil)
+        XCTAssertFalse(html.contains("<script>alert(1)"))
+        XCTAssertTrue(html.contains("var target = \"https://example.com/"))
+
+        let quoteEvil = URL(string: "https://example.com/?q=';alert(1)//")!
+        let quoteHTML = DinoOfflinePage.html(for: quoteEvil)
+        XCTAssertTrue(quoteHTML.contains("var target = \"https://example.com/"))
+
+        XCTAssertTrue(KeychainVault.matchesHost("example.com", targetHost: "example.com"))
+        XCTAssertTrue(KeychainVault.matchesHost("example.com", targetHost: "app.example.com"))
+        XCTAssertFalse(KeychainVault.matchesHost("user.github.io", targetHost: "github.io"))
+        XCTAssertFalse(KeychainVault.matchesHost("evil-example.com", targetHost: "example.com"))
+    }
 }

@@ -486,9 +486,12 @@ private nonisolated enum Swap {
         else {
             throw Refused.missingChecksum
         }
-        if let pinnedKey = Updater.pinnedPublicKeyBase64,
-           !Updater.verifyFeedSignature(release, publicKeyBase64: pinnedKey) {
-            throw Refused.signatureInvalid("Feed Ed25519 signature verification failed")
+        if let pinnedKey = Updater.pinnedPublicKeyBase64 {
+            guard Updater.verifyFeedSignature(release, publicKeyBase64: pinnedKey) else {
+                throw Refused.signatureInvalid("Feed Ed25519 signature verification failed")
+            }
+        } else if release.ed25519Signature != nil {
+            throw Refused.signatureInvalid("Release feed carries an Ed25519 signature but no pinned public key is configured")
         }
 
         let files = FileManager.default

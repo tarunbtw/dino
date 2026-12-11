@@ -105,13 +105,14 @@ extension Tab {
     func ensureConfiguration(for targetURL: URL) {
         guard (targetURL.scheme == ExtensionManager.scheme || targetURL.scheme == "webkit-extension"),
               let host = targetURL.host,
-              let targetConfig = ExtensionManager.shared.contexts[host]?.webViewConfiguration,
-              webView.configuration !== targetConfig else {
+              activeExtensionHost != host,
+              let targetConfig = ExtensionManager.shared.contexts[host]?.webViewConfiguration else {
             return
         }
 
         observers.forEach { $0.invalidate() }
         observers.removeAll()
+        webView.stopLoading()
         detachContentHandlers(from: webView.configuration.userContentController)
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -127,11 +128,14 @@ extension Tab {
         newWebView.allowsMagnification = false
         newWebView.setMagnification(1.0, centeredAt: .zero)
         newWebView.pageZoom = 1.0
-        newWebView.isInspectable = true
+        if #available(macOS 13.3, *) {
+            newWebView.isInspectable = true
+        }
         newWebView.tab = self
         newWebView.navigationDelegate = self
         newWebView.uiDelegate = self
         attachContentHandlers(to: newUCC)
+        self.activeExtensionHost = host
         objectWillChange.send()
         self.webView = newWebView
         setupObservers()

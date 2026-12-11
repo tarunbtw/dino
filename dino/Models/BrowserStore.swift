@@ -465,7 +465,7 @@ final class BrowserStore: ObservableObject {
             let targetURL = action.request.url
             let isIncog = (tab?.wantsNextNewTabIncognito == true) || (tab?.isIncognito ?? false)
             tab?.wantsNextNewTabIncognito = false
-            let newCreated = self.newTab(url: targetURL, configuration: config, isIncognito: isIncog, select: true)
+            let newCreated = self.newTab(url: targetURL, configuration: config, exactConfiguration: true, isIncognito: isIncog, select: true)
             if tab?.wantsNextNewTabInSplit == true {
                 tab?.wantsNextNewTabInSplit = false
                 if let tab = tab {
@@ -529,6 +529,7 @@ final class BrowserStore: ObservableObject {
     func newTab(
         url: URL? = nil,
         configuration: WKWebViewConfiguration? = nil,
+        exactConfiguration: Bool = false,
         isIncognito: Bool = false,
         isGhost: Bool = false,
         select: Bool = true,
@@ -558,7 +559,7 @@ final class BrowserStore: ObservableObject {
             }
         }
 
-        let tab = Tab(initialURL: url, configuration: configuration, isIncognito: isIncognito, isGhost: isGhost, lazy: lazy)
+        let tab = Tab(initialURL: url, configuration: configuration, exactConfiguration: exactConfiguration, isIncognito: isIncognito, isGhost: isGhost, lazy: lazy)
         tab.spaceId = spaceId ?? activeSpaceId
         attachTab(tab, select: select, append: true)
         return tab

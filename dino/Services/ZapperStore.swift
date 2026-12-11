@@ -17,6 +17,7 @@ final class ZapperStore: ObservableObject {
     @Published private(set) var zappedByHost: [String: [String]] = [:]
 
     private let fileURL: URL
+    private let ioQueue = DispatchQueue(label: "dino.zapper.io", qos: .utility)
 
     private init() {
         self.fileURL = FileManager.dinoApplicationSupportDirectory.appendingPathComponent("zapped_elements.json")
@@ -33,10 +34,14 @@ final class ZapperStore: ObservableObject {
         self.zappedByHost = decoded
     }
 
-    /// Saves rules to disk atomically
+    /// Saves rules to disk atomically off the main actor.
     private func save() {
-        guard let data = try? JSONEncoder().encode(zappedByHost) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        let snapshot = zappedByHost
+        let url = fileURL
+        ioQueue.async {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
     }
 
     /// Records a newly zapped selector for a specific domain host

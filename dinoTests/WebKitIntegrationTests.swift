@@ -269,4 +269,35 @@ final class WebKitIntegrationTests: XCTestCase {
         let afterClear = try await ExtensionShims.answer(["api": "storage.session.get", "args": []], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
         XCTAssertEqual((afterClear?["value"] as? [String: Any])?.count, 1)
     }
+
+    func testTabExactConfigurationAndActionQueueMutualExclusion() async {
+        let customConfig = WKWebViewConfiguration()
+        let popupTab = Tab(initialURL: nil, configuration: customConfig, exactConfiguration: true)
+        XCTAssertTrue(popupTab.webView.configuration.userContentController === customConfig.userContentController)
+        popupTab.cleanup()
+
+        let queue = TabActionQueue()
+        let firstAcquired = await queue.acquire()
+        XCTAssertTrue(firstAcquired)
+
+        let waiterTask = Task { await queue.acquire() }
+        try? await Task.sleep(nanoseconds: 25_000_000)
+        await queue.cancelAll()
+        let waiterAcquired = await waiterTask.value
+        XCTAssertFalse(waiterAcquired)
+
+        // Mutex must remain held until the first holder releases.
+        var thirdAcquired = false
+        let thirdTask = Task {
+            let ok = await queue.acquire()
+            thirdAcquired = ok
+            if ok { await queue.release() }
+        }
+        try? await Task.sleep(nanoseconds: 25_000_000)
+        XCTAssertFalse(thirdAcquired)
+
+        await queue.release()
+        await thirdTask.value
+        XCTAssertTrue(thirdAcquired)
+    }
 }

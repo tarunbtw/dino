@@ -55,6 +55,7 @@ extension Tab: WKNavigationDelegate {
                     return
                 }
                 if allowNextFileNavigation {
+                    allowNextFileNavigation = false
                     decisionHandler(.allow, preferences)
                     return
                 }
@@ -205,6 +206,9 @@ extension Tab: WKNavigationDelegate {
         if webView.magnification != 1.0 {
             webView.setMagnification(1.0, centeredAt: .zero)
         }
+        if navigation === self.offlineNavigation {
+            self.offlineNavigation = nil
+        }
         if let currentURL = webView.url, !self.isShowingOfflinePage {
             fetchFavicon(for: currentURL)
 
@@ -240,6 +244,10 @@ extension Tab: WKNavigationDelegate {
                       let hrefString = result as? String,
                       !hrefString.isEmpty,
                       let iconURL = URL(string: hrefString),
+                      let scheme = iconURL.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https",
+                      let iconHost = iconURL.host,
+                      !iconHost.isLocalOrPrivateHost,
                       let host = currentURL.host else { return }
                 Task { @MainActor [weak self] in
                     guard let self = self else { return }
@@ -270,7 +278,9 @@ extension Tab: WKNavigationDelegate {
         self.currentNavigation = navigation
         self.lastNavigationStartTime = Date()
         self.lastNavigationError = nil
-        self.isShowingOfflinePage = false
+        if navigation !== self.offlineNavigation {
+            self.isShowingOfflinePage = false
+        }
         self.isPlayingAudio = false
         self.isAudioPausedByPlayer = false
 
@@ -325,7 +335,7 @@ extension Tab: WKNavigationDelegate {
             self.title = "uh oh! your internets broken"
             let targetURL = self.url ?? URL(string: "about:blank")!
             let offlineHTML = DinoOfflinePage.html(for: targetURL, error: error)
-            self.webView.loadHTMLString(offlineHTML, baseURL: targetURL)
+            self.offlineNavigation = self.webView.loadHTMLString(offlineHTML, baseURL: targetURL)
             return
         }
 
@@ -363,7 +373,7 @@ extension Tab: WKNavigationDelegate {
             self.title = "uh oh! your internets broken"
             let targetURL = self.url ?? URL(string: "about:blank")!
             let offlineHTML = DinoOfflinePage.html(for: targetURL, error: error)
-            self.webView.loadHTMLString(offlineHTML, baseURL: targetURL)
+            self.offlineNavigation = self.webView.loadHTMLString(offlineHTML, baseURL: targetURL)
             return
         }
 
