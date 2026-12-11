@@ -11,10 +11,15 @@ import Foundation
 
 enum DinoDOMSanitizer {
     private static let highStakesKeywords: Set<String> = [
-        "pay", "buy", "purchase", "checkout", "subscribe", "order",
-        "confirm payment", "place order", "send money", "transfer",
+        "pay", "buy", "purchase", "checkout", "subscribe", "place order",
+        "confirm payment", "submit order", "send money", "wire transfer", "transfer funds",
         "delete account", "remove account", "reset password", "wipe data"
     ]
+
+    private static let highStakesRegexes: [NSRegularExpression] = highStakesKeywords.compactMap { kw in
+        let escaped = NSRegularExpression.escapedPattern(for: kw)
+        return try? NSRegularExpression(pattern: "\\b\(escaped)\\b", options: .caseInsensitive)
+    }
 
     /// Sanitizes raw page text or interactive DOM elements to eliminate PII and secrets before sending to LLM.
     static func sanitize(text: String) -> String {
@@ -77,8 +82,10 @@ enum DinoDOMSanitizer {
     /// Evaluates whether an element action requires mandatory Human-In-The-Loop approval.
     static func isHighStakesAction(elementText: String, role: String? = nil) -> Bool {
         let lower = elementText.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        for keyword in highStakesKeywords {
-            if lower.contains(keyword) {
+        guard !lower.isEmpty else { return false }
+        let range = NSRange(lower.startIndex..<lower.endIndex, in: lower)
+        for regex in highStakesRegexes {
+            if regex.firstMatch(in: lower, range: range) != nil {
                 return true
             }
         }

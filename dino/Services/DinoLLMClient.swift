@@ -10,8 +10,15 @@
 import Foundation
 
 struct AgentToolCall: Equatable {
+    let id: String
     let name: String
     let arguments: [String: Any]
+
+    init(id: String = UUID().uuidString, name: String, arguments: [String: Any]) {
+        self.id = id
+        self.name = name
+        self.arguments = arguments
+    }
 
     static func == (lhs: AgentToolCall, rhs: AgentToolCall) -> Bool {
         lhs.name == rhs.name && (lhs.arguments as NSDictionary).isEqual(to: rhs.arguments)
@@ -127,6 +134,39 @@ final class DinoLLMClient {
                 ],
                 "required": ["summary"]
             ]
+        ],
+        [
+            "name": "press_key",
+            "description": "Press a keyboard key or shortcut chord (e.g. 'Enter', 'Escape', 'Tab', 'ArrowDown', 'Meta+A').",
+            "parameters": [
+                "type": "object",
+                "properties": [
+                    "key": ["type": "string", "description": "Key name or modifier chord to press."]
+                ],
+                "required": ["key"]
+            ]
+        ],
+        [
+            "name": "hover",
+            "description": "Hover over an interactable element identified by its ref ID to reveal dropdown menus or tooltips.",
+            "parameters": [
+                "type": "object",
+                "properties": [
+                    "ref": ["type": "string", "description": "The reference ID of the element to hover over."]
+                ],
+                "required": ["ref"]
+            ]
+        ],
+        [
+            "name": "wait",
+            "description": "Pause execution briefly while async page transitions or network content finishes loading.",
+            "parameters": [
+                "type": "object",
+                "properties": [
+                    "seconds": ["type": "number", "description": "Seconds to wait (capped at 10)."]
+                ],
+                "required": ["seconds"]
+            ]
         ]
     ]
 
@@ -191,31 +231,44 @@ final class DinoLLMClient {
     private func callGemini(key: String, model: String, goal: String, history: [[String: Any]], currentDOM: String, activeURL: URL?, pageTitle: String) async throws -> AgentStepResponse {
         let cleanModel = model.hasPrefix("models/") ? String(model.dropFirst(7)) : model
         let targetModel = (cleanModel.isEmpty || cleanModel == "gemini-1.5-pro") ? "gemini-2.5-flash" : cleanModel
-        let endpoint = "https://generativelanguage.googleapis.com/v1beta/models/\(targetModel):generateContent?key=\(key)"
+        let endpoint = "https://generativelanguage.googleapis.com/v1beta/models/\(targetModel):generateContent"
         guard let url = URL(string: endpoint) else { throw DinoLLMError.networkError("Invalid Gemini endpoint") }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
 
         let framedDOM = DinoDOMSanitizer.frameUntrustedContent(domTree: currentDOM, url: activeURL, title: pageTitle)
         let systemPrompt = DinoAgentHarness.systemPrompt
 
         var contents: [[String: Any]] = []
-        var mergedTurns: [(role: String, text: String)] = []
+        var mergedTurns: [(role: String, part: [String: Any])] = []
 
         if history.isEmpty {
-            mergedTurns.append(("user", "User Goal:\n\(goal)\n\nCurrent Page State:\n\(framedDOM)"))
+            mergedTurns.append(("user", ["text": "User Goal:\n\(goal)\n\nCurrent Page State:\n\(framedDOM)"]))
         } else {
-            mergedTurns.append(("user", "User Goal:\n\(goal)"))
-            for item in history.suffix(6) {
-                let role = (item["role"] as? String) == "assistant" ? "model" : "user"
-                let text = (item["text"] as? String) ?? ""
-                if !text.isEmpty {
-                    mergedTurns.append((role, text))
+            mergedTurns.append(("user", ["text": "User Goal:\n\(goal)"]))
+            for item in history.suffix(8) {
+                let role = (item["role"] as? String) ?? ""
+                if let toolName = item["toolName"] as? String,
+                   let toolArgs = item["toolArgs"] as? [String: Any] {
+                    if let thoughtText = item["thought"] as? String, !thoughtText.isEmpty {
+                        mergedTurns.append(("model", ["text": thoughtText]))
+                    }
+                    mergedTurns.append(("model", ["functionCall": ["name": toolName, "args": toolArgs]]))
+                } else if let toolName = item["toolResultName"] as? String,
+                          let resultText = item["content"] as? String {
+                    mergedTurns.append(("user", ["functionResponse": ["name": toolName, "response": ["result": resultText]]]))
+                } else {
+                    let mappedRole = (role == "assistant" || role == "model") ? "model" : "user"
+                    let text = (item["text"] as? String) ?? ""
+                    if !text.isEmpty {
+                        mergedTurns.append((mappedRole, ["text": text]))
+                    }
                 }
             }
-            mergedTurns.append(("user", "Current Page State:\n\(framedDOM)\n\nProvide the next action or complete."))
+            mergedTurns.append(("user", ["text": "Current Page State:\n\(framedDOM)\n\nProvide the next action or complete."]))
         }
 
         // Strictly enforce Gemini's alternating user/model requirement by merging consecutive turns
@@ -223,13 +276,13 @@ final class DinoLLMClient {
             if let last = contents.last, (last["role"] as? String) == turn.role {
                 var updated = last
                 var parts = (updated["parts"] as? [[String: Any]]) ?? []
-                parts.append(["text": turn.text])
+                parts.append(turn.part)
                 updated["parts"] = parts
                 contents[contents.count - 1] = updated
             } else {
                 contents.append([
                     "role": turn.role,
-                    "parts": [["text": turn.text]]
+                    "parts": [turn.part]
                 ])
             }
         }
@@ -315,15 +368,43 @@ final class DinoLLMClient {
         let systemPrompt = DinoAgentHarness.systemPrompt
 
         var messages: [[String: Any]] = []
-        messages.append([
-            "role": "user",
-            "content": "User Goal: \(goal)\n\nCurrent Page State:\n\(framedDOM)"
-        ])
-
-        for item in history.suffix(6) {
-            if let role = item["role"] as? String, let text = item["text"] as? String {
-                messages.append(["role": role, "content": text])
+        if history.isEmpty {
+            messages.append([
+                "role": "user",
+                "content": "User Goal: \(goal)\n\nCurrent Page State:\n\(framedDOM)"
+            ])
+        } else {
+            messages.append(["role": "user", "content": "User Goal: \(goal)"])
+            for item in history.suffix(8) {
+                if let toolName = item["toolName"] as? String,
+                   let toolArgs = item["toolArgs"] as? [String: Any],
+                   let toolId = item["toolId"] as? String {
+                    var blocks: [[String: Any]] = []
+                    if let thoughtText = item["thought"] as? String, !thoughtText.isEmpty {
+                        blocks.append(["type": "text", "text": thoughtText])
+                    }
+                    blocks.append(["type": "tool_use", "id": toolId, "name": toolName, "input": toolArgs])
+                    messages.append(["role": "assistant", "content": blocks])
+                } else if let toolId = item["toolUseId"] as? String,
+                          let resultText = item["content"] as? String {
+                    let block: [String: Any] = [
+                        "type": "tool_result",
+                        "tool_use_id": toolId,
+                        "content": resultText,
+                        "is_error": (item["isError"] as? Bool) ?? false
+                    ]
+                    if let last = messages.last, (last["role"] as? String) == "user",
+                       var existingBlocks = last["content"] as? [[String: Any]] {
+                        existingBlocks.append(block)
+                        messages[messages.count - 1]["content"] = existingBlocks
+                    } else {
+                        messages.append(["role": "user", "content": [block]])
+                    }
+                } else if let role = item["role"] as? String, let text = item["text"] as? String, !text.isEmpty {
+                    messages.append(["role": role, "content": text])
+                }
             }
+            messages.append(["role": "user", "content": "Current Page State:\n\(framedDOM)\n\nProvide the next action or complete."])
         }
 
         let claudeTools = Self.browserTools.map { tool -> [String: Any] in
@@ -364,8 +445,9 @@ final class DinoLLMClient {
                 if type == "text", let text = item["text"] as? String {
                     thought += text
                 } else if type == "tool_use", let name = item["name"] as? String {
+                    let callId = (item["id"] as? String) ?? UUID().uuidString
                     let input = (item["input"] as? [String: Any]) ?? [:]
-                    toolCall = AgentToolCall(name: name, arguments: input)
+                    toolCall = AgentToolCall(id: callId, name: name, arguments: input)
                 }
             }
         }
@@ -392,14 +474,40 @@ final class DinoLLMClient {
         let systemPrompt = DinoAgentHarness.systemPrompt
 
         var messages: [[String: Any]] = [
-            ["role": "system", "content": systemPrompt],
-            ["role": "user", "content": "Goal: \(goal)\n\nPage State:\n\(framedDOM)"]
+            ["role": "system", "content": systemPrompt]
         ]
 
-        for item in history.suffix(6) {
-            if let role = item["role"] as? String, let text = item["text"] as? String {
-                messages.append(["role": role, "content": text])
+        if history.isEmpty {
+            messages.append(["role": "user", "content": "Goal: \(goal)\n\nPage State:\n\(framedDOM)"])
+        } else {
+            messages.append(["role": "user", "content": "Goal: \(goal)"])
+            for item in history.suffix(8) {
+                if let toolName = item["toolName"] as? String,
+                   let toolArgs = item["toolArgs"] as? [String: Any],
+                   let toolId = item["toolId"] as? String {
+                    let argsData = (try? JSONSerialization.data(withJSONObject: toolArgs)) ?? Data("{}".utf8)
+                    let argsJSON = String(data: argsData, encoding: .utf8) ?? "{}"
+                    messages.append([
+                        "role": "assistant",
+                        "content": (item["thought"] as? String) ?? "",
+                        "tool_calls": [[
+                            "id": toolId,
+                            "type": "function",
+                            "function": ["name": toolName, "arguments": argsJSON]
+                        ]]
+                    ])
+                } else if let toolId = item["toolUseId"] as? String,
+                          let resultText = item["content"] as? String {
+                    messages.append([
+                        "role": "tool",
+                        "tool_call_id": toolId,
+                        "content": resultText
+                    ])
+                } else if let role = item["role"] as? String, let text = item["text"] as? String, !text.isEmpty {
+                    messages.append(["role": role, "content": text])
+                }
             }
+            messages.append(["role": "user", "content": "Page State:\n\(framedDOM)"])
         }
 
         let openAITools = Self.browserTools.map { tool -> [String: Any] in
@@ -445,11 +553,19 @@ final class DinoLLMClient {
 
         if let toolCalls = message["tool_calls"] as? [[String: Any]], let firstCall = toolCalls.first,
            let function = firstCall["function"] as? [String: Any],
-           let name = function["name"] as? String,
-           let argStr = function["arguments"] as? String,
-           let argData = argStr.data(using: .utf8),
-           let args = try? JSONSerialization.jsonObject(with: argData) as? [String: Any] {
-            toolCall = AgentToolCall(name: name, arguments: args)
+           let name = function["name"] as? String {
+            let callId = (firstCall["id"] as? String) ?? UUID().uuidString
+            var args: [String: Any] = [:]
+            if let directDict = function["arguments"] as? [String: Any] {
+                args = directDict
+            } else if let argStr = function["arguments"] as? String {
+                let trimmed = argStr.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let argData = trimmed.data(using: .utf8),
+                   let parsed = try? JSONSerialization.jsonObject(with: argData) as? [String: Any] {
+                    args = parsed
+                }
+            }
+            toolCall = AgentToolCall(id: callId, name: name, arguments: args)
         }
 
         return AgentStepResponse(thought: thought.trimmingCharacters(in: .whitespacesAndNewlines), toolCall: toolCall)

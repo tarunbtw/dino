@@ -9,15 +9,30 @@ import Darwin
 
 /// Transport-agnostic client connection wrapping either NWConnection (TCP loopback) or a POSIX fd (AF_UNIX IPC).
 nonisolated final class DinoConnection: @unchecked Sendable {
+    private static let sharedPosixWriteQueue = DispatchQueue(label: "dino.ipc.fdwrite", qos: .userInitiated)
+
     private enum Kind {
         case network(NWConnection)
-        case posix(fd: Int32, queue: DispatchQueue)
+        case posix(fd: Int32)
     }
 
     private let kind: Kind
     private let lock = NSLock()
     private var isClosed = false
-    private var closeHandler: (@Sendable () -> Void)?
+    private var _suppressBody = false
+    private var closeHandlers: [@Sendable () -> Void] = []
+
+    var suppressBody: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _suppressBody
+    }
+
+    func setSuppressBody(_ suppress: Bool) {
+        lock.lock()
+        _suppressBody = suppress
+        lock.unlock()
+    }
 
     init(nwConnection: NWConnection) {
         self.kind = .network(nwConnection)
@@ -30,8 +45,8 @@ nonisolated final class DinoConnection: @unchecked Sendable {
         }
     }
 
-    init(unixFd: Int32, queue: DispatchQueue = DispatchQueue(label: "dino.ipc.fdwrite", qos: .userInitiated)) {
-        self.kind = .posix(fd: unixFd, queue: queue)
+    init(unixFd: Int32) {
+        self.kind = .posix(fd: unixFd)
     }
 
     var nwConnection: NWConnection? {
@@ -53,7 +68,9 @@ nonisolated final class DinoConnection: @unchecked Sendable {
     func setOnClose(_ handler: @escaping @Sendable () -> Void) {
         lock.lock()
         let alreadyClosed = isClosed
-        self.closeHandler = handler
+        if !alreadyClosed {
+            closeHandlers.append(handler)
+        }
         lock.unlock()
         if alreadyClosed {
             handler()
@@ -67,10 +84,10 @@ nonisolated final class DinoConnection: @unchecked Sendable {
             return
         }
         isClosed = true
-        let handler = closeHandler
-        closeHandler = nil
+        let handlers = closeHandlers
+        closeHandlers.removeAll()
         lock.unlock()
-        handler?()
+        for handler in handlers { handler() }
     }
 
     func send(_ data: Data, closeAfter: Bool = false, completion: (@Sendable (Bool) -> Void)? = nil) {
@@ -85,8 +102,8 @@ nonisolated final class DinoConnection: @unchecked Sendable {
                 completion?(ok)
             })
 
-        case .posix(let fd, let queue):
-            queue.async { [weak self] in
+        case .posix(let fd):
+            Self.sharedPosixWriteQueue.async { [weak self] in
                 guard let self = self else {
                     completion?(false)
                     return
@@ -115,23 +132,24 @@ nonisolated final class DinoConnection: @unchecked Sendable {
             return
         }
         isClosed = true
-        let handler = closeHandler
-        closeHandler = nil
+        let handlers = closeHandlers
+        closeHandlers.removeAll()
         lock.unlock()
 
         switch kind {
         case .network(let conn):
             conn.cancel()
-        case .posix(let fd, _):
+        case .posix(let fd):
             Darwin.close(fd)
         }
-        handler?()
+        for handler in handlers { handler() }
     }
 
     private static func writeAll(_ data: Data, to fd: Int32) -> Bool {
         return data.withUnsafeBytes { ptr -> Bool in
             guard let base = ptr.baseAddress else { return true }
             var written = 0
+            let deadline = Date().addingTimeInterval(15.0)
             while written < data.count {
                 let n = Darwin.write(fd, base + written, data.count - written)
                 if n > 0 {
@@ -139,7 +157,17 @@ nonisolated final class DinoConnection: @unchecked Sendable {
                 } else if n < 0 {
                     if errno == EINTR { continue }
                     if errno == EAGAIN || errno == EWOULDBLOCK {
-                        usleep(1000)
+                        let remainingMs = Int32(max(1, Int(deadline.timeIntervalSinceNow * 1000.0)))
+                        guard deadline.timeIntervalSinceNow > 0 else { return false }
+                        var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                        let pollRes = Darwin.poll(&pfd, 1, remainingMs)
+                        if pollRes <= 0 {
+                            if pollRes < 0 && errno == EINTR { continue }
+                            return false
+                        }
+                        if (pfd.revents & Int16(POLLERR | POLLHUP | POLLNVAL)) != 0 {
+                            return false
+                        }
                         continue
                     }
                     return false
@@ -170,12 +198,15 @@ nonisolated enum HTTPRequestParser {
         case emptyRequest
         case malformedRequestLine
         case invalidContentLength
+        case duplicateContentLength
+        case chunkedUnsupported
         case payloadTooLarge
         case invalidHost(String)
 
         var httpStatus: String {
             switch self {
             case .payloadTooLarge: return "413 Payload Too Large"
+            case .chunkedUnsupported: return "501 Not Implemented"
             default: return "400 Bad Request"
             }
         }
@@ -192,10 +223,18 @@ nonisolated enum HTTPRequestParser {
                 return "{\"error\":\"Malformed HTTP request line\",\"code\":\"MALFORMED_REQUEST_LINE\",\"success\":false}"
             case .invalidContentLength:
                 return "{\"error\":\"Invalid Content-Length header\",\"code\":\"INVALID_CONTENT_LENGTH\",\"success\":false}"
+            case .duplicateContentLength:
+                return "{\"error\":\"Conflicting or duplicate Content-Length header\",\"code\":\"DUPLICATE_CONTENT_LENGTH\",\"success\":false}"
+            case .chunkedUnsupported:
+                return "{\"error\":\"Chunked Transfer-Encoding is not implemented\",\"code\":\"CHUNKED_NOT_SUPPORTED\",\"success\":false}"
             case .payloadTooLarge:
                 return "{\"error\":\"Request payload exceeds 16 MB limit\",\"code\":\"PAYLOAD_TOO_LARGE\",\"success\":false}"
             case .invalidHost(let host):
-                return "{\"error\":\"Invalid Host header: '\(host)'\",\"code\":\"INVALID_HOST\",\"success\":false}"
+                let obj: [String: Any] = ["error": "Invalid Host header: '\(host)'", "code": "INVALID_HOST", "success": false]
+                if let d = try? JSONSerialization.data(withJSONObject: obj), let s = String(data: d, encoding: .utf8) {
+                    return s
+                }
+                return "{\"error\":\"Invalid Host header\",\"code\":\"INVALID_HOST\",\"success\":false}"
             }
         }
     }
@@ -206,7 +245,7 @@ nonisolated enum HTTPRequestParser {
         }
 
         let headerData = data.subdata(in: 0..<headerEndRange.lowerBound)
-        let bodyData = headerEndRange.upperBound < data.count ? data.subdata(in: headerEndRange.upperBound..<data.count) : nil
+        let rawBodyData = headerEndRange.upperBound < data.count ? data.subdata(in: headerEndRange.upperBound..<data.count) : nil
 
         guard let headerString = String(data: headerData, encoding: .utf8) else {
             return .failure(.invalidUTF8Headers)
@@ -228,21 +267,38 @@ nonisolated enum HTTPRequestParser {
         let queryString = fullPath.contains("?") ? String(fullPath.split(separator: "?", maxSplits: 1).last ?? "") : ""
 
         var headers: [String: String] = [:]
+        var seenContentLength = false
         for line in lines.dropFirst() {
             if line.isEmpty { break }
             if let colonIdx = line.firstIndex(of: ":") {
                 let key = line[..<colonIdx].trimmingCharacters(in: .whitespaces).lowercased()
                 let val = line[line.index(after: colonIdx)...].trimmingCharacters(in: .whitespaces)
+                if key == "content-length" {
+                    if seenContentLength {
+                        return .failure(.duplicateContentLength)
+                    }
+                    seenContentLength = true
+                }
                 headers[key] = val
             }
         }
 
+        if let te = headers["transfer-encoding"]?.lowercased(), te.contains("chunked") {
+            return .failure(.chunkedUnsupported)
+        }
+
+        var bodyData = rawBodyData
         if let clRaw = headers["content-length"] {
             guard let cl = Int(clRaw), cl >= 0 else {
                 return .failure(.invalidContentLength)
             }
             if cl > maxBodyBytes {
                 return .failure(.payloadTooLarge)
+            }
+            if cl == 0 {
+                bodyData = nil
+            } else if let rawBody = rawBodyData, rawBody.count > cl {
+                bodyData = rawBody.prefix(cl)
             }
         }
 
@@ -279,12 +335,14 @@ extension DinoAgentServer {
 
         nwConnection.start(queue: serverQueue)
         let wrapped = DinoConnection(nwConnection: nwConnection)
+        registerConnection(wrapped)
         self.receiveRequest(nwConnection: nwConnection, wrapped: wrapped, accumulatedData: Data())
     }
 
     /// Processes a complete HTTP request received directly over AF_UNIX IPC without a loopback TCP proxy hop.
     nonisolated func handleUnixSocketRequest(data: Data, clientFd: Int32) {
         let connection = DinoConnection(unixFd: clientFd)
+        registerConnection(connection)
         processRequest(data: data, connection: connection)
     }
 
@@ -320,10 +378,20 @@ extension DinoAgentServer {
                 let bodyCount = current.count - headerEndRange.upperBound
 
                 var expectedContentLength = 0
+                var seenContentLength = false
                 if let headerStr = String(data: headerData, encoding: .utf8) {
                     for line in headerStr.components(separatedBy: "\r\n") {
                         let lower = line.lowercased()
+                        if lower.hasPrefix("transfer-encoding:") && lower.contains("chunked") {
+                            self.sendResponse(connection: wrapped, status: "501 Not Implemented", body: HTTPRequestParser.ParseError.chunkedUnsupported.errorJSON)
+                            return
+                        }
                         if lower.hasPrefix("content-length:") {
+                            if seenContentLength {
+                                self.sendResponse(connection: wrapped, status: "400 Bad Request", body: HTTPRequestParser.ParseError.duplicateContentLength.errorJSON)
+                                return
+                            }
+                            seenContentLength = true
                             let valStr = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
                             guard let parsed = Int(valStr), parsed >= 0 else {
                                 self.sendResponse(connection: wrapped, status: "400 Bad Request", body: HTTPRequestParser.ParseError.invalidContentLength.errorJSON)
@@ -334,7 +402,6 @@ extension DinoAgentServer {
                                 return
                             }
                             expectedContentLength = parsed
-                            break
                         }
                     }
                 }
@@ -356,6 +423,9 @@ extension DinoAgentServer {
         case .failure(let err):
             sendResponse(connection: connection, status: err.httpStatus, body: err.errorJSON)
         case .success(let req):
+            if req.method == "HEAD" {
+                connection.setSuppressBody(true)
+            }
             Task { @MainActor in
                 self.requestCount += 1
                 await self.routeRequest(
@@ -402,7 +472,9 @@ extension DinoAgentServer {
         \r\n
         """
         var responseData = Data(headers.utf8)
-        responseData.append(data)
+        if !connection.suppressBody {
+            responseData.append(data)
+        }
 
         connection.send(responseData, closeAfter: true)
     }

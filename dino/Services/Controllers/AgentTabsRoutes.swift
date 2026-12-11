@@ -17,33 +17,67 @@ extension DinoAgentServer {
         let isTabPrefix = segments.first == "tabs" || segments.first == "tab"
 
         func extractTargetTabId(json: [String: Any]?) -> String? {
+            var pathTabId: String? = nil
             if isTabPrefix && segments.count >= 2 {
                 let seg1 = segments[1]
                 let reserved: Set<String> = ["new", "switch", "close", "tier", "split", "promote", "pip", "kill", "reap"]
                 if !reserved.contains(seg1.lowercased()) {
-                    return seg1
+                    pathTabId = seg1
                 }
             }
-            if let json = json {
-                if let s = json["id"] as? String, !s.isEmpty { return s }
-                if let n = json["id"] as? Int { return String(n) }
-                if let s = json["tabId"] as? String, !s.isEmpty { return s }
-                if let n = json["tabId"] as? Int { return String(n) }
-                if let s = json["tab"] as? String, !s.isEmpty { return s }
-                if let n = json["tab"] as? Int { return String(n) }
-                if let s = json["index"] as? String, !s.isEmpty { return s }
-                if let n = json["index"] as? Int { return String(n) }
-            }
-            if let qi = queryItem {
-                if let s = qi("id"), !s.isEmpty { return s }
-                if let s = qi("tabId"), !s.isEmpty { return s }
-                if let s = qi("tab"), !s.isEmpty { return s }
-                if let s = qi("index"), !s.isEmpty { return s }
-            }
-            return nil
+            return extractTabId(queryItem: { queryItem?($0) }, bodyJSON: json, pathTabId: pathTabId)
         }
 
         switch (method, cleanPath) {
+        case ("GET", "/windows"):
+            let coordinator = AppWindowCoordinator.shared
+            let activeId = coordinator.activeWindowId
+            let list: [[String: Any]] = coordinator.allStores.map { winStore in
+                [
+                    "windowId": winStore.windowId.uuidString,
+                    "active": winStore.windowId == activeId,
+                    "tabCount": winStore.tabs.count,
+                    "activeTabId": winStore.activeTabId?.uuidString ?? "",
+                    "activeURL": (winStore.activeTab?.webView.url?.absoluteString ?? winStore.activeTab?.url?.absoluteString) ?? ""
+                ]
+            }
+            sendJSON(connection: connection, object: [
+                "success": true,
+                "windows": list,
+                "count": list.count,
+                "activeWindowId": activeId?.uuidString ?? ""
+            ], origin: origin)
+            return true
+
+        case ("POST", "/windows/new"):
+            let newId = AppWindowCoordinator.shared.requestNewWindow()
+            sendJSON(connection: connection, object: [
+                "success": true,
+                "windowId": newId.uuidString
+            ], origin: origin)
+            return true
+
+        case ("POST", "/windows/focus"):
+            let json = bodyData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            guard let idStr = (json?["windowId"] as? String) ?? queryItem?("windowId"),
+                  let uuid = UUID(uuidString: idStr),
+                  AppWindowCoordinator.shared.focusWindow(id: uuid) else {
+                sendError(connection: connection, status: "404 Not Found", code: "WINDOW_NOT_FOUND", message: "Window not found", origin: origin)
+                return true
+            }
+            sendJSON(connection: connection, object: ["success": true, "windowId": uuid.uuidString], origin: origin)
+            return true
+
+        case ("POST", "/windows/close"):
+            let json = bodyData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let uuid = ((json?["windowId"] as? String) ?? queryItem?("windowId")).flatMap(UUID.init(uuidString:)) ?? AppWindowCoordinator.shared.activeWindowId
+            guard let uuid, AppWindowCoordinator.shared.closeWindow(id: uuid) else {
+                sendError(connection: connection, status: "404 Not Found", code: "WINDOW_NOT_FOUND", message: "Window not found", origin: origin)
+                return true
+            }
+            sendJSON(connection: connection, object: ["success": true, "closedWindowId": uuid.uuidString], origin: origin)
+            return true
+
         case ("GET", "/tabs"), ("GET", "/tab"):
             let hotCount = store.tabs.filter { $0.tier == .hot }.count
             let warmCount = store.tabs.filter { $0.tier == .warm }.count
@@ -128,7 +162,7 @@ extension DinoAgentServer {
             }
             guard let targetId = extractTargetTabId(json: json),
                   let tab = self.resolveTab(id: targetId) else {
-                sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"Tab not found: \(extractTargetTabId(json: json) ?? "unknown")\",\"code\":\"TAB_NOT_FOUND\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "Tab not found: \(extractTargetTabId(json: json) ?? "unknown")", origin: origin)
                 return true
             }
             store.selectTab(id: tab.id)
@@ -147,7 +181,7 @@ extension DinoAgentServer {
                 targetTab = store.activeTab
             }
             guard let tab = targetTab else {
-                sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"Tab not found\",\"code\":\"TAB_NOT_FOUND\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "Tab not found", origin: origin)
                 return true
             }
             let closedId = tab.id.uuidString
@@ -164,12 +198,12 @@ extension DinoAgentServer {
             let targetTabId = extractTargetTabId(json: json)
             let targetTab = targetTabId.flatMap { self.resolveTab(id: $0) } ?? store.activeTab
             guard let tab = targetTab else {
-                sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"Tab not found: \(targetTabId ?? "unknown")\",\"code\":\"TAB_NOT_FOUND\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "Tab not found: \(targetTabId ?? "unknown")", origin: origin)
                 return true
             }
             guard let tierStr = (json?["tier"] as? String) ?? queryItem?("tier"),
                   let newTier = TabTier(rawValue: tierStr.lowercased()) else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing or invalid 'tier' (expected 'hot', 'warm', or 'cold')\",\"code\":\"INVALID_PAYLOAD\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PAYLOAD", message: "Missing or invalid 'tier' (expected 'hot', 'warm', or 'cold')", origin: origin)
                 return true
             }
             tab.tier = newTier
@@ -184,7 +218,7 @@ extension DinoAgentServer {
             let targetTabId = extractTargetTabId(json: json)
             let targetTab = targetTabId.flatMap { self.resolveTab(id: $0) } ?? store.ghostTabs.first
             guard let tab = targetTab else {
-                sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"No tab found to split: \(targetTabId ?? "unknown")\",\"code\":\"TAB_NOT_FOUND\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "No tab found to split: \(targetTabId ?? "unknown")", origin: origin)
                 return true
             }
             let ratio = (json?["ratio"] as? Double) ?? 0.5
@@ -205,7 +239,7 @@ extension DinoAgentServer {
             let targetTabId = extractTargetTabId(json: json)
             let targetTab = targetTabId.flatMap { self.resolveTab(id: $0) } ?? store.ghostTabs.first
             guard let tab = targetTab else {
-                sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"No ghost tab found to promote: \(targetTabId ?? "unknown")\",\"code\":\"TAB_NOT_FOUND\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "No ghost tab found to promote: \(targetTabId ?? "unknown")", origin: origin)
                 return true
             }
             store.promoteGhostTab(id: tab.id)
@@ -232,7 +266,7 @@ extension DinoAgentServer {
             let targetTabId = extractTargetTabId(json: json)
             let targetTab = targetTabId.flatMap { self.resolveTab(id: $0) } ?? store.ghostTabs.first ?? store.activeTab
             guard let tab = targetTab else {
-                sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"No tab found for PiP: \(targetTabId ?? "unknown")\",\"code\":\"TAB_NOT_FOUND\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "No tab found for PiP: \(targetTabId ?? "unknown")", origin: origin)
                 return true
             }
             if actionStr == "present" {
@@ -269,12 +303,12 @@ extension DinoAgentServer {
             guard let bodyData = bodyData,
                   let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any],
                   let id = json["id"] as? String, !id.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing extension 'id'\",\"code\":\"MISSING_ID\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_ID", message: "Missing extension 'id'", origin: origin)
                 return true
             }
             let mgr = ExtensionManager.shared
             guard let existing = mgr.installed.first(where: { $0.id == id }) else {
-                sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"Extension not found: \(id)\",\"code\":\"EXTENSION_NOT_FOUND\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "404 Not Found", code: "EXTENSION_NOT_FOUND", message: "Extension not found: \(id)", origin: origin)
                 return true
             }
             if let reqEnabled = json["enabled"] as? Bool {
@@ -294,7 +328,7 @@ extension DinoAgentServer {
                 let reserved: Set<String> = ["new", "switch", "close", "tier", "split", "promote", "pip", "kill", "reap"]
                 if !reserved.contains(targetId.lowercased()) {
                     guard let tab = self.resolveTab(id: targetId) else {
-                        sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"Tab not found: \(targetId)\",\"code\":\"TAB_NOT_FOUND\",\"success\":false}", origin: origin)
+                        sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "Tab not found: \(targetId)", origin: origin)
                         return true
                     }
                     if method == "GET" {
@@ -338,7 +372,7 @@ extension DinoAgentServer {
                 let targetId = segments[1]
                 let action = segments[2].lowercased()
                 guard let tab = self.resolveTab(id: targetId) else {
-                    sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"Tab not found: \(targetId)\",\"code\":\"TAB_NOT_FOUND\",\"success\":false}", origin: origin)
+                    sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "Tab not found: \(targetId)", origin: origin)
                     return true
                 }
                 if action == "close" && (method == "POST" || method == "DELETE") {
@@ -352,7 +386,7 @@ extension DinoAgentServer {
                         "tabCount": store.tabs.count
                     ], origin: origin)
                     return true
-                } else if (action == "switch" || action == "select") && (method == "POST" || method == "GET") {
+                } else if (action == "switch" || action == "select") && method == "POST" {
                     store.selectTab(id: tab.id)
                     sendJSON(connection: connection, object: [
                         "success": true,
@@ -368,7 +402,7 @@ extension DinoAgentServer {
                     }
                     guard let tierStr = (json?["tier"] as? String) ?? queryItem?("tier"),
                           let newTier = TabTier(rawValue: tierStr.lowercased()) else {
-                        sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing or invalid 'tier' (expected 'hot', 'warm', or 'cold')\",\"code\":\"INVALID_PAYLOAD\",\"success\":false}", origin: origin)
+                        sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PAYLOAD", message: "Missing or invalid 'tier' (expected 'hot', 'warm', or 'cold')", origin: origin)
                         return true
                     }
                     tab.tier = newTier

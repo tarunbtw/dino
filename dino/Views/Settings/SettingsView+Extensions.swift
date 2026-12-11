@@ -7,6 +7,7 @@
 
 import SwiftUI
 import AppKit
+import WebKit
 
 extension SettingsView {
     var extensionsSection: some View {
@@ -109,7 +110,20 @@ extension SettingsView {
 
                                 Spacer()
 
-                                if ext.optionsPath != nil {
+                                if extensionManager.hasRequestedHostPermissions(for: ext.id) {
+                                    let allSites = extensionManager.hasAllHostPermissions(for: ext.id)
+                                    Button(action: {
+                                        extensionManager.setAllHostPermissions(!allSites, for: ext.id)
+                                    }) {
+                                        Image(systemName: allSites ? "globe.badge.chevron.backward" : "globe")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(allSites ? Theme.accent : Theme.muted)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(allSites ? "Website Access: Allowed on all requested sites (click to revoke)" : "Website Access: Not granted (click to allow)")
+                                }
+
+                                if ext.optionsPath != nil || extensionManager.contexts[ext.id]?.optionsPageURL != nil {
                                     Button(action: {
                                         extensionManager.openOptionsPage(for: ext.id)
                                     }) {
@@ -188,7 +202,8 @@ extension SettingsView {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
 
-        if panel.runModal() == .OK, let folderURL = panel.url {
+        let handlePanel: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let folderURL = panel.url else { return }
             isInstallingExtension = true
             extensionErrorMessage = nil
             Task {
@@ -200,6 +215,11 @@ extension SettingsView {
                     isInstallingExtension = false
                 }
             }
+        }
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: window, completionHandler: handlePanel)
+        } else {
+            panel.begin(completionHandler: handlePanel)
         }
     }
 }

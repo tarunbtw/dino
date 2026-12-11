@@ -55,6 +55,7 @@ struct ExtensionsModalView: View {
                             .font(Theme.font(size: 16))
                             .foregroundStyle(Theme.ink)
                             .focused($isFieldFocused)
+                            .accessibilityIdentifier("dino.extensions.search")
                             .onSubmit { submit(items: items) }
                             .onExitCommand { dismiss() }
                             .onChange(of: text) {
@@ -244,7 +245,7 @@ struct ExtensionsModalView: View {
             if isHover { selectedIndex = index }
         }
         .contextMenu {
-            if ext.optionsPath != nil {
+            if ext.optionsPath != nil || manager.contexts[ext.id]?.optionsPageURL != nil {
                 Button("Options") {
                     dismiss()
                     manager.openOptionsPage(for: ext.id)

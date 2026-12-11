@@ -10,7 +10,7 @@ import Security
 import LocalAuthentication
 
 /// Represents a login credential stored securely in the native macOS Keychain.
-struct StoredCredential: Identifiable, Equatable, Hashable {
+nonisolated struct StoredCredential: Identifiable, Equatable, Hashable, Sendable {
     let host: String
     let user: String
     var lastUsed: Date?
@@ -19,7 +19,7 @@ struct StoredCredential: Identifiable, Equatable, Hashable {
 }
 
 /// Native macOS Keychain service for secure website password storage and Touch ID retrieval.
-final class KeychainVault {
+nonisolated final class KeychainVault: @unchecked Sendable {
     static let shared = KeychainVault()
     private static let serviceLabel = "Dino"
 

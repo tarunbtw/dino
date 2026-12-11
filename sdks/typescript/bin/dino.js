@@ -89,9 +89,14 @@ function resolveBinary(autoDownload = true) {
   }
 
   // 2. Check /Applications/Dino.app
-  const appPath = '/Applications/Dino.app/Contents/MacOS/dino';
-  if (fs.existsSync(appPath)) {
-    return appPath;
+  const appBins = [
+    '/Applications/Dino.app/Contents/MacOS/dino',
+    '/Applications/Dino.app/Contents/MacOS/Dino'
+  ];
+  for (const appPath of appBins) {
+    if (fs.existsSync(appPath)) {
+      return appPath;
+    }
   }
 
   // 3. Check ~/.dino/bin/dino

@@ -9,23 +9,36 @@ import AppKit
 import WebKit
 
 /// Adapter conforming to Apple's `WKWebExtensionWindow` protocol.
-/// Represents Dino's browser window to the WebKit extension runtime.
+/// Represents a live Dino browser window (multi-window aware) to the WebKit extension runtime.
 @MainActor
 final class ExtensionWindow: NSObject, WKWebExtensionWindow {
+    let windowId: UUID
     unowned let manager: ExtensionManager
+    weak var boundStore: BrowserStore?
+    weak var nsWindow: NSWindow?
 
-    init(manager: ExtensionManager) {
+    init(windowId: UUID = UUID(), manager: ExtensionManager, store: BrowserStore? = nil, nsWindow: NSWindow? = nil) {
+        self.windowId = windowId
         self.manager = manager
+        self.boundStore = store
+        self.nsWindow = nsWindow
         super.init()
     }
 
+    private var resolvedStore: BrowserStore? {
+        boundStore ?? manager.store
+    }
+
     func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
-        guard let store = manager.store else { return [] }
-        return store.tabs.map { manager.adapter(for: $0) }
+        guard let store = resolvedStore else { return [] }
+        return store.tabs.filter { !$0.isIncognito && !$0.isGhost }.compactMap { manager.adapter(for: $0) }
     }
 
     func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? {
-        guard let store = manager.store, let activeTab = store.activeTab else { return nil }
+        guard let store = resolvedStore,
+              let activeTab = store.activeTab,
+              !activeTab.isIncognito,
+              !activeTab.isGhost else { return nil }
         return manager.adapter(for: activeTab)
     }
 
@@ -34,7 +47,12 @@ final class ExtensionWindow: NSObject, WKWebExtensionWindow {
     }
 
     func windowState(for context: WKWebExtensionContext) -> WKWebExtension.WindowState {
-        .normal
+        if let nsWindow {
+            if nsWindow.styleMask.contains(.fullScreen) { return .fullscreen }
+            if nsWindow.isMiniaturized { return .minimized }
+            if nsWindow.isZoomed { return .maximized }
+        }
+        return .normal
     }
 
     func isPrivate(for context: WKWebExtensionContext) -> Bool {
@@ -42,6 +60,25 @@ final class ExtensionWindow: NSObject, WKWebExtensionWindow {
     }
 
     func isFocused(for context: WKWebExtensionContext) -> Bool {
-        true
+        if let nsWindow {
+            return nsWindow.isKeyWindow
+        }
+        return manager.activeExtensionWindow === self
+    }
+
+    func frame(for context: WKWebExtensionContext) -> CGRect {
+        nsWindow?.frame ?? NSRect(x: 0, y: 0, width: 1180, height: 780)
+    }
+
+    func focus(for context: WKWebExtensionContext) async throws {
+        if let nsWindow {
+            nsWindow.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            manager.didFocusWindow(for: resolvedStore, nsWindow: nsWindow)
+        }
+    }
+
+    func close(for context: WKWebExtensionContext) async throws {
+        nsWindow?.performClose(nil)
     }
 }

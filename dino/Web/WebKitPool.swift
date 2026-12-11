@@ -55,8 +55,8 @@ enum WebKitPool {
         
         // Developer extras for Web Inspector
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
-        // Do not throttle background tabs so agent automation, timers, and mutations run at full speed
-        config.preferences.inactiveSchedulingPolicy = .none
+        // Throttle background tabs natively while keeping WebContent responsive to automation
+        config.preferences.inactiveSchedulingPolicy = .throttle
         // Enable HTML5 video fullscreen expansion
         config.preferences.isElementFullscreenEnabled = true
         // Automatically upgrade known hosts to HTTPS
@@ -64,7 +64,6 @@ enum WebKitPool {
         
         // Use the configuration's userContentController directly so WebExtensions stay bound
         let ucc = config.userContentController
-        ContentBlockerService.shared.attach(to: ucc)
         
         // Suppress horizontal elastic overscroll bounce
         let globalFixes = """
@@ -586,8 +585,13 @@ enum WebKitPool {
                             if (!text && (tag === 'canvas' || el.draggable === true || el.id === 'hit')) {
                                 text = domId ? ('#' + domId) : (tag === 'canvas' ? 'canvas' : '');
                             }
-                            var val = (tag === 'input' || tag === 'textarea' || tag === 'select') ? String(el.value || '').substring(0, 50) : null;
                             var rawType = (el.type || el.getAttribute('type') || '').toLowerCase();
+                            var rawHint = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '')).toLowerCase();
+                            var isSensField = (rawType === 'password' || /password|passwd|passcode|cvv|cvc|ssn/.test(rawHint));
+                            var val = (!isSensField && (tag === 'input' || tag === 'textarea' || tag === 'select')) ? String(el.value || '').substring(0, 50) : null;
+                            if (isSensField) {
+                                text = (el.getAttribute('aria-label') || el.placeholder || '').trim().substring(0, 120);
+                            }
                             var isChecked = Boolean(
                                 el.checked ||
                                 el.getAttribute('aria-checked') === 'true' ||
@@ -650,8 +654,10 @@ enum WebKitPool {
                     try {
                         var fid = assignedId || window.__dino_frame_id || null;
                         var elements = scanFrameElements();
+                        var nonce = window.__dino_bridge_nonce || '';
                         var payload = {
                             type: '__dino_frame_report',
+                            __nonce: nonce,
                             frameId: fid,
                             url: window.location.href,
                             title: document.title || '',
@@ -678,6 +684,7 @@ enum WebKitPool {
                 // Listen for scan requests and action execution dispatched from top frame
                 window.addEventListener('message', function(e) {
                     if (!e.data || typeof e.data !== 'object') return;
+                    if (e.source !== window.top || !window.__dino_bridge_nonce || e.data.__nonce !== window.__dino_bridge_nonce) return;
                     if (e.data.type === '__dino_frame_request_scan') {
                         if (e.data.frameId) {
                             window.__dino_frame_id = e.data.frameId;
@@ -691,15 +698,21 @@ enum WebKitPool {
                         var targetId = e.data.target;
                         var actionObj = e.data.action || {};
                         var act = (actionObj.action || actionObj.type || 'click').toLowerCase();
-                        var targetEl = document.querySelector('[data-dino-id="' + targetId + '"]') || document.getElementById(targetId);
+                        var targetEl = document.querySelector('[data-dino-id="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(targetId) : targetId) + '"]') || document.getElementById(targetId);
+                        function replyActionResult(res) {
+                            var msg = {
+                                type: '__dino_frame_action_result',
+                                __nonce: window.__dino_bridge_nonce || '',
+                                actionId: e.data.actionId,
+                                result: res
+                            };
+                            if (e.ports && e.ports[0]) {
+                                try { e.ports[0].postMessage(msg); return; } catch(err) {}
+                            }
+                            try { e.source.postMessage(msg, '*'); } catch(err) {}
+                        }
                         if (!targetEl) {
-                            try {
-                                e.source.postMessage({
-                                    type: '__dino_frame_action_result',
-                                    actionId: e.data.actionId,
-                                    result: { success: false, code: 'ELEMENT_NOT_FOUND', message: 'Element ' + targetId + ' not found in frame' }
-                                }, '*');
-                            } catch(err) {}
+                            replyActionResult({ success: false, code: 'ELEMENT_NOT_FOUND', message: 'Element ' + targetId + ' not found in frame' });
                             return;
                         }
                         try { targetEl.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch(err) {}
@@ -734,13 +747,7 @@ enum WebKitPool {
                             targetEl.dispatchEvent(new Event('change', { bubbles: true }));
                             reportToTop(window.__dino_frame_id);
                         }
-                        try {
-                            e.source.postMessage({
-                                type: '__dino_frame_action_result',
-                                actionId: e.data.actionId,
-                                result: { success: true, message: 'Executed ' + act + ' on ' + targetId + ' in frame', elementId: targetId }
-                            }, '*');
-                        } catch(err) {}
+                        replyActionResult({ success: true, message: 'Executed ' + act + ' on ' + targetId + ' in frame', elementId: targetId });
                     }
                 });
 

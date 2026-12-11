@@ -37,6 +37,7 @@ final class HistoryStore: ObservableObject {
     private static var storageURL: URL {
         FileManager.dinoApplicationSupportDirectory.appendingPathComponent("history.json")
     }
+    private let ioQueue = DispatchQueue(label: "dino.history.io", qos: .utility)
 
     private init() {
         load()
@@ -142,7 +143,7 @@ final class HistoryStore: ObservableObject {
     private func save() {
         let snapshot = self.items
         let url = HistoryStore.storageURL
-        Task.detached(priority: .background) {
+        ioQueue.async {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             if let data = try? JSONEncoder().encode(snapshot) {
                 try? data.write(to: url, options: .atomic)

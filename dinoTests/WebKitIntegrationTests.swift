@@ -148,4 +148,125 @@ final class WebKitIntegrationTests: XCTestCase {
         _ = await (first.value, second.value)
         XCTAssertEqual(box.entries, [1, 2])
     }
+
+    func testDriverThrowsCleanlyAfterTabDeallocation() async {
+        weak var weakTab: Tab?
+        let driver: TabAutomationDriver = {
+            let tab = Tab(initialURL: nil, isIncognito: true, isGhost: true)
+            weakTab = tab
+            return tab.driver
+        }()
+        XCTAssertNil(weakTab)
+        do {
+            _ = try await driver.evalIsolated("1 + 1")
+            XCTFail("Expected driver call after Tab deallocation to throw cleanly")
+        } catch {
+            // Clean error throw without unowned crash
+        }
+    }
+
+    func testTabCleanupCancelsActionQueueWaiters() async {
+        let tab = Tab(initialURL: nil, isIncognito: true, isGhost: true)
+        await tab.actionQueue.acquire()
+        let waiter = Task { @MainActor in
+            await tab.actionQueue.acquire()
+            await tab.actionQueue.release()
+        }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        tab.cleanup()
+        await waiter.value
+    }
+
+    func testServerResolveTabUsesOneBasedIndexingWithoutZeroCollision() {
+        let store = BrowserStore(headless: true)
+        let t1 = store.newTab(url: nil, isIncognito: true, isGhost: false, select: false)
+        let t2 = store.newTab(url: nil, isIncognito: true, isGhost: false, select: false)
+        DinoAgentServer.shared.store = store
+        defer {
+            DinoAgentServer.shared.store = nil
+            store.closeTab(id: t1.id)
+            store.closeTab(id: t2.id)
+        }
+
+        XCTAssertNil(DinoAgentServer.shared.resolveTab(id: "0"))
+        XCTAssertEqual(DinoAgentServer.shared.resolveTab(id: "1")?.id, store.tabs.first?.id)
+        XCTAssertNotNil(DinoAgentServer.shared.extractTabId(queryItem: { _ in nil }, bodyJSON: ["tabId": t2.id.uuidString]))
+    }
+
+    func testOfflinePageRendersWithoutEmbeddedGiantBase64Literal() {
+        let html = DinoOfflinePage.html(for: URL(string: "https://offline.example")!)
+        XCTAssertTrue(html.contains("uh oh! your internets broken"))
+        XCTAssertTrue(html.contains("https://offline.example"))
+        XCTAssertTrue(html.contains("data:image/png;base64,"))
+    }
+
+    func testDownloadManagerCancelWakesWaiters() async {
+        let dlItem = DownloadItem(
+            originalURL: URL(string: "https://example.com/file.zip")!,
+            suggestedFilename: "file.zip",
+            manager: DownloadManager.shared
+        )
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            DownloadManager.shared.cancel(item: dlItem)
+        }
+        let result = await DownloadManager.shared.waitForDownload(timeoutMs: 2000, filename: "file.zip")
+        XCTAssertEqual(result["success"] as? Bool, false)
+        XCTAssertEqual(dlItem.state, .cancelled)
+    }
+
+    func testExtensionSessionStorageAndMainWorldPreparation() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dino-ext-mv3-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let src = tmp.appendingPathComponent("raw")
+        let dst = tmp.appendingPathComponent("prepared")
+        try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
+
+        let manifest = """
+        {
+          "manifest_version": 3,
+          "name": "Wallet Mock",
+          "version": "1.0",
+          "permissions": ["storage"],
+          "host_permissions": ["<all_urls>"],
+          "background": { "service_worker": "bg.js" },
+          "content_scripts": [
+            { "matches": ["<all_urls>"], "js": ["inpage.js"], "world": "MAIN", "run_at": "document_start" },
+            { "matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_start" }
+          ]
+        }
+        """
+        try manifest.write(to: src.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try "console.log('bg');".write(to: src.appendingPathComponent("bg.js"), atomically: true, encoding: .utf8)
+        try "window.ethereum = { isMock: true };".write(to: src.appendingPathComponent("inpage.js"), atomically: true, encoding: .utf8)
+        try "console.log('content');".write(to: src.appendingPathComponent("content.js"), atomically: true, encoding: .utf8)
+
+        try ExtensionShims.prepareStagedCopy(from: src, into: dst, forceRefresh: true)
+        let stagedManifestData = try Data(contentsOf: dst.appendingPathComponent("manifest.json"))
+        let stagedManifest = try XCTUnwrap(try JSONSerialization.jsonObject(with: stagedManifestData) as? [String: Any])
+        let contentScripts = try XCTUnwrap(stagedManifest["content_scripts"] as? [[String: Any]])
+        XCTAssertEqual(contentScripts[0]["js"] as? [String], ["inpage.js"])
+        XCTAssertEqual(contentScripts[1]["js"] as? [String], [ExtensionShims.file, "content.js"])
+
+        let ext = try await WKWebExtension(resourceBaseURL: dst)
+        let ctx = WKWebExtensionContext(for: ext)
+        ctx.uniqueIdentifier = "wallet-mock-\(UUID().uuidString)"
+        defer { ExtensionShims.purgeState(for: ctx.uniqueIdentifier) }
+
+        let setReply = try await ExtensionShims.answer(["api": "storage.session.set", "args": [["unlocked": true, "account": "0xabc"]]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
+        XCTAssertNotNil((setReply?["value"] as? [String: Any])?["unlocked"])
+
+        let getReply = try await ExtensionShims.answer(["api": "storage.session.get", "args": [["unlocked", "missing"]]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
+        let gotDict = try XCTUnwrap(getReply?["value"] as? [String: Any])
+        XCTAssertEqual(gotDict["unlocked"] as? Bool, true)
+        XCTAssertNil(gotDict["missing"])
+
+        let rmReply = try await ExtensionShims.answer(["api": "storage.session.remove", "args": ["unlocked"]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
+        XCTAssertNotNil((rmReply?["value"] as? [String: Any])?["unlocked"])
+
+        let afterClear = try await ExtensionShims.answer(["api": "storage.session.get", "args": []], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
+        XCTAssertEqual((afterClear?["value"] as? [String: Any])?.count, 1)
+    }
 }

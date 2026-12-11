@@ -41,6 +41,17 @@
                ReferencedContainer = "container:dino.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "8DA21510307A734C0088406C"
+               BuildableName = "dinoUITests.xctest"
+               BlueprintName = "dinoUITests"
+               ReferencedContainer = "container:dino.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

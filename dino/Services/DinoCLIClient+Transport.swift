@@ -9,17 +9,26 @@ import Darwin
 extension DinoCLIClient {
     // MARK: - IPC Transport (Unix Socket with Loopback HTTP Fallback)
 
+    /// Percent-encodes query parameter keys and values strictly (escaping `&`, `=`, `+`, `?`, `#`).
+    static func encodeQueryComponent(_ value: String) -> String {
+        URLParser.encodeQueryComponent(value)
+    }
+
     static func request(
         method: String,
         path: String,
         body: Data? = nil,
         timeoutSeconds: Int = 15,
         socketPath: String? = nil,
-        port: UInt16? = nil
+        port: UInt16? = nil,
+        allowAutoSpawn: Bool = false
     ) throws -> HTTPResponse {
-        let sock = socketPath ?? DinoUnixSocketBridge.defaultSocketPath
-        if let resp = sendUnixSocketRequest(method: method, path: path, body: body, socketPath: sock, timeoutSeconds: timeoutSeconds) {
-            return resp
+        // Respect explicit --port when --socket was omitted instead of silently routing to default GUI socket
+        if socketPath != nil || port == nil {
+            let sock = socketPath ?? DinoUnixSocketBridge.defaultSocketPath
+            if let resp = sendUnixSocketRequest(method: method, path: path, body: body, socketPath: sock, timeoutSeconds: timeoutSeconds) {
+                return resp
+            }
         }
 
         let p = port ?? DinoAgentServer.defaultPort
@@ -27,9 +36,10 @@ extension DinoCLIClient {
             return resp
         }
 
-        // Auto-spawn an isolated headless worker in RAM if Dino is not running
-        if DinoCLIManager.getRunningWorkers().isEmpty && DinoCLIManager.getRunningGUIPID() == nil {
-            if let desc = DinoCLIManager.spawnWorker(profile: "agent", noReap: true) {
+        // Only creation/navigation commands auto-spawn a temporary worker when Dino is not running
+        if allowAutoSpawn && socketPath == nil && port == nil &&
+            DinoCLIManager.getRunningWorkers().isEmpty && DinoCLIManager.getRunningGUIPID() == nil {
+            if let desc = DinoCLIManager.spawnWorker(profile: "agent", noReap: false) {
                 if let resp = sendUnixSocketRequest(method: method, path: path, body: body, socketPath: desc.socketPath, timeoutSeconds: timeoutSeconds) {
                     return resp
                 }
@@ -43,7 +53,7 @@ extension DinoCLIClient {
         throw CLIExitError(code: 1)
     }
 
-    static func sendUnixSocketRequest(
+    nonisolated static func sendUnixSocketRequest(
         method: String,
         path: String,
         body: Data?,
@@ -156,7 +166,7 @@ extension DinoCLIClient {
         return parseHTTPResponse(data: respData)
     }
 
-    static func sendHTTPRequest(
+    nonisolated static func sendHTTPRequest(
         method: String,
         path: String,
         body: Data?,
@@ -194,7 +204,7 @@ extension DinoCLIClient {
         return parsedResp
     }
 
-    static func parseHTTPResponse(data: Data) -> HTTPResponse? {
+    nonisolated static func parseHTTPResponse(data: Data) -> HTTPResponse? {
         guard let headerEndRange = data.range(of: Data("\r\n\r\n".utf8)) else {
             return nil
         }

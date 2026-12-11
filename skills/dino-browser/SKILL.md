@@ -131,6 +131,7 @@ All endpoints require `Authorization: Bearer <token>` (or `X-Dino-Token`). Read 
 | `/snapshot` | `GET` | `?mode=text&limit=50&viewportOnly=true` | Semantic markdown AST |
 | `/diff` | `GET` | `?tabId=...` | Delta DOM mutations (added, removed, changed) |
 | `/find` | `GET` | `?text=...&role=...` | Find element and return ref ID |
+| `/find/semantic` | `GET` / `POST` | `?query=...&role=...` | Semantic match element lookup by intent |
 | `/action` | `POST` | `{"action": "click"\|"type", "target": "e2", ...}` | Interaction dispatch |
 | `/screenshot` | `GET` | `?labeled=true&somCrop=true&fullPage=true` | GPU snapshot with Set-of-Marks badges (`fullPage` support) |
 | `/pdf` | `GET` / `POST` | `?tabId=...` | Vector PDF artifact generation |

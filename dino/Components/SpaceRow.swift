@@ -47,6 +47,7 @@ struct SpaceRow: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("dino.space.switcher")
             .onHover { isHovering = $0 }
             .animation(.easeOut(duration: 0.14), value: isHovering)
             .help("Switch Space")

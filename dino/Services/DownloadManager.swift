@@ -173,6 +173,20 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
         downloads.insert(item, at: 0)
 
         // Observe live progress from WebKit's NSProgress
+        attachProgressObservers(for: download, key: key, item: item)
+    }
+
+    private func rebind(_ download: WKDownload, to item: DownloadItem) {
+        download.delegate = self
+        let key = ObjectIdentifier(download)
+        retainedDownloads[key] = download
+        downloadItems[key] = item
+        item.state = .downloading
+        item.errorMessage = nil
+        attachProgressObservers(for: download, key: key, item: item)
+    }
+
+    private func attachProgressObservers(for download: WKDownload, key: ObjectIdentifier, item: DownloadItem) {
         let p = download.progress
         var observations: [NSKeyValueObservation] = []
 
@@ -276,19 +290,17 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
             downloadItems.removeValue(forKey: key)
             progressObservers.removeValue(forKey: key)
 
-            if let resumeData = resumeData {
+            if let resumeData = resumeData, let existingItem = item {
                 originatingWebView.resumeDownload(fromResumeData: resumeData) { [weak self] resumedDownload in
-                    guard let self = self, let item = item else { return }
-                    self.register(resumedDownload, from: item.originalURL, suggestedFilename: item.suggestedFilename)
-                    let newKey = ObjectIdentifier(resumedDownload)
-                    self.downloadItems[newKey] = item
+                    guard let self = self else { return }
+                    self.rebind(resumedDownload, to: existingItem)
                 }
                 return
-            } else if let origURL = item?.originalURL {
+            } else if let existingItem = item {
                 Task { @MainActor [weak self] in
                     guard let self = self else { return }
-                    let newDownload = await originatingWebView.startDownload(using: URLRequest(url: origURL))
-                    self.register(newDownload, from: origURL, suggestedFilename: item?.suggestedFilename ?? "download")
+                    let newDownload = await originatingWebView.startDownload(using: URLRequest(url: existingItem.originalURL))
+                    self.rebind(newDownload, to: existingItem)
                 }
                 return
             }
@@ -486,12 +498,14 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
 
     func cancel(item: DownloadItem) {
         item.state = .cancelled
+        item.errorMessage = "Download cancelled"
         if let key = downloadItems.first(where: { $0.value.id == item.id })?.key {
             retainedDownloads[key]?.cancel { _ in }
             retainedDownloads.removeValue(forKey: key)
             downloadItems.removeValue(forKey: key)
             progressObservers.removeValue(forKey: key)
         }
+        notifyWaiters(item)
     }
 
     func showInFinder(_ item: DownloadItem) {

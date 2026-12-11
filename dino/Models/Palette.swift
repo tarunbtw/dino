@@ -41,8 +41,12 @@ enum Theme {
 
     static let pageInset: CGFloat = 8
     @MainActor static var pageCornerRadius: CGFloat {
-        guard let window = WindowCorners.shared.radius else { return 10 }
-        return min(max(window - pageInset, 6), 24)
+        pageCornerRadius(for: WindowCorners.shared.radius)
+    }
+
+    static func pageCornerRadius(for radius: CGFloat?) -> CGFloat {
+        guard let radius else { return 10 }
+        return min(max(radius - pageInset, 6), 24)
     }
     static let rowHeight: CGFloat = 34
     static let tabRadius: CGFloat = 8

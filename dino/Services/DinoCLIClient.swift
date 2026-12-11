@@ -18,16 +18,16 @@ enum DinoCLIClient {
 
     // MARK: - HTTP Response Model
 
-    struct HTTPResponse {
+    struct HTTPResponse: Sendable {
         let statusCode: Int
         let headers: [String: String]
         let body: Data
 
-        var bodyString: String {
+        nonisolated var bodyString: String {
             String(data: body, encoding: .utf8) ?? ""
         }
 
-        var jsonObject: [String: Any]? {
+        nonisolated var jsonObject: [String: Any]? {
             (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         }
     }
@@ -101,17 +101,17 @@ enum DinoCLIClient {
         let open = spec(["--allow-local-files", "--local", "-l", "--wait", "-w", "--tab", "--snap", "-s", "--all", "-v", "--viewport"],
                         values: ["--wait", "-w"])
         let nav = spec(["--wait", "-w", "--tab"], values: ["--wait", "-w"])
-        let click = spec(["--native", "--right", "-r", "--middle", "--double", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-x", "--offset-y", "-x", "-y", "--context-menu"],
+        let click = spec(["--native", "--right", "-r", "--middle", "--double", "-d", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y", "--context-menu"],
                          values: ["--wait", "-w", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
-        let dblclick = spec(["--native", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-x", "--offset-y", "-x", "-y"],
+        let dblclick = spec(["--native", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"],
                             values: ["--wait", "-w", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
         let typeSpec = spec(["--press", "-p", "--press-enter", "--enter", "--return", "--submit", "--clear", "--native", "--wait", "-w", "--tab"],
                             values: ["--press", "-p", "--wait", "-w"])
         let press = spec(["--native", "--modifiers", "--wait", "-w", "--tab"],
                          values: ["--modifiers", "--wait", "-w"])
-        let drag = spec(["--native", "--to-target", "--to-selector", "--to-x", "--to-y", "--wait", "-w", "--tab", "--coords", "-c"],
-                        values: ["--to-target", "--to-selector", "--to-x", "--to-y", "--wait", "-w"])
-        let hover = spec(["--tab", "--native", "--coords", "-c", "--offset", "--offset-x", "--offset-y", "-x", "-y"],
+        let drag = spec(["--native", "--to-target", "--to-selector", "--to-x", "--to-y", "--wait", "-w", "--tab", "--coords", "-c", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"],
+                        values: ["--to-target", "--to-selector", "--to-x", "--to-y", "--wait", "-w", "--coords", "-c", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
+        let hover = spec(["--tab", "--native", "--wait", "-w", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"],
                          values: ["--wait", "-w", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
         let select = spec(["--text", "--value", "--wait", "-w", "--tab"],
                           values: ["--text", "--value", "--wait", "-w"])
@@ -132,11 +132,11 @@ enum DinoCLIClient {
         let session = spec(["--tab", "--json", "-j"])
         let extract = spec(["--mode", "-m", "--tab", "--json", "-j"], values: ["--mode", "-m"])
         let upload = spec(["--tab"])
-        let storage = spec(["--tab", "--json", "-j", "--raw"])
+        let storage = spec(["--tab", "--json", "-j", "--raw", "--session", "--type", "-t"], values: ["--type", "-t"])
         let console = spec(["--tab", "--level", "-l", "--clear", "-c", "--json", "-j"], values: ["--level", "-l"])
         let network = spec(["--tab", "--filter", "-f", "--body", "-b", "--clear", "-c", "--json", "-j"], values: ["--filter", "-f", "--body", "-b"])
         let cookies = spec(["--domain", "-d", "--path", "--secure", "--all-domains", "--all", "-a", "--tab", "--json", "-j"], values: ["--domain", "-d", "--path"])
-        let downloads = spec(["--wait", "-w", "--timeout", "-t", "--delete", "-d", "--clear", "--json", "-j"], values: ["--timeout", "-t", "--delete", "-d", "--wait", "-w"])
+        let downloads = spec(["--wait", "-w", "--timeout", "-t", "--delete", "-d", "--clear", "--json", "-j", "--filename", "-f"], values: ["--timeout", "-t", "--delete", "-d", "--wait", "-w", "--filename", "-f"])
         let token = spec(["--header", "-H", "--json", "-j"])
         let playbook = spec(["--tab", "--wait", "-w", "--name", "--var", "-V", "--param"], values: ["--name", "--wait", "-w", "--var", "-V", "--param"])
         let route = spec(["--tab", "--status", "--body", "--header", "--exact", "--method"], values: ["--status", "--body", "--header", "--method"])
@@ -220,11 +220,12 @@ enum DinoCLIClient {
                     continue
                 }
 
-                if activeValueKeys.contains(token) {
-                    if i + 1 < args.count && !args[i + 1].hasPrefix("-") {
-                        let val = args[i + 1]
-                        parsed.options[token] = val
-                        parsed.multiOptions[token, default: []].append(val)
+                if activeValueKeys.contains(token), i + 1 < args.count {
+                    let nextTok = args[i + 1]
+                    let isNegativeNumber = nextTok.range(of: #"^-\d+(\.\d+)?$"#, options: .regularExpression) != nil
+                    if !nextTok.hasPrefix("-") || isNegativeNumber {
+                        parsed.options[token] = nextTok
+                        parsed.multiOptions[token, default: []].append(nextTok)
                         i += 2
                         continue
                     }

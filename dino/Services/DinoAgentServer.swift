@@ -18,8 +18,8 @@ import CryptoKit
 final class DinoAgentServer: ObservableObject {
     static let shared = DinoAgentServer()
 
-    static var defaultPort: UInt16 {
-        if let envStr = ProcessInfo.processInfo.environment["DINO_AGENT_PORT"] ?? ProcessInfo.processInfo.environment["DINO_AGENT_PORT"],
+    nonisolated static var defaultPort: UInt16 {
+        if let envStr = ProcessInfo.processInfo.environment["DINO_AGENT_PORT"],
            let p = UInt16(envStr) {
             return p
         }
@@ -90,11 +90,18 @@ final class DinoAgentServer: ObservableObject {
             // Local CLI, curl, Node.js, Python, or MCP servers emit no Origin header
             return true
         }
-        let lower = origin.lowercased()
-        if lower.hasPrefix("chrome-extension://") || lower.hasPrefix("dino://") { return true }
-        guard let url = URL(string: origin),
-              let scheme = url.scheme?.lowercased(), (scheme == "http" || scheme == "https"),
-              let host = url.host?.lowercased() else {
+        if origin.contains("\r") || origin.contains("\n") {
+            return false
+        }
+        guard let components = URLComponents(string: origin),
+              let scheme = components.scheme?.lowercased() else {
+            return false
+        }
+        if scheme == "chrome-extension" || scheme == "dino" {
+            return components.host?.isEmpty == false
+        }
+        guard scheme == "http" || scheme == "https",
+              let host = components.host?.lowercased() else {
             return false
         }
         return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
@@ -125,7 +132,10 @@ final class DinoAgentServer: ObservableObject {
         // 2. Block sensitive user credential and dotfile directories
         let sensitiveDirTokens = [
             "/.ssh", "/.dino", "/.aws", "/.azure", "/.config/gcloud",
-            "/.gnupg", "/.kube", "/library/keychains", "/keychains"
+            "/.gnupg", "/.kube", "/.cursor", "/.codeium",
+            "/library/keychains", "/keychains",
+            "/library/application support/dino",
+            "/library/application support/claude"
         ]
         for p in pathsToCheck {
             if sensitiveDirTokens.contains(where: { p.contains($0) }) {
@@ -138,6 +148,7 @@ final class DinoAgentServer: ObservableObject {
             "passwd", "shadow", "master.passwd", "sudoers",
             "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
             "known_hosts", "authorized_keys",
+            "agent_vault.json", "session.json",
             ".env", ".gitconfig", ".netrc", ".dockercfg"
         ]
         let lastComponent = canonicalURL.lastPathComponent.lowercased()
@@ -155,11 +166,43 @@ final class DinoAgentServer: ObservableObject {
     /// Secure local authentication token loaded from ~/.dino/agent-token or DINO_TOKEN environment variable.
     let token: String = DinoAgentServer.loadOrCreateAgentToken()
 
-    weak var store: BrowserStore?
+    private weak var explicitStore: BrowserStore?
+
+    var store: BrowserStore? {
+        get { explicitStore ?? AppWindowCoordinator.shared.activeStore }
+        set { explicitStore = newValue }
+    }
 
     private var listener: NWListener?
     nonisolated let serverQueue = DispatchQueue(label: "dino.agent.server", qos: .userInitiated)
     nonisolated private let eventBroadcaster = EventStreamBroadcaster()
+    nonisolated private let connectionLock = NSLock()
+    nonisolated(unsafe) private var activeConnections: [ObjectIdentifier: DinoConnection] = [:]
+
+    nonisolated func registerConnection(_ connection: DinoConnection) {
+        let id = ObjectIdentifier(connection)
+        connectionLock.lock()
+        activeConnections[id] = connection
+        connectionLock.unlock()
+
+        connection.setOnClose { [weak self] in
+            guard let self = self else { return }
+            self.connectionLock.lock()
+            self.activeConnections.removeValue(forKey: id)
+            self.connectionLock.unlock()
+        }
+    }
+
+    nonisolated private func closeAllConnections() {
+        connectionLock.lock()
+        let conns = Array(activeConnections.values)
+        activeConnections.removeAll()
+        connectionLock.unlock()
+
+        for conn in conns {
+            conn.close()
+        }
+    }
 
     /// Process activity assertion to ensure macOS App Nap and timer coalescing are disabled during agent server operations
     private var activityToken: NSObjectProtocol? = {
@@ -224,7 +267,7 @@ final class DinoAgentServer: ObservableObject {
     private init() {}
 
     /// Loads an existing agent token from ~/.dino/agent-token or generates a new cryptographically secure token.
-    static func loadOrCreateAgentToken() -> String {
+    nonisolated static func loadOrCreateAgentToken() -> String {
         if let envToken = ProcessInfo.processInfo.environment["DINO_TOKEN"], !envToken.isEmpty {
             return envToken.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -245,8 +288,10 @@ final class DinoAgentServer: ObservableObject {
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
 
-        try? token.write(to: tokenFile, atomically: true, encoding: .utf8)
-        try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenFile.path)
+        let data = Data(token.utf8)
+        fileManager.createFile(atPath: tokenFile.path, contents: data, attributes: [
+            .posixPermissions: 0o600
+        ])
         return token
     }
 
@@ -356,29 +401,90 @@ final class DinoAgentServer: ObservableObject {
         isRunning = false
         DinoUnixSocketBridge.shared.stop()
         eventBroadcaster.closeAll()
+        DinoCDPSessionManager.shared.closeAllSessions()
+        closeAllConnections()
 
         listener?.cancel()
         listener = nil
     }
 
+    /// Serializes a uniform error payload via JSONSerialization with appropriate HTTP status code.
+    nonisolated func sendError(
+        connection: DinoConnection,
+        status: String = "400 Bad Request",
+        code: String,
+        message: String,
+        extra: [String: Any] = [:],
+        origin: String? = nil
+    ) {
+        var payload: [String: Any] = [
+            "success": false,
+            "code": code,
+            "error": message
+        ]
+        for (k, v) in extra {
+            payload[k] = v
+        }
+        sendJSON(connection: connection, status: status, object: payload, origin: origin)
+    }
+
+    /// Unified tabId extractor across path params, JSON body fields (`tabId`/`id`/`tab`/`index`), and query params.
+    func extractTabId(
+        queryItem: (String) -> String?,
+        bodyJSON: [String: Any]? = nil,
+        pathTabId: String? = nil
+    ) -> String? {
+        if let p = pathTabId?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
+            return p
+        }
+        if let json = bodyJSON {
+            for key in ["tabId", "id", "tab", "index"] {
+                if let s = json[key] as? String {
+                    let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return trimmed }
+                } else if let n = json[key] as? Int {
+                    return String(n)
+                }
+            }
+        }
+        for key in ["tabId", "id", "tab", "index"] {
+            if let s = queryItem(key)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+                return s
+            }
+        }
+        return nil
+    }
+
     func resolveTab(id: String?) -> Tab? {
-        let tab: Tab?
+        let storesToSearch: [BrowserStore] = {
+            if let explicitStore { return [explicitStore] }
+            var list: [BrowserStore] = []
+            if let active = AppWindowCoordinator.shared.activeStore { list.append(active) }
+            for s in AppWindowCoordinator.shared.allStores where s !== list.first {
+                list.append(s)
+            }
+            return list
+        }()
+
+        var tab: Tab? = nil
         if let id = id, !id.isEmpty {
             if let uuid = UUID(uuidString: id) {
-                tab = store?.tabs.first(where: { $0.id == uuid })
-            } else if let idx = Int(id), let tabs = store?.tabs, !tabs.isEmpty {
-                // Support 1-based (CLI) and 0-based (REST) index targeting
-                if idx >= 1 && idx <= tabs.count {
-                    tab = tabs[idx - 1]
-                } else if idx >= 0 && idx < tabs.count {
-                    tab = tabs[idx]
-                } else {
-                    tab = nil
+                for s in storesToSearch {
+                    if let found = s.tabs.first(where: { $0.id == uuid }) {
+                        tab = found
+                        break
+                    }
                 }
-            } else if let tabs = store?.tabs {
-                tab = tabs.first(where: { $0.id.uuidString.lowercased().hasPrefix(id.lowercased()) })
+            } else if let idx = Int(id), let tabs = store?.tabs, !tabs.isEmpty {
+                // Consistent 1-based index targeting matching CLI `dino tabs` output
+                tab = (idx >= 1 && idx <= tabs.count) ? tabs[idx - 1] : nil
             } else {
-                tab = nil
+                for s in storesToSearch {
+                    if let found = s.tabs.first(where: { $0.id.uuidString.lowercased().hasPrefix(id.lowercased()) }) {
+                        tab = found
+                        break
+                    }
+                }
             }
         } else {
             tab = store?.activeTab
@@ -403,7 +509,7 @@ final class DinoAgentServer: ObservableObject {
                 msg = "No active tab"
                 code = "NO_ACTIVE_TAB"
             }
-            sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"\(msg)\",\"code\":\"\(code)\",\"success\":false}", origin: origin)
+            sendError(connection: connection, status: "404 Not Found", code: code, message: msg, origin: origin)
             return nil
         }
         return tab
@@ -497,12 +603,20 @@ nonisolated final class EventStreamBroadcaster: @unchecked Sendable {
         }
     }
 
+    var connectionCount: Int {
+        eventLock.lock()
+        defer { eventLock.unlock() }
+        return eventConnections.count
+    }
+
     func closeAll() {
         eventLock.lock()
-        for conn in eventConnections.values {
-            conn.close()
-        }
+        let conns = Array(eventConnections.values)
         eventConnections.removeAll()
         eventLock.unlock()
+
+        for conn in conns {
+            conn.close()
+        }
     }
 }

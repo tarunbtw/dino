@@ -9,27 +9,33 @@ import SwiftUI
 import AppKit
 
 struct ContentView: View {
-    private static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    private static let isRunningTests = !DinoApp.isUITesting && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    let windowId: UUID
+
+    init(windowId: UUID? = nil) {
+        self.windowId = windowId ?? AppWindowCoordinator.shared.nextLaunchWindowID()
+    }
 
     var body: some View {
         if DinoHeadlessManager.isHeadless || Self.isRunningTests {
             Color.clear.frame(width: 0, height: 0)
         } else {
-            BrowserMainView()
+            BrowserMainView(store: AppWindowCoordinator.shared.store(for: windowId))
         }
     }
 }
 
 private struct BrowserMainView: View {
-    @StateObject private var store = BrowserStore()
-    @StateObject private var settings = SettingsStore.shared
+    @ObservedObject var store: BrowserStore
+    @ObservedObject private var settings = SettingsStore.shared
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         ZStack {
             BrowserView(store: store)
                 .ignoresSafeArea()
 
-            if !settings.hasCompletedOnboarding {
+            if !settings.hasCompletedOnboarding && !DinoApp.isUITesting {
                 WelcomeView(settings: settings, store: store)
                     .transition(.opacity.combined(with: .scale(scale: 1.01)))
                     .zIndex(500)
@@ -40,9 +46,15 @@ private struct BrowserMainView: View {
         .preferredColorScheme(.dark)
         .tint(settings.accentColor)
         .onAppear {
-            DinoAgentServer.shared.start(store: store)
+            AppWindowCoordinator.shared.onOpenWindowRequested = { newId in
+                openWindow(id: "browser", value: newId)
+            }
+            for extraId in AppWindowCoordinator.shared.dequeueExtraLaunchWindowIDs() {
+                openWindow(id: "browser", value: extraId)
+            }
+            if !DinoApp.isUITesting {
+                DinoAgentServer.shared.start()
+            }
         }
     }
 }
-
-

@@ -128,25 +128,57 @@
                         done({ success: false, reason: 'timeout', message: 'Exceeded max wait of ' + maxWait + 'ms (' + mutationCount + ' mutations observed)', mutations: mutationCount });
                     }, maxWait);
 
+                    var observers = [];
+                    function attachObserver(root) {
+                        if (!root) return;
+                        try {
+                            var obs = new MutationObserver(function(mutations) {
+                                recordMutation(mutations ? mutations.length : 1);
+                            });
+                            obs.observe(root, {
+                                childList: true,
+                                subtree: true,
+                                attributes: true,
+                                characterData: true
+                            });
+                            observers.push(obs);
+                        } catch(e) {}
+                    }
+
+                    function disconnectObservers() {
+                        for (var oi = 0; oi < observers.length; oi++) {
+                            try { observers[oi].disconnect(); } catch(e) {}
+                        }
+                        observers = [];
+                    }
+
+                    // Override done cleanup via disconnectObservers when resolved
+                    var origDone = done;
+                    done = function(res) {
+                        disconnectObservers();
+                        origDone(res);
+                    };
+
+                    attachObserver(document);
                     try {
-                        observer = new MutationObserver(function(mutations) {
-                            var added = (mutations ? mutations.length : 1);
-                            recordMutation(added);
-                        });
-                        var targetNode = document;
-                        observer.observe(targetNode, {
-                            childList: true,
-                            subtree: true,
-                            attributes: true,
-                            characterData: true
-                        });
+                        var walkShadow = function(node) {
+                            if (!node || !node.querySelectorAll) return;
+                            var all = node.querySelectorAll('*');
+                            for (var si = 0; si < all.length && observers.length < 32; si++) {
+                                if (all[si].shadowRoot) {
+                                    attachObserver(all[si].shadowRoot);
+                                    walkShadow(all[si].shadowRoot);
+                                }
+                            }
+                        };
+                        walkShadow(document);
                     } catch(e) {}
 
                     intervalTimer = setInterval(function() {
                         if (resolved) return;
-                        if (observer) {
+                        for (var oi = 0; oi < observers.length; oi++) {
                             try {
-                                var records = observer.takeRecords();
+                                var records = observers[oi].takeRecords();
                                 if (records && records.length > 0) {
                                     recordMutation(records.length);
                                 }
@@ -155,8 +187,7 @@
                         var now = performance.now();
                         var isReady = (document.readyState === 'complete' || document.readyState === 'interactive');
 
-                        // Dynamic cadence detection: if recurring periodic mutations occur (e.g. 50ms churn with timer jitter),
-                        // require silence that strictly exceeds the observed interval cadence to avoid false-settling mid-churn.
+                        // Dynamic cadence detection capped at 0.6 * maxWait so bounded polling can always settle before timeout
                         var requiredQuiet = quiet;
                         if (recentMutationTimes.length >= 2) {
                             var intervals = [];
@@ -176,7 +207,7 @@
                                 var avgInt = sum / intervals.length;
                                 var dynamicFloor = Math.max(Math.round(avgInt * 2.5), Math.round(maxInt * 1.8));
                                 if (dynamicFloor > requiredQuiet) {
-                                    requiredQuiet = dynamicFloor;
+                                    requiredQuiet = Math.min(dynamicFloor, Math.round(maxWait * 0.6));
                                 }
                             }
                         }
@@ -214,7 +245,7 @@
                 }
 
                 // Dispatch action via full synthetic pipeline
-                var res = self.performAction(actionObj);
+                var res = await self.performAction(actionObj);
 
                 // Post-action settlement: observe DOM mutation quiescence (50ms quiet window, max 250ms)
                 if (res && res.success && actionObj.settle !== false) {
@@ -232,7 +263,8 @@
                 var snap = this.getSemanticTree({
                     limit: -1,
                     viewportOnly: options.viewportOnly || false,
-                    includeText: true
+                    includeText: true,
+                    isolateState: true
                 });
                 var currentElements = (snap && snap.elements) ? snap.elements : [];
                 var currentMap = {};
@@ -261,6 +293,7 @@
                 var added = [];
                 var removed = [];
                 var changed = [];
+                var addedTotal = 0;
 
                 if (prevMap) {
                     for (var curId in currentMap) {
@@ -291,12 +324,14 @@
                             }
                         }
                     }
+                    addedTotal = added.length;
                     for (var oldId in prevMap) {
                         if (!currentMap[oldId]) {
                             removed.push(prevMap[oldId]);
                         }
                     }
                 } else {
+                    addedTotal = currentElements.length;
                     added = currentElements.slice(0, Math.min(25, currentElements.length));
                 }
 
@@ -309,7 +344,7 @@
                 lines.push('=== Dino DOM Mutation Diff ===');
                 lines.push('URL: ' + displayUrl);
 
-                var totalMutations = added.length + removed.length + changed.length;
+                var totalMutations = addedTotal + removed.length + changed.length;
                 if (!hasBaseline) {
                     lines.push('Status: Baseline established (' + currentElements.length + ' elements total) | Next call returns diffs');
                     for (var b = 0; b < added.length; b++) {
@@ -319,7 +354,7 @@
                 } else if (totalMutations === 0) {
                     lines.push('Changes: 0 mutations (DOM stable)');
                 } else {
-                    lines.push('Changes: +' + added.length + ' added, -' + removed.length + ' removed, ~' + changed.length + ' changed:');
+                    lines.push('Changes: +' + addedTotal + ' added, -' + removed.length + ' removed, ~' + changed.length + ' changed:');
                     for (var a = 0; a < added.length; a++) {
                         var aItem = added[a];
                         var aText = aItem.text ? ' "' + aItem.text.substring(0, 60) + '"' : (aItem.value ? ' value="' + aItem.value.substring(0, 40) + '"' : '');
@@ -337,6 +372,7 @@
                         if (cItem.changes.value) details.push('value: "' + cItem.changes.value.from.substring(0, 20) + '" -> "' + cItem.changes.value.to.substring(0, 20) + '"');
                         if (cItem.changes.disabled !== null) details.push(cItem.changes.disabled ? 'disabled' : 'enabled');
                         if (cItem.changes.checked !== null) details.push(cItem.changes.checked ? 'checked' : 'unchecked');
+                        if (cItem.changes.selected !== null) details.push(cItem.changes.selected ? 'selected' : 'unselected');
                         lines.push('[~] [' + cItem.id + '] <' + cItem.tag + '> (' + details.join(', ') + ')');
                     }
                 }
@@ -348,7 +384,7 @@
                     success: true,
                     hasBaseline: hasBaseline,
                     totalMutations: totalMutations,
-                    addedCount: added.length,
+                    addedCount: addedTotal,
                     removedCount: removed.length,
                     changedCount: changed.length,
                     added: added,
@@ -399,7 +435,8 @@
                 var snap = this.getSemanticTree({
                     limit: -1,
                     viewportOnly: options.viewportOnly || false,
-                    includeText: true
+                    includeText: true,
+                    isolateState: true
                 });
                 var elements = (snap && snap.elements) ? snap.elements : [];
                 var candidates = [];

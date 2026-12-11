@@ -174,12 +174,22 @@ extension SettingsView {
                             .tint(Theme.accent)
                             .controlSize(.small)
                         case .waiting:
-                            Button("Install") {
-                                updater.install()
+                            if Updater.isHomebrewManaged {
+                                Button("Copy Brew Upgrade") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString("brew upgrade --cask dino", forType: .string)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Theme.accent)
+                                .controlSize(.small)
+                            } else {
+                                Button("Install") {
+                                    updater.install()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Theme.accent)
+                                .controlSize(.small)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Theme.accent)
-                            .controlSize(.small)
                         case .fetching:
                             EmptyView()
                         default:
@@ -235,12 +245,9 @@ extension SettingsView {
     private var backdropThumbnail: some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         let customPath = settings.customBackdropPath
-        let customImage = (!customPath.isEmpty && FileManager.default.fileExists(atPath: customPath))
-            ? NSImage(contentsOfFile: customPath)
-            : nil
 
         Group {
-            if let img = customImage {
+            if let img = settings.cachedBackdropImage {
                 let imgSize = img.size.width > 0 && img.size.height > 0 ? img.size : CGSize(width: 64, height: 40)
                 BackdropImageView(image: img, animates: true)
                     .id(customPath)
@@ -268,8 +275,15 @@ extension SettingsView {
         panel.allowedContentTypes = [.image, .gif]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url {
-            settings.setCustomBackdrop(from: url)
+        let handlePanel: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .OK, let url = panel.url {
+                settings.setCustomBackdrop(from: url)
+            }
+        }
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: window, completionHandler: handlePanel)
+        } else {
+            panel.begin(completionHandler: handlePanel)
         }
     }
 }

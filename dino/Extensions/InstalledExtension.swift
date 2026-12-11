@@ -9,7 +9,7 @@ import Foundation
 
 /// Represents an installed WebExtension in Dino.
 /// Stored in ~/Library/Application Support/dino/Extensions/installed.json
-struct InstalledExtension: Codable, Identifiable, Equatable {
+nonisolated struct InstalledExtension: Codable, Identifiable, Equatable, Sendable {
     /// 32-character Chrome extension ID (or SHA-256 derived ID for unpacked folders).
     let id: String
     /// Human-readable name from manifest.json.

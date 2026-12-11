@@ -176,13 +176,15 @@ final class DinoAgentRuntime: ObservableObject {
 
     func pause() {
         guard case .running = status else { return }
+        activeTask?.cancel()
+        activeTask = nil
         status = .paused(reason: "Paused by user")
         currentThought = "Execution paused."
         currentTab?.isAgentDriving = false
     }
 
     func resume() {
-        guard let tab = currentTab, !activeGoal.isEmpty else { return }
+        guard case .paused = status, let tab = currentTab, !activeGoal.isEmpty else { return }
         status = .running(goal: activeGoal, step: stepCount)
         tab.isAgentDriving = true
         activeTask = Task { [weak self] in
@@ -241,12 +243,22 @@ final class DinoAgentRuntime: ObservableObject {
 
             // 2. Settle page & capture DOM
             let domSnapshot: String
+            var refMetadata: [String: (label: String, role: String?)] = [:]
             if drivingTab.isBlank || drivingTab.url == nil || drivingTab.url?.absoluteString == "about:blank" {
                 domSnapshot = "<page url=\"about:blank\">Empty page. No interactive elements present. To fulfill the user's request, call navigate(url: \"https://...\") to open the target website.</page>"
             } else {
                 _ = try? await drivingTab.waitForStability(quietMs: 150, timeoutMs: 2500)
+                if Task.isCancelled {
+                    drivingTab.isAgentDriving = false
+                    self.currentTab?.isAgentDriving = false
+                    return
+                }
                 do {
                     let treeResult = try await drivingTab.getSemanticTree(viewportOnly: true)
+                    for el in treeResult.elements {
+                        let combined = [el.text, el.alt ?? "", el.value ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
+                        refMetadata[el.id] = (label: combined, role: el.role)
+                    }
                     if let s = treeResult.summary, !s.isEmpty {
                         domSnapshot = s
                     } else if !treeResult.elements.isEmpty {
@@ -255,6 +267,11 @@ final class DinoAgentRuntime: ObservableObject {
                         domSnapshot = "Page loaded with no interactable elements."
                     }
                 } catch {
+                    if Task.isCancelled {
+                        drivingTab.isAgentDriving = false
+                        self.currentTab?.isAgentDriving = false
+                        return
+                    }
                     appendLog(step: stepCount, thought: "Failed to read DOM", action: "Error reading page", isSuccess: false)
                     status = .failed(error: "Could not inspect page: \(error.localizedDescription)")
                     drivingTab.isAgentDriving = false
@@ -277,7 +294,17 @@ final class DinoAgentRuntime: ObservableObject {
                     activeURL: activeURL,
                     pageTitle: pageTitle
                 )
+                try Task.checkCancellation()
+            } catch is CancellationError {
+                drivingTab.isAgentDriving = false
+                self.currentTab?.isAgentDriving = false
+                return
             } catch {
+                if Task.isCancelled {
+                    drivingTab.isAgentDriving = false
+                    self.currentTab?.isAgentDriving = false
+                    return
+                }
                 let errText = error.localizedDescription
                 appendLog(step: stepCount, thought: "LLM Error", action: errText, isSuccess: false)
                 status = .failed(error: errText)
@@ -287,12 +314,12 @@ final class DinoAgentRuntime: ObservableObject {
             }
 
             self.currentThought = stepResponse.thought
-            if !stepResponse.thought.isEmpty {
-                history.append(["role": "assistant", "text": stepResponse.thought])
-            }
 
             // 5. Execute Tool Call
             guard let toolCall = stepResponse.toolCall else {
+                if !stepResponse.thought.isEmpty {
+                    history.append(["role": "assistant", "text": stepResponse.thought])
+                }
                 let directResponse = stepResponse.thought.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !directResponse.isEmpty {
                     // Conversational response without tool execution (e.g. greeting or direct answer)
@@ -309,7 +336,25 @@ final class DinoAgentRuntime: ObservableObject {
             }
 
             let toolName = toolCall.name
+            let toolId = toolCall.id
             let args = toolCall.arguments
+            history.append([
+                "role": "assistant",
+                "thought": stepResponse.thought,
+                "toolId": toolId,
+                "toolName": toolName,
+                "toolArgs": args
+            ])
+
+            func recordToolResult(_ text: String, isError: Bool = false) {
+                history.append([
+                    "role": "user",
+                    "toolUseId": toolId,
+                    "toolResultName": toolName,
+                    "content": text,
+                    "isError": isError
+                ])
+            }
 
             // Stagnation / Loop Guard: Detect identical repeated actions
             let currentSignature = "\(toolName):\(args)"
@@ -365,10 +410,16 @@ final class DinoAgentRuntime: ObservableObject {
                 return
 
             case "new_tab":
-                guard let urlStr = args["url"] as? String else { continue }
+                guard let urlStr = args["url"] as? String else {
+                    recordToolResult("Missing required 'url' argument.", isError: true)
+                    continue
+                }
                 let clean = urlStr.trimmingCharacters(in: .whitespacesAndNewlines)
                 let normalized = (clean.hasPrefix("http://") || clean.hasPrefix("https://")) ? clean : "https://\(clean)"
-                guard let targetURL = URL(string: normalized) else { continue }
+                guard let targetURL = URL(string: normalized) else {
+                    recordToolResult("Invalid URL: \(clean)", isError: true)
+                    continue
+                }
                 appendLog(step: stepCount, thought: stepResponse.thought, action: "Opening new tab: \(targetURL.host ?? normalized)", isSuccess: true)
 
                 let nextTab: Tab
@@ -381,18 +432,23 @@ final class DinoAgentRuntime: ObservableObject {
                     drivingTab.load(url: targetURL)
                     nextTab = drivingTab
                 }
-                history.append(["role": "user", "text": "Opened new tab at \(normalized) and switched focus to it."])
+                recordToolResult("Opened new tab at \(normalized) and switched focus to it.")
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 await nextTab.waitForNavigationSettled(timeout: 2.5)
 
             case "click":
-                guard let rawRef = args["ref"] as? String else { continue }
+                guard let rawRef = args["ref"] as? String else {
+                    recordToolResult("Missing required 'ref' argument.", isError: true)
+                    continue
+                }
                 let ref = rawRef.trimmingCharacters(in: CharacterSet(charactersIn: "[] \t\r\n"))
-                let actionContext = (args["reason"] as? String) ?? stepResponse.thought
+                let meta = refMetadata[ref]
+                let domContext = (meta?.label.isEmpty == false) ? meta!.label : ((args["reason"] as? String) ?? "")
 
-                // Security Gate: Check for high-stakes action
-                if DinoDOMSanitizer.isHighStakesAction(elementText: actionContext) {
-                    status = .waitingHITL(reason: "High-stakes action detected: '\(actionContext)'. Confirm to proceed.", question: nil)
+                // Security Gate: Check actual target DOM label and reason for high-stakes action
+                if DinoDOMSanitizer.isHighStakesAction(elementText: domContext, role: meta?.role) {
+                    recordToolResult("Paused for human confirmation before clicking '\(domContext.isEmpty ? ref : domContext)'.", isError: false)
+                    status = .waitingHITL(reason: "High-stakes action detected: '\(domContext.isEmpty ? ref : domContext)'. Confirm to proceed.", question: nil)
                     drivingTab.isAgentDriving = false
                     self.currentTab?.isAgentDriving = false
                     return
@@ -406,32 +462,35 @@ final class DinoAgentRuntime: ObservableObject {
                     result = nativeRes
                 }
                 if result.success {
-                    history.append(["role": "user", "text": "Clicked element [\(ref)]."])
+                    recordToolResult("Clicked element [\(ref)].")
                 } else {
                     let errMsg = result.message.isEmpty ? "Could not click element." : result.message
                     appendLog(step: stepCount, thought: stepResponse.thought, action: "Click failed: \(errMsg)", isSuccess: false)
-                    history.append(["role": "user", "text": "Click failed on [\(ref)]: \(errMsg). Try another element or action."])
+                    recordToolResult("Click failed on [\(ref)]: \(errMsg). Try another element or action.", isError: true)
                 }
                 try? await Task.sleep(nanoseconds: 700_000_000)
 
             case "type":
-                guard let rawRef = args["ref"] as? String, let text = args["text"] as? String else { continue }
+                guard let rawRef = args["ref"] as? String, let text = args["text"] as? String else {
+                    recordToolResult("Missing required 'ref' or 'text' argument.", isError: true)
+                    continue
+                }
                 let ref = rawRef.trimmingCharacters(in: CharacterSet(charactersIn: "[] \t\r\n"))
                 let pressEnter = (args["pressEnter"] as? Bool)
                     ?? (args["press_enter"] as? Bool)
                     ?? (args["submit"] as? Bool)
                     ?? (args["enter"] as? Bool)
-                    ?? (stepResponse.thought.localizedCaseInsensitiveContains("enter") || stepResponse.thought.localizedCaseInsensitiveContains("search"))
+                    ?? false
 
                 appendLog(step: stepCount, thought: stepResponse.thought, action: "Typed \"\(text.prefix(30))\" into [\(ref)]\(pressEnter ? " and pressed Enter" : "")", isSuccess: true)
                 let action = DinoAction(action: "type", target: ref, text: text, submit: pressEnter)
                 let result = (try? await drivingTab.performAction(action)) ?? DinoActionResult(success: false, message: "Execution error")
                 if result.success {
-                    history.append(["role": "user", "text": "Typed into [\(ref)]\(pressEnter ? " and submitted" : "")."])
+                    recordToolResult("Typed into [\(ref)]\(pressEnter ? " and submitted" : "").")
                 } else {
                     let errMsg = result.message.isEmpty ? "Could not type into element." : result.message
                     appendLog(step: stepCount, thought: stepResponse.thought, action: "Type failed: \(errMsg)", isSuccess: false)
-                    history.append(["role": "user", "text": "Typing failed on [\(ref)]: \(errMsg). Try clicking the search button or navigating directly to the URL."])
+                    recordToolResult("Typing failed on [\(ref)]: \(errMsg). Try clicking the search button or navigating directly to the URL.", isError: true)
                 }
                 try? await Task.sleep(nanoseconds: 800_000_000)
 
@@ -440,48 +499,73 @@ final class DinoAgentRuntime: ObservableObject {
                 let amount = (args["amount"] as? Int) ?? 400
                 appendLog(step: stepCount, thought: stepResponse.thought, action: "Scrolling \(direction) \(amount)px", isSuccess: true)
                 let action = DinoAction(action: "scroll", direction: direction, amount: CGFloat(amount))
-                _ = try? await drivingTab.performAction(action)
-                let scrollFeedback = consecutiveScrollCount >= 2
-                    ? "Scrolled \(direction) \(amount)px. NOTE: You have scrolled multiple times. If you are searching for a specific portal feature or sub-page (e.g. Attendance, Profile, Grades, Settings), it is in the navigation menu (☰) or sidebar drawer. Look for a menu or navigation button instead of continuing to scroll."
-                    : "Scrolled \(direction)."
-                history.append(["role": "user", "text": scrollFeedback])
+                let result = (try? await drivingTab.performAction(action)) ?? DinoActionResult(success: false, message: "Scroll failed")
+                let scrollFeedback = !result.success
+                    ? "Scroll failed: \(result.message)"
+                    : (consecutiveScrollCount >= 2
+                        ? "Scrolled \(direction) \(amount)px. NOTE: You have scrolled multiple times. If you are searching for a specific portal feature or sub-page, check the navigation menu (☰) or sidebar drawer instead."
+                        : "Scrolled \(direction).")
+                recordToolResult(scrollFeedback, isError: !result.success)
 
             case "navigate":
-                guard let urlStr = args["url"] as? String else { continue }
+                guard let urlStr = args["url"] as? String else {
+                    recordToolResult("Missing required 'url' argument.", isError: true)
+                    continue
+                }
                 let clean = urlStr.trimmingCharacters(in: .whitespacesAndNewlines)
                 let normalized = (clean.hasPrefix("http://") || clean.hasPrefix("https://")) ? clean : "https://\(clean)"
-                guard let targetURL = URL(string: normalized) else { continue }
+                guard let targetURL = URL(string: normalized) else {
+                    recordToolResult("Invalid URL: \(clean)", isError: true)
+                    continue
+                }
                 appendLog(step: stepCount, thought: stepResponse.thought, action: "Navigating to \(targetURL.host ?? normalized)", isSuccess: true)
                 drivingTab.load(url: targetURL)
-                history.append(["role": "user", "text": "Navigated to \(normalized)."])
+                recordToolResult("Navigated to \(normalized).")
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 await drivingTab.waitForNavigationSettled(timeout: 2.5)
 
             case "press_key", "key":
-                guard let key = (args["key"] as? String) ?? (args["name"] as? String) else { continue }
+                guard let key = (args["key"] as? String) ?? (args["name"] as? String) else {
+                    recordToolResult("Missing required 'key' argument.", isError: true)
+                    continue
+                }
                 appendLog(step: stepCount, thought: stepResponse.thought, action: "Pressing key \(key)", isSuccess: true)
-                let action = DinoAction(action: "keypress", key: key)
-                _ = try? await drivingTab.performAction(action)
-                history.append(["role": "user", "text": "Pressed key \(key)."])
+                let action = DinoAction(action: "press", key: key)
+                let result = (try? await drivingTab.performAction(action)) ?? DinoActionResult(success: false, message: "Key press failed")
+                if result.success {
+                    recordToolResult("Pressed key \(key).")
+                } else {
+                    appendLog(step: stepCount, thought: stepResponse.thought, action: "Key press failed: \(result.message)", isSuccess: false)
+                    recordToolResult("Key press failed: \(result.message)", isError: true)
+                }
                 try? await Task.sleep(nanoseconds: 400_000_000)
 
             case "hover":
-                guard let rawRef = args["ref"] as? String else { continue }
+                guard let rawRef = args["ref"] as? String else {
+                    recordToolResult("Missing required 'ref' argument.", isError: true)
+                    continue
+                }
                 let ref = rawRef.trimmingCharacters(in: CharacterSet(charactersIn: "[] \t\r\n"))
                 appendLog(step: stepCount, thought: stepResponse.thought, action: "Hovering over [\(ref)]", isSuccess: true)
                 let action = DinoAction(action: "hover", target: ref)
-                _ = try? await drivingTab.performAction(action)
-                history.append(["role": "user", "text": "Hovered over [\(ref)]."])
+                let result = (try? await drivingTab.performAction(action)) ?? DinoActionResult(success: false, message: "Hover failed")
+                if result.success {
+                    recordToolResult("Hovered over [\(ref)].")
+                } else {
+                    appendLog(step: stepCount, thought: stepResponse.thought, action: "Hover failed: \(result.message)", isSuccess: false)
+                    recordToolResult("Hover failed on [\(ref)]: \(result.message)", isError: true)
+                }
                 try? await Task.sleep(nanoseconds: 500_000_000)
 
             case "wait":
                 let sec = (args["seconds"] as? Double) ?? (args["duration"] as? Double) ?? 2.0
                 appendLog(step: stepCount, thought: stepResponse.thought, action: "Waiting \(sec)s for content to update", isSuccess: true)
                 try? await Task.sleep(nanoseconds: UInt64(min(sec, 10.0) * 1_000_000_000))
-                history.append(["role": "user", "text": "Waited \(sec)s."])
+                recordToolResult("Waited \(sec)s.")
 
             default:
                 appendLog(step: stepCount, thought: stepResponse.thought, action: "Unknown tool: \(toolName)", isSuccess: false)
+                recordToolResult("Unknown tool '\(toolName)'. Available tools: click, type, press_key, hover, scroll, wait, navigate, new_tab, ask_user, complete.", isError: true)
             }
 
             // Brief pause between steps for rendering & visual tracking

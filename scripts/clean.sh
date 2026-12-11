@@ -28,6 +28,7 @@ killall cfprefsd >/dev/null 2>&1 || true
 echo "==> Removing app data, caches, and WebKit stores..."
 rm -rf \
   "$HOME/Library/Preferences/tarun.dino.plist" \
+  "$HOME/Library/Application Support/dino" \
   "$HOME/Library/Application Support/Dino" \
   "$HOME/Library/Caches/tarun.dino" \
   "$HOME/Library/WebKit/tarun.dino" \

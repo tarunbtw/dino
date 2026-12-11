@@ -32,7 +32,7 @@ struct WelcomeView: View {
 
     var body: some View {
         ZStack {
-            DinoStageScene(spaceColor: "blue")
+            DinoStageScene()
                 .ignoresSafeArea()
 
             // Subtle radial center scrim for text contrast over any custom image or GIF
@@ -119,7 +119,7 @@ struct WelcomeView: View {
                             .foregroundStyle(Theme.ink.opacity(0.85))
                             .padding(.horizontal, 14)
                             .frame(height: 30)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .background(Theme.surface, in: Capsule())
                             .overlay {
                                 Capsule().strokeBorder(Theme.borderHover, lineWidth: 1)
                             }
@@ -164,7 +164,7 @@ struct WelcomeView: View {
     }
 
     private func importArcSpaces() {
-        guard let plan = arcPlan, let store = store else { return }
+        guard let plan = arcPlan, let store = store, !isImportingArc else { return }
         isImportingArc = true
         ArcImportService.shared.apply(plan: plan, into: store)
         hasImportedArc = true

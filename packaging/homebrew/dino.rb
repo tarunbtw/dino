@@ -7,10 +7,10 @@ cask "dino" do
   desc "Ultra-lightweight native macOS WebKit browser engine and agent runtime"
   homepage "https://github.com/tarunbtw/dino"
 
-  depends_on macos: :ventura
+  depends_on macos: :sequoia
 
   app "Dino.app"
-  binary "#{appdir}/Dino.app/Contents/MacOS/dino", target: "dino"
+  binary "#{appdir}/Dino.app/Contents/MacOS/Dino", target: "dino"
 
   postflight_steps do
     on_macos do
@@ -20,10 +20,13 @@ cask "dino" do
 
   zap trash: [
     "~/.dino",
+    "~/Library/Application Support/dino",
     "~/Library/Application Support/Dino",
     "~/Library/Caches/tarun.dino",
+    "~/Library/HTTPStorages/tarun.dino",
     "~/Library/Preferences/tarun.dino.plist",
-    "~/Library/Saved Application State/tarun.dino.savedState"
+    "~/Library/Saved Application State/tarun.dino.savedState",
+    "~/Library/WebKit/tarun.dino"
   ]
 end
 

@@ -94,6 +94,15 @@ actor TabActionQueue {
             isExecuting = false
         }
     }
+
+    func cancelAll() {
+        let pending = waiters
+        waiters.removeAll()
+        isExecuting = false
+        for waiter in pending {
+            waiter.resume()
+        }
+    }
 }
 
 /// Lifecycle execution tier for tabs under the memory governor.
@@ -123,23 +132,17 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     let actionQueue = TabActionQueue()
     var recentCrashTimestamps: [Date] = []
 
-    // MARK: - Navigation History Stacks
-    private var historyBackStack: [URL?] = []
-    private var historyForwardStack: [URL?] = []
+    // MARK: - Navigation History Stacks (Internal dino:// transitions only)
+    var historyBackStack: [URL?] = []
+    var historyForwardStack: [URL?] = []
 
     func updateNavigationState() {
-        let backAvailable: Bool = {
-            if isInternalPage {
-                return !historyBackStack.isEmpty
-            }
-            return webView.canGoBack || !historyBackStack.isEmpty
-        }()
-        let forwardAvailable: Bool = {
-            if isInternalPage {
-                return !historyForwardStack.isEmpty
-            }
-            return webView.canGoForward || !historyForwardStack.isEmpty
-        }()
+        let backAvailable = isInternalPage
+            ? !historyBackStack.isEmpty
+            : (webView.canGoBack || !historyBackStack.isEmpty)
+        let forwardAvailable = isInternalPage
+            ? !historyForwardStack.isEmpty
+            : (webView.canGoForward || !historyForwardStack.isEmpty)
         if self.canGoBack != backAvailable {
             self.canGoBack = backAvailable
         }
@@ -269,6 +272,7 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         return d
     }
     
+    private let frameBridgeNonce = UUID().uuidString
     var allowNextFileNavigation: Bool = false
     var currentNavigation: WKNavigation? = nil
     var blockedURLPatterns: [String] = []
@@ -319,7 +323,7 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     }
     
     /// The retained custom web view for this tab.
-    private(set) var webView: BrowserWebView
+    var webView: BrowserWebView
     
     /// Optional hook called when web content requests opening a new window (e.g. target="_blank").
     var onOpenURLInNewTab: ((URL) -> Void)?
@@ -343,7 +347,7 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     var onDidFocus: (() -> Void)?
     
     private(set) var hasLoaded: Bool = false
-    private var observers: [NSKeyValueObservation] = []
+    var observers: [NSKeyValueObservation] = []
 
     init(id: UUID = UUID(), initialURL: URL? = nil, configuration: WKWebViewConfiguration? = nil, profileType: DinoProfileType? = nil, isIncognito: Bool = false, isGhost: Bool = false, lazy: Bool = false) {
         self.id = id
@@ -367,14 +371,9 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         self.isBlank = (initialURL == nil || initialURL?.absoluteString == "about:blank")
         
         let baseConfig = configuration ?? ExtensionManager.shared.configuration(for: initialURL) ?? WebKitPool.makeConfiguration(profile: effectiveProfile, isIncognito: isIncognito)
-        // ponytail: Clone WKWebViewConfiguration and give this tab a dedicated WKUserContentController
-        // so child/popup tabs never mutate or steal script message handlers from their parent tab.
+        // Clone configuration so each tab owns isolated script message handlers while keeping WebExtensions and content blocker rules.
         let effectiveConfig = (baseConfig.copy() as? WKWebViewConfiguration) ?? baseConfig
-        let ucc = WKUserContentController()
-        for script in baseConfig.userContentController.userScripts {
-            ucc.addUserScript(script)
-        }
-        effectiveConfig.userContentController = ucc
+        let ucc = effectiveConfig.userContentController
 
         let webView = BrowserWebView(frame: NSRect(x: 0, y: 0, width: 1180, height: 730), configuration: effectiveConfig)
         webView.appearance = SettingsStore.shared.currentAppearance
@@ -386,9 +385,6 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         if #available(macOS 13.3, *) {
             webView.isInspectable = true
         }
-        if #available(macOS 14.0, *) {
-            webView.configuration.preferences.inactiveSchedulingPolicy = .none
-        }
         self.webView = webView
         
         super.init()
@@ -396,30 +392,7 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         webView.tab = self
         self.webView.navigationDelegate = self
         self.webView.uiDelegate = self
-        
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoConsole")
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoInspect")
-        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .page, name: "dinoNetwork")
-        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoNetwork")
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoZapper")
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoFrameBridge")
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoLinkHover")
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoAutofill")
-        ucc.add(WeakScriptMessageHandler(delegate: self), name: "dinoMedia")
-
-        let linkScript = WKUserScript(
-            source: TabScripts.linkHoverAndAutofillScript,
-            injectionTime: .atDocumentEnd,
-            forMainFrameOnly: false
-        )
-        ucc.addUserScript(linkScript)
-
-        let mediaScript = WKUserScript(
-            source: TabScripts.mediaPlaybackScript,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: false
-        )
-        ucc.addUserScript(mediaScript)
+        attachContentHandlers(to: ucc)
 
         setupObservers()
 
@@ -497,246 +470,84 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         }
     }
 
+    func attachContentHandlers(to ucc: WKUserContentController) {
+        ContentBlockerService.shared.attach(to: ucc)
+
+        let nonceScript = WKUserScript(
+            source: "window.__dino_bridge_nonce = \"\(frameBridgeNonce)\";",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false,
+            in: .defaultClient
+        )
+        ucc.addUserScript(nonceScript)
+
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .page, name: "dinoConsole")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .page, name: "dinoNetwork")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoNetwork")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoInspect")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoZapper")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoFrameBridge")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoLinkHover")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoAutofill")
+        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoMedia")
+
+        let linkScript = WKUserScript(
+            source: TabScripts.linkHoverAndAutofillScript,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: false,
+            in: .defaultClient
+        )
+        ucc.addUserScript(linkScript)
+
+        let mediaScript = WKUserScript(
+            source: TabScripts.mediaPlaybackScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false,
+            in: .defaultClient
+        )
+        ucc.addUserScript(mediaScript)
+    }
+
+    func detachContentHandlers(from ucc: WKUserContentController) {
+        ContentBlockerService.shared.detach(from: ucc)
+        ucc.removeScriptMessageHandler(forName: "dinoConsole", contentWorld: .page)
+        ucc.removeScriptMessageHandler(forName: "dinoNetwork", contentWorld: .page)
+        ucc.removeScriptMessageHandler(forName: "dinoNetwork", contentWorld: .defaultClient)
+        ucc.removeScriptMessageHandler(forName: "dinoInspect", contentWorld: .defaultClient)
+        ucc.removeScriptMessageHandler(forName: "dinoZapper", contentWorld: .defaultClient)
+        ucc.removeScriptMessageHandler(forName: "dinoFrameBridge", contentWorld: .defaultClient)
+        ucc.removeScriptMessageHandler(forName: "dinoLinkHover", contentWorld: .defaultClient)
+        ucc.removeScriptMessageHandler(forName: "dinoAutofill", contentWorld: .defaultClient)
+        ucc.removeScriptMessageHandler(forName: "dinoMedia", contentWorld: .defaultClient)
+    }
+
     /// Tear down observers and script handlers when tab is explicitly closed
     func cleanup() {
         observers.forEach { $0.invalidate() }
         observers.removeAll()
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoConsole")
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoInspect")
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoNetwork", contentWorld: .page)
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoNetwork", contentWorld: .defaultClient)
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoZapper")
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoFrameBridge")
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoLinkHover")
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoAutofill")
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dinoMedia")
+        dialogTimeoutTask?.cancel()
+        dialogTimeoutTask = nil
+        if let pending = pendingDialog {
+            pendingDialog = nil
+            pending.resolve(nil)
+        }
+        onDialogAppeared = nil
+        clearStagedUpload()
+        detachContentHandlers(from: webView.configuration.userContentController)
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.tab = nil
+        Task { [actionQueue] in
+            await actionQueue.cancelAll()
+        }
     }
 
     deinit {
         observers.forEach { $0.invalidate() }
         observers.removeAll()
-    }
-
-    var isInternalPage: Bool {
-        url?.scheme == "dino"
-    }
-
-    /// Loads a user-typed string (resolved via URLParser).
-    func load(text: String) {
-        let destination = URLParser.parse(text)
-        load(url: destination)
-    }
-
-    /// Loads a specific URL.
-    func load(url: URL) {
-        self.navigationSeq += 1
-        let seq = self.navigationSeq
-        self.lastNavigationStartTime = Date()
-        self.lastNavigationError = nil
-
-        let prev = self.url
-        if prev != url {
-            if let p = prev {
-                historyBackStack.append(p)
-            } else if !isBlank {
-                historyBackStack.append(nil)
-            }
-            historyForwardStack.removeAll()
-        }
-
-        self.url = url
-        if url.scheme == "dino" {
-            self.isBlank = false
-            self.isLoading = false
-            self.title = "Settings"
-            updateNavigationState()
-            return
-        }
-
-        if url.scheme == ExtensionManager.scheme || url.scheme == "webkit-extension" {
-            if let host = url.host, let ext = ExtensionManager.shared.installed.first(where: { $0.id == host }) {
-                self.title = ext.name
-            }
-            ensureConfiguration(for: url)
-        }
-
-        self.isBlank = (url.absoluteString == "about:blank")
-        self.favicon = nil
-        self.lastDialog = nil
-        if let pending = self.pendingDialog {
-            self.pendingDialog = nil
-            self.dialogTimeoutTask?.cancel()
-            self.dialogTimeoutTask = nil
-            pending.resolve(nil)
-        }
-        webView.setMagnification(1.0, centeredAt: .zero)
-        if webView.isLoading {
-            webView.stopLoading()
-        }
-        if url.isFileURL {
-            let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
-            if DinoAgentServer.isSensitivePath(resolved.path) {
-                print("[dino] Blocked attempt to navigate to sensitive file: \(resolved.path)")
-                DinoAgentServer.shared.recordSecurityAudit(type: "sensitive_file_blocked", message: "Navigation to sensitive file blocked: \(resolved.path)", isBlocked: true)
-                self.isLoading = false
-                self.title = "Access Denied"
-                return
-            }
-            self.allowNextFileNavigation = true
-            let ext = resolved.pathExtension.lowercased()
-            let isWebDocument = ["html", "htm", "xhtml", "svg", "pdf"].contains(ext)
-            let readDir = resolved.pathComponents.count > 2 ? resolved.deletingLastPathComponent() : URL(fileURLWithPath: "/")
-            self.url = resolved
-            if isWebDocument {
-                self.currentNavigation = webView.loadFileURL(resolved, allowingReadAccessTo: readDir)
-            } else {
-                if let data = try? Data(contentsOf: resolved) {
-                    let mimeType = UTType(filenameExtension: ext)?.preferredMIMEType ?? "text/plain"
-                    self.currentNavigation = webView.load(data, mimeType: mimeType, characterEncodingName: "utf-8", baseURL: resolved)
-                } else {
-                    self.currentNavigation = webView.loadFileURL(resolved, allowingReadAccessTo: readDir)
-                }
-            }
-        } else {
-            let request = URLRequest(url: url)
-            self.currentNavigation = webView.load(request)
-        }
-        recordNavigation(self.currentNavigation, for: seq)
-        fetchFavicon(for: url)
-        updateNavigationState()
-    }
-
-    /// Dynamically switches the web view configuration if navigating to an extension that requires WKWebExtensionContext.webViewConfiguration.
-    func ensureConfiguration(for targetURL: URL) {
-        guard (targetURL.scheme == ExtensionManager.scheme || targetURL.scheme == "webkit-extension"),
-              let host = targetURL.host,
-              let targetConfig = ExtensionManager.shared.contexts[host]?.webViewConfiguration,
-              webView.configuration !== targetConfig else {
-            return
-        }
-
-        observers.forEach { $0.invalidate() }
-        observers.removeAll()
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
-        webView.tab = nil
-
-        let newWebView = BrowserWebView(frame: NSRect(x: 0, y: 0, width: 1180, height: 730), configuration: targetConfig)
-        newWebView.appearance = SettingsStore.shared.currentAppearance
-        newWebView.customUserAgent = WebKitPool.customUserAgent
-        newWebView.allowsBackForwardNavigationGestures = false
-        newWebView.allowsMagnification = false
-        newWebView.setMagnification(1.0, centeredAt: .zero)
-        newWebView.pageZoom = 1.0
-        newWebView.tab = self
-        newWebView.navigationDelegate = self
-        newWebView.uiDelegate = self
-        self.webView = newWebView
-        setupObservers()
-
-        if DinoHeadlessManager.isHeadless {
-            DinoHeadlessManager.shared.attachTabWebView(webView)
-        }
-    }
-
-    func goBack() {
-        stepHistory(forward: false)
-    }
-
-    func goForward() {
-        stepHistory(forward: true)
-    }
-
-    private func stepHistory(forward: Bool) {
-        let canNativeStep = forward ? webView.canGoForward : webView.canGoBack
-
-        func popTarget() -> URL? {
-            forward ? historyForwardStack.removeLast() : historyBackStack.removeLast()
-        }
-        func pushOpposite(_ current: URL) {
-            if forward {
-                historyBackStack.append(current)
-            } else {
-                historyForwardStack.append(current)
-            }
-        }
-        func applyFallback(_ target: URL?) {
-            if let cur = self.url {
-                pushOpposite(cur)
-            }
-            if let target = target {
-                if target.scheme == "dino" {
-                    self.url = target
-                    self.isBlank = false
-                    self.title = "Settings"
-                } else if isInternalPage {
-                    self.url = target
-                    self.isBlank = (target.absoluteString == "about:blank")
-                    if webView.url == target {
-                        self.title = webView.title ?? target.host ?? "New Tab"
-                    } else {
-                        self.currentNavigation = webView.load(URLRequest(url: target))
-                    }
-                } else {
-                    load(url: target)
-                }
-            } else {
-                self.url = nil
-                self.isBlank = true
-                self.title = "New Tab"
-            }
-            updateNavigationState()
-        }
-
-        let hasStack = forward ? !historyForwardStack.isEmpty : !historyBackStack.isEmpty
-        if isInternalPage, hasStack {
-            applyFallback(popTarget())
-            return
-        }
-
-        if canNativeStep {
-            _ = forward ? webView.goForward() : webView.goBack()
-            updateNavigationState()
-            return
-        }
-
-        if hasStack {
-            applyFallback(popTarget())
-        }
-    }
-
-    func reload() {
-        if isInternalPage { return }
-        self.currentNavigation = webView.reload()
-    }
-
-    func stopLoading() {
-        webView.stopLoading()
-    }
-
-    // MARK: - Browser Page Zoom (Standards-compliant HTML reflow zoom: ⌘+, ⌘-, ⌘0)
-    var currentZoom: Double {
-        webView.pageZoom
-    }
-
-    func zoomIn() {
-        guard !isInternalPage else { return }
-        let next = min(webView.pageZoom + 0.1, 3.0)
-        webView.pageZoom = (next * 10).rounded() / 10.0
-    }
-
-    func zoomOut() {
-        guard !isInternalPage else { return }
-        let next = max(webView.pageZoom - 0.1, 0.5)
-        webView.pageZoom = (next * 10).rounded() / 10.0
-    }
-
-    func resetZoom() {
-        guard !isInternalPage else { return }
-        webView.pageZoom = 1.0
-        if webView.magnification != 1.0 {
-            webView.setMagnification(1.0, centeredAt: .zero)
-        }
+        dialogTimeoutTask?.cancel()
+        stagedUploadTimeoutTimer?.invalidate()
     }
 
     // MARK: - Find in Page (⌘F)
@@ -744,60 +555,6 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     @Published var findQuery: String = ""
     @Published var findHasMatches: Bool = false
     @Published var findCount: Int? = nil
-
-    func findInPage(_ query: String, forward: Bool = true) {
-        let line = query.split(whereSeparator: \.isNewline).joined(separator: " ")
-        let cleanQuery = String(line.prefix(200))
-        self.findQuery = cleanQuery
-        guard !cleanQuery.isEmpty else {
-            clearFind()
-            return
-        }
-
-        let config = WKFindConfiguration()
-        config.backwards = !forward
-        config.caseSensitive = false
-        config.wraps = true
-
-        webView.find(cleanQuery, configuration: config) { [weak self] result in
-            Task { @MainActor in
-                self?.findHasMatches = result.matchFound
-            }
-        }
-
-        // Count occurrences
-        let js = """
-        (function(q, limit) {
-            const t = document.body ? document.body.innerText.toLocaleLowerCase() : "";
-            const n = String(q).toLocaleLowerCase();
-            if (!n) return 0;
-            let c = 0, at = t.indexOf(n);
-            while (at !== -1 && c < limit) { c++; at = t.indexOf(n, at + n.length); }
-            return c;
-        })(\(cleanQuery.debugDescription), 1000);
-        """
-        webView.evaluateJavaScript(js) { [weak self] val, _ in
-            Task { @MainActor in
-                if let num = val as? NSNumber {
-                    self?.findCount = min(max(num.intValue, 1), 1000)
-                } else {
-                    self?.findCount = nil
-                }
-            }
-        }
-    }
-
-    func clearFind() {
-        findQuery = ""
-        findHasMatches = false
-        findCount = nil
-        webView.evaluateJavaScript("window.getSelection().removeAllRanges()", completionHandler: nil)
-    }
-
-    func closeFind() {
-        isFindBarVisible = false
-        clearFind()
-    }
 
     // MARK: - Media & Sound Playback
     @Published var isPlayingAudio: Bool = false {
@@ -816,317 +573,4 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     }
     var onMediaPlaybackStateChanged: (() -> Void)?
 
-    func toggleMediaPlayback() {
-        if isPlayingAudio {
-            isAudioPausedByPlayer = true
-            isPlayingAudio = false
-            executeMediaControl(pause: true)
-        } else {
-            isAudioPausedByPlayer = false
-            isPlayingAudio = true
-            executeMediaControl(pause: false)
-        }
-    }
-
-    private func executeMediaControl(pause: Bool) {
-        let js = """
-        (function() {
-            try {
-                const yt = document.getElementById('movie_player');
-                if (yt) {
-                    if (\(pause) && typeof yt.pauseVideo === 'function') yt.pauseVideo();
-                    else if (!\(pause) && typeof yt.playVideo === 'function') yt.playVideo();
-                }
-            } catch (e) {}
-
-            const media = document.querySelectorAll('audio, video');
-            for (let i = 0; i < media.length; i++) {
-                const el = media[i];
-                if (\(pause)) {
-                    try { el.pause(); } catch(e) {}
-                } else {
-                    try {
-                        var p = el.play();
-                        if (p && typeof p.catch === 'function') p.catch(function() {});
-                    } catch(e) {}
-                }
-            }
-        })();
-        """
-        webView.evaluateJavaScript(js, completionHandler: nil)
-    }
-
-    func checkMediaPlayback() {
-        guard !isBlank, !isInternalPage else { return }
-        let js = """
-        (function() {
-            try {
-                const elements = document.querySelectorAll('audio, video');
-                for (let i = 0; i < elements.length; i++) {
-                    const el = elements[i];
-                    if (!el.paused && !el.ended && (el.currentTime > 0 || el.readyState >= 2)) {
-                        return true;
-                    }
-                }
-                if (document.title && document.title.includes('▶')) {
-                    return true;
-                }
-            } catch(e) {}
-            return false;
-        })()
-        """
-        webView.evaluateJavaScript(js) { [weak self] val, _ in
-            Task { @MainActor in
-                if let playing = val as? Bool {
-                    self?.isPlayingAudio = playing
-                }
-            }
-        }
-    }
-
-    // MARK: - Native Print & PDF Export (⌘P)
-    func printPage() {
-        guard !isInternalPage else { return }
-        let printInfo = NSPrintInfo.shared
-        printInfo.orientation = .portrait
-        printInfo.horizontalPagination = .automatic
-        printInfo.verticalPagination = .automatic
-
-        let printOperation = webView.printOperation(with: printInfo)
-        if let window = webView.window {
-            printOperation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
-        } else {
-            printOperation.run()
-        }
-    }
-
-    // MARK: - Developer Drawer & Live Inspection
-    func appendConsoleEntry(level: ConsoleEntry.Level, message: String) {
-        let entry = ConsoleEntry(level: level, message: message)
-        if consoleEntries.count > 600 {
-            consoleEntries.removeFirst(100)
-        }
-        consoleEntries.append(entry)
-    }
-
-    func startElementInspector() {
-        guard !isInternalPage && !isBlank else { return }
-        isInspectorActive = true
-        webView.evaluateJavaScript(TabScripts.startInspector, completionHandler: nil)
-    }
-
-    func highlightInspectedElement() {
-        guard let selector = inspectedElementInfo?.selector, !selector.isEmpty else { return }
-        webView.evaluateJavaScript(TabScripts.highlightElement(selector: selector), completionHandler: nil)
-    }
-
-    // MARK: - Element Zapper (Hide Anything ⇧⌘H)
-    func toggleElementZapper() {
-        guard !isInternalPage && !isBlank else { return }
-        if isZapperActive {
-            stopElementZapper()
-        } else {
-            startElementZapper()
-        }
-    }
-
-    func startElementZapper() {
-        guard !isInternalPage && !isBlank else { return }
-        isZapperActive = true
-        NSCursor.crosshair.set()
-        webView.evaluateJavaScript(TabScripts.startZapper, completionHandler: nil)
-    }
-
-    func stopElementZapper() {
-        isZapperActive = false
-        objectWillChange.send()
-        NSCursor.arrow.set()
-        webView.evaluateJavaScript(TabScripts.stopZapper, completionHandler: nil)
-    }
-
-    /// Clears all zapped selectors for current host and restores hidden elements on the page immediately
-    func unhideAllZappedElements() {
-        guard let host = url?.host ?? webView.url?.host else { return }
-        ZapperStore.shared.clearSelectors(for: host)
-        webView.evaluateJavaScript("document.getElementById('dino-zapped-rules')?.remove()", completionHandler: nil)
-    }
-
-    // MARK: - Reading Mode (⇧⌘R)
-    func toggleReaderMode() {
-        if isReaderModeActive {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                self.isReaderModeActive = false
-                self.readerArticle = nil
-            }
-            return
-        }
-        guard !isInternalPage && !isBlank else { return }
-
-        webView.evaluateJavaScript(TabScripts.extractReaderArticle) { [weak self] result, error in
-            guard let self = self, let dict = result as? [String: Any] else { return }
-            let title = dict["title"] as? String ?? self.title
-            let byline = dict["byline"] as? String ?? ""
-            let siteName = dict["siteName"] as? String ?? (self.url?.host ?? "")
-            let paragraphs = dict["paragraphs"] as? [String] ?? []
-            let wordCount = dict["wordCount"] as? Int ?? 0
-            let readingTime = dict["readingTime"] as? Int ?? 1
-
-            guard !paragraphs.isEmpty else { return }
-
-            self.readerArticle = ReaderArticle(
-                title: title,
-                byline: byline,
-                siteName: siteName,
-                paragraphs: paragraphs,
-                wordCount: wordCount,
-                readingTimeMinutes: readingTime,
-                url: self.url
-            )
-            withAnimation(.easeInOut(duration: 0.18)) {
-                self.isReaderModeActive = true
-            }
-        }
-    }
-
-    // MARK: - Picture-in-Picture (Floating Video ⇧⌘P)
-    func togglePictureInPicture() {
-        let js = """
-        (function() {
-            const v = document.querySelector('video');
-            if (!v) return false;
-            if (document.pictureInPictureElement) {
-                document.exitPictureInPicture();
-                return false;
-            } else if (v.requestPictureInPicture) {
-                v.requestPictureInPicture();
-                return true;
-            } else if (v.webkitSetPresentationMode) {
-                const current = v.webkitPresentationMode;
-                v.webkitSetPresentationMode(current === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
-                return true;
-            }
-            return false;
-        })()
-        """
-        webView.evaluateJavaScript(js, completionHandler: nil)
-    }
-
-
-    // MARK: - KVO Observers
-    private func setupObservers() {
-        observers.append(webView.observe(\.title, options: [.new]) { [weak self] wv, _ in
-            guard let self else { return }
-            let newTitle = wv.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            Task { @MainActor [weak self] in
-                guard let self, !self.isInternalPage else { return }
-                if !newTitle.isEmpty {
-                    self.title = newTitle
-                } else if let url = self.url ?? self.webView.url,
-                          (url.scheme == ExtensionManager.scheme || url.scheme == "webkit-extension"),
-                          let host = url.host,
-                          let ext = ExtensionManager.shared.installed.first(where: { $0.id == host }) {
-                    self.title = ext.name
-                } else {
-                    self.title = self.url?.host ?? "New Tab"
-                }
-                ExtensionManager.shared.tabDidChange(self, properties: [.title])
-
-                // Real-time title-based media playback observation (e.g. YouTube "▶ Title")
-                if newTitle.contains("▶") {
-                    self.isPlayingAudio = true
-                    self.isAudioPausedByPlayer = false
-                } else if self.isPlayingAudio {
-                    self.checkMediaPlayback()
-                }
-            }
-        })
-
-        observers.append(webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
-            guard let self else { return }
-            let newURL = wv.url
-            Task { @MainActor [weak self] in
-                guard let self, !self.isInternalPage else { return }
-                if let newURL = newURL {
-                    self.url = newURL
-                    self.isBlank = (newURL.absoluteString == "about:blank")
-                    self.fetchFavicon(for: newURL)
-                } else if self.url == nil {
-                    self.isBlank = true
-                }
-                self.updateNavigationState()
-                ExtensionManager.shared.tabDidChange(self, properties: [.URL])
-            }
-        })
-
-        observers.append(webView.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
-            guard let self else { return }
-            let loading = wv.isLoading
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.isLoading = loading
-                if !loading {
-                    self.lastNavigationFinishTime = Date()
-                } else {
-                    self.lastNavigationStartTime = Date()
-                }
-                ExtensionManager.shared.tabDidChange(self, properties: [.loading])
-            }
-        })
-
-        observers.append(webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
-            guard let self else { return }
-            let progress = wv.estimatedProgress
-            Task { @MainActor [weak self] in
-                self?.estimatedProgress = progress
-            }
-        })
-
-        observers.append(webView.observe(\.canGoBack, options: [.initial, .new]) { [weak self] _, _ in
-            guard let self else { return }
-            if Thread.isMainThread {
-                MainActor.assumeIsolated {
-                    self.updateNavigationState()
-                }
-            } else {
-                DispatchQueue.main.async { [weak self] in
-                    self?.updateNavigationState()
-                }
-            }
-        })
-
-        observers.append(webView.observe(\.canGoForward, options: [.initial, .new]) { [weak self] _, _ in
-            guard let self else { return }
-            if Thread.isMainThread {
-                MainActor.assumeIsolated {
-                    self.updateNavigationState()
-                }
-            } else {
-                DispatchQueue.main.async { [weak self] in
-                    self?.updateNavigationState()
-                }
-            }
-        })
-    }
-
-    // MARK: - Favicon Fetching
-    func fetchFavicon(for url: URL) {
-        guard url.scheme == "http" || url.scheme == "https", let host = url.host, !host.isEmpty else {
-            self.favicon = nil
-            return
-        }
-
-        if let cached = FaviconService.shared.cachedFavicon(for: host) {
-            self.favicon = cached
-            return
-        }
-
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            if let image = await FaviconService.shared.loadFavicon(for: url) {
-                if self.url?.host == host || self.webView.url?.host == host {
-                    self.favicon = image
-                }
-            }
-        }
-    }
 }

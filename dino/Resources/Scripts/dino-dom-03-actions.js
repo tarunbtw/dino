@@ -1,5 +1,5 @@
             // 2. Dispatches synthetic and realistic user actions
-            performAction: function(actionObj) {
+            performAction: async function(actionObj) {
                 try {
                     var dino = this || (typeof window !== 'undefined' ? (window.__dino || window.dino) : {});
                     var action = (actionObj.action || actionObj.type || '').trim().toLowerCase();
@@ -9,6 +9,14 @@
 
                     if (!action) {
                         return { success: false, code: 'INVALID_ACTION', message: "Missing required 'type' or 'action' field" };
+                    }
+
+                    var targetRequiredActions = ['type', 'clear', 'selectoption', 'highlight', 'upload'];
+                    if (targetRequiredActions.indexOf(action) !== -1 && !targetId) {
+                        return { success: false, code: 'MISSING_TARGET', message: 'No target element specified for ' + action + ' action' };
+                    }
+                    if (action === 'drag' && !targetId && (actionObj.x === undefined || actionObj.y === undefined)) {
+                        return { success: false, code: 'MISSING_TARGET', message: 'No target element or coordinates specified for drag action' };
                     }
 
                     if (targetId) {
@@ -22,7 +30,80 @@
                             el = this.elements[targetId];
                         } else if (this.elements && this.elements[rawId] && this.isNodeConnected(this.elements[rawId])) {
                             el = this.elements[rawId];
-                        } else {
+                        }
+
+                        // Sub-frame action routing for frame-qualified targets (e.g. 'f1:e2') when not directly connected in parent
+                        var frameTarget = !el ? parseFrameTarget(targetId) : null;
+                        if (frameTarget) {
+                            var fId = frameTarget.frameId;
+                            var eId = frameTarget.elementId;
+                            var ifr = document.querySelector('iframe[data-dino-frame="' + fId + '"]');
+                            if (!ifr && fId.indexOf('f') === 0) {
+                                var ifrIdx = parseInt(fId.substring(1), 10) - 1;
+                                var allIfrs = document.querySelectorAll('iframe');
+                                if (ifrIdx >= 0 && ifrIdx < allIfrs.length) {
+                                    ifr = allIfrs[ifrIdx];
+                                    try { ifr.setAttribute('data-dino-frame', fId); } catch(e) {}
+                                }
+                            }
+                            if (!ifr || !ifr.contentWindow) {
+                                return {
+                                    success: false,
+                                    code: 'FRAME_NOT_FOUND',
+                                    message: 'Subframe ' + fId + ' not found for target ' + targetId,
+                                    elementId: targetId
+                                };
+                            }
+                            try {
+                                return await new Promise(function(resolve) {
+                                    var settled = false;
+                                    var channel = new MessageChannel();
+                                    var timer = setTimeout(function() {
+                                        if (settled) return;
+                                        settled = true;
+                                        try { channel.port1.close(); } catch(e) {}
+                                        resolve({
+                                            success: false,
+                                            code: 'FRAME_TIMEOUT',
+                                            message: 'Subframe ' + fId + ' timed out handling ' + action + ' on ' + eId,
+                                            elementId: targetId
+                                        });
+                                    }, 5000);
+                                    channel.port1.onmessage = function(evt) {
+                                        if (settled) return;
+                                        settled = true;
+                                        clearTimeout(timer);
+                                        try { channel.port1.close(); } catch(e) {}
+                                        resolve((evt && evt.data) ? evt.data : {
+                                            success: false,
+                                            code: 'FRAME_ROUTING_ERROR',
+                                            message: 'Empty response from subframe ' + fId,
+                                            elementId: targetId
+                                        });
+                                    };
+                                    var forwardedAction = Object.assign({}, actionObj, {
+                                        target: eId,
+                                        elementId: eId,
+                                        selector: undefined
+                                    });
+                                    ifr.contentWindow.postMessage({
+                                        type: '__dino_frame_action',
+                                        __nonce: window.__dino_bridge_nonce || '',
+                                        target: eId,
+                                        action: forwardedAction
+                                    }, '*', [channel.port2]);
+                                });
+                            } catch(err) {
+                                return {
+                                    success: false,
+                                    code: 'FRAME_ROUTING_ERROR',
+                                    message: 'Failed to dispatch action to frame ' + fId + ': ' + String(err),
+                                    elementId: targetId
+                                };
+                            }
+                        }
+
+                        if (!el) {
                             el = this.findInTree(document, targetId);
                             if (!el) {
                                 try { el = document.querySelector(targetId); } catch(e) {}
@@ -44,77 +125,32 @@
                             }
                         }
 
-                    // In-place self-healing for stale node references or incompatible nodes
-                    if ((!el || isIncompatible) && this.selfHealElement) {
-                        var healed = this.selfHealElement(targetId, action);
-                        if (healed) {
-                            el = healed;
-                            wasHealed = true;
-                            isIncompatible = false;
-                            if (!this.elements) this.elements = {};
-                            this.elements[targetId] = el;
-                            try { el.setAttribute('data-dino-id', targetId); } catch(e) {}
+                        // In-place self-healing for stale node references or incompatible nodes
+                        if ((!el || isIncompatible) && this.selfHealElement) {
+                            var healed = this.selfHealElement(targetId, action);
+                            if (healed) {
+                                el = healed;
+                                wasHealed = true;
+                                isIncompatible = false;
+                                if (!this.elements) this.elements = {};
+                                this.elements[targetId] = el;
+                                try { el.setAttribute('data-dino-id', targetId); } catch(e) {}
+                            }
                         }
-                    }
 
-                    // If still incompatible after healing attempt, explicitly report STALE_REF
-                    if (el && isIncompatible) {
-                        var currentDesc = '<' + (el.tagName ? el.tagName.toLowerCase() : 'element') + '>';
-                        var expectedDesc = (sig && sig.tag) ? '<' + sig.tag + '>' : (action === 'upload' ? 'a file input control' : 'an editable control');
-                        return {
-                            success: false,
-                            staleRef: true,
-                            code: 'STALE_REF',
-                            message: "Stale element reference '" + targetId + "': target was snapshotted as " + expectedDesc + " but currently resolves to " + currentDesc + " which is incompatible with '" + action + "'. The DOM shifted or reloaded. Please call dino_snap to get fresh element refs.",
-                            elementId: targetId
-                        };
-                    }
-                }
-
-                var targetRequiredActions = ['type', 'clear', 'selectoption', 'highlight', 'upload'];
-                if (targetRequiredActions.indexOf(action) !== -1 && !targetId) {
-                    return { success: false, code: 'MISSING_TARGET', message: 'No target element specified for ' + action + ' action' };
-                }
-                if (action === 'drag' && !targetId && (actionObj.x === undefined || actionObj.y === undefined)) {
-                    return { success: false, code: 'MISSING_TARGET', message: 'No target element or coordinates specified for drag action' };
-                }
-
-                // Sub-frame action routing for frame-qualified targets (e.g. 'f1:e2' or 'e2:f1')
-                var frameTarget = parseFrameTarget(targetId);
-                if (frameTarget) {
-                    var fId = frameTarget.frameId;
-                    var eId = frameTarget.elementId;
-                    var ifr = document.querySelector('iframe[data-dino-frame="' + fId + '"]');
-                    if (!ifr && fId.indexOf('f') === 0) {
-                        var ifrIdx = parseInt(fId.substring(1), 10) - 1;
-                        var allIfrs = document.querySelectorAll('iframe');
-                        if (ifrIdx >= 0 && ifrIdx < allIfrs.length) {
-                            ifr = allIfrs[ifrIdx];
-                            try { ifr.setAttribute('data-dino-frame', fId); } catch(e) {}
-                        }
-                    }
-                    if (ifr && ifr.contentWindow) {
-                        try {
-                            ifr.contentWindow.postMessage({
-                                type: '__dino_frame_action',
-                                target: eId,
-                                action: actionObj
-                            }, '*');
-                            return {
-                                success: true,
-                                message: 'Routed ' + action + ' to subframe ' + fId + ' on element ' + eId,
-                                elementId: targetId
-                            };
-                        } catch(err) {
+                        // If still incompatible after healing attempt, explicitly report STALE_REF
+                        if (el && isIncompatible) {
+                            var currentDesc = '<' + (el.tagName ? el.tagName.toLowerCase() : 'element') + '>';
+                            var expectedDesc = (sig && sig.tag) ? '<' + sig.tag + '>' : (action === 'upload' ? 'a file input control' : 'an editable control');
                             return {
                                 success: false,
-                                code: 'FRAME_ROUTING_ERROR',
-                                message: 'Failed to dispatch action to frame ' + fId + ': ' + String(err),
+                                staleRef: true,
+                                code: 'STALE_REF',
+                                message: "Stale element reference '" + targetId + "': target was snapshotted as " + expectedDesc + " but currently resolves to " + currentDesc + " which is incompatible with '" + action + "'. The DOM shifted or reloaded. Please call dino_snap to get fresh element refs.",
                                 elementId: targetId
                             };
                         }
                     }
-                }
 
                 if (!el && actionObj.x !== undefined && actionObj.y !== undefined) {
                     el = document.elementFromPoint(actionObj.x, actionObj.y);
@@ -185,7 +221,7 @@
                                 cyC = Math.round(rectC.top + actionObj.y);
                             }
 
-                            // Occlusion hit-testing: unless force: true, clicks hit what is physically on top
+                            // Occlusion hit-testing: reject obscured targets unless force: true
                             if (!actionObj.force) {
                                 try {
                                     var topEl = elDoc.elementFromPoint(cxC, cyC);
@@ -193,9 +229,18 @@
                                         var rootNode = el.getRootNode ? el.getRootNode() : null;
                                         var host = (rootNode && rootNode.host) ? rootNode.host : null;
                                         if (topEl !== host && (!host || !host.contains(topEl))) {
-                                            wasObscured = true;
                                             interceptorTag = topEl.tagName ? topEl.tagName.toLowerCase() : 'overlay';
-                                            targetToClick = topEl;
+                                            return {
+                                                success: false,
+                                                code: 'ELEMENT_OBSCURED',
+                                                message: "Target element '" + (targetId || 'element') + "' is obscured by <" + interceptorTag + "> at (" + cxC + ", " + cyC + "). Pass force: true to click anyway.",
+                                                elementId: targetId,
+                                                obscured: true,
+                                                isObscured: true,
+                                                interceptedBy: interceptorTag,
+                                                occludedBy: interceptorTag,
+                                                centerCoordinates: { x: Math.round(cxC), y: Math.round(cyC) }
+                                            };
                                         }
                                     }
                                 } catch(e) {}
@@ -259,27 +304,18 @@
                             targetToClick.dispatchEvent(mdown);
                             targetToClick.dispatchEvent(pup);
                             targetToClick.dispatchEvent(mup);
-                            targetToClick.dispatchEvent(clickEvt);
 
-                            var isStandardClickTarget = (targetToClick.tagName === 'BUTTON' || targetToClick.tagName === 'A' || targetToClick.tagName === 'INPUT');
-                            if (isStandardClickTarget && actionObj.x === undefined && actionObj.y === undefined) {
-                                try { targetToClick.click(); } catch(e) {}
+                            var isStandardClickTarget = (targetToClick.tagName === 'BUTTON' || targetToClick.tagName === 'A' || targetToClick.tagName === 'INPUT' || targetToClick.tagName === 'LABEL' || targetToClick.tagName === 'SELECT' || targetToClick.tagName === 'TEXTAREA');
+                            if (isStandardClickTarget && actionObj.x === undefined && actionObj.y === undefined && typeof targetToClick.click === 'function') {
+                                try { targetToClick.click(); } catch(e) { targetToClick.dispatchEvent(clickEvt); }
+                            } else {
+                                targetToClick.dispatchEvent(clickEvt);
                             }
 
-                            if (this.pulseVirtualCursor) this.pulseVirtualCursor(cxC, cyC);
-
-                            if (wasObscured) {
-                                return {
-                                    success: true,
-                                    message: 'Clicked point of ' + (targetId || 'element') + ' (intercepted by <' + interceptorTag + '>)',
-                                    elementId: targetId,
-                                    obscured: true,
-                                    isObscured: true,
-                                    interceptedBy: interceptorTag,
-                                    occludedBy: interceptorTag,
-                                    centerCoordinates: { x: Math.round(cxC), y: Math.round(cyC) }
-                                };
-                            }
+                            var vRectC = (this.getElementViewportRect && el) ? this.getElementViewportRect(el) : rectC;
+                            var vCxC = Math.round((vRectC.left || 0) + (actionObj.x !== undefined ? actionObj.x : ((vRectC.width || 0) / 2)));
+                            var vCyC = Math.round((vRectC.top || 0) + (actionObj.y !== undefined ? actionObj.y : ((vRectC.height || 0) / 2)));
+                            if (this.pulseVirtualCursor) this.pulseVirtualCursor(vCxC, vCyC);
 
                             return {
                                 success: true,
@@ -287,7 +323,7 @@
                                 elementId: targetId,
                                 obscured: false,
                                 isObscured: false,
-                                centerCoordinates: { x: Math.round(cxC), y: Math.round(cyC) }
+                                centerCoordinates: { x: vCxC, y: vCyC }
                             };
                         } else if (actionObj.x !== undefined && actionObj.y !== undefined) {
                             var hit = document.elementFromPoint(actionObj.x, actionObj.y);
@@ -476,6 +512,13 @@
                             cxH = (targetId && rH && (rH.width > 0 || rH.height > 0)) ? Math.round(rH.left + actionObj.x) : Math.round(actionObj.x);
                             cyH = (targetId && rH && (rH.width > 0 || rH.height > 0)) ? Math.round(rH.top + actionObj.y) : Math.round(actionObj.y);
                         }
+                        var vRectH = (this.getElementViewportRect && el) ? this.getElementViewportRect(el) : rH;
+                        var vCxH = Math.round(vRectH.left + (vRectH.width ? vRectH.width / 2 : 0));
+                        var vCyH = Math.round(vRectH.top + (vRectH.height ? vRectH.height / 2 : 0));
+                        if (actionObj.x !== undefined && actionObj.y !== undefined) {
+                            vCxH = (targetId && vRectH && (vRectH.width > 0 || vRectH.height > 0)) ? Math.round(vRectH.left + actionObj.x) : Math.round(actionObj.x);
+                            vCyH = (targetId && vRectH && (vRectH.width > 0 || vRectH.height > 0)) ? Math.round(vRectH.top + actionObj.y) : Math.round(actionObj.y);
+                        }
                         var pH = { bubbles: true, cancelable: true, view: elWinH, clientX: cxH, clientY: cyH, screenX: cxH, screenY: cyH, pointerId: 1, pointerType: 'mouse', isPrimary: true };
                         var eH = { bubbles: false, cancelable: false, view: elWinH, clientX: cxH, clientY: cyH, screenX: cxH, screenY: cyH, pointerId: 1, pointerType: 'mouse', isPrimary: true };
                         el.dispatchEvent(new elWinH.PointerEvent('pointerover', pH));
@@ -485,14 +528,14 @@
                         el.dispatchEvent(new elWinH.MouseEvent('mouseenter', eH));
                         el.dispatchEvent(new elWinH.MouseEvent('mousemove', pH));
 
-                        this.emulateHover(el, cxH, cyH);
-                        if (this.updateVirtualCursor) this.updateVirtualCursor(cxH, cyH);
+                        this.emulateHover(el, vCxH, vCyH);
+                        if (this.updateVirtualCursor) this.updateVirtualCursor(vCxH, vCyH);
 
                         return {
                             success: true,
-                            message: targetId ? ('Hovered over ' + targetId) : ('Hovered at (' + cxH + ', ' + cyH + ')'),
+                            message: targetId ? ('Hovered over ' + targetId) : ('Hovered at (' + vCxH + ', ' + vCyH + ')'),
                             elementId: targetId,
-                            centerCoordinates: { x: cxH, y: cyH }
+                            centerCoordinates: { x: vCxH, y: vCyH }
                         };
 
                     case 'clear':
@@ -587,22 +630,24 @@
                             try { el.blur(); } catch(e) {}
                         }
                         if (actionObj.submit) {
-                            var enterDown = new (elWinT.KeyboardEvent || KeyboardEvent)('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true });
-                            var enterPress = new (elWinT.KeyboardEvent || KeyboardEvent)('keypress', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true });
-                            var enterUp = new (elWinT.KeyboardEvent || KeyboardEvent)('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true });
+                            var enterOpts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+                            var enterDown = new (elWinT.KeyboardEvent || KeyboardEvent)('keydown', enterOpts);
+                            var enterUp = new (elWinT.KeyboardEvent || KeyboardEvent)('keyup', enterOpts);
                             el.dispatchEvent(enterDown);
-                            el.dispatchEvent(enterPress);
                             el.dispatchEvent(enterUp);
-                            var f = el.form || (el.closest ? el.closest('form') : null);
-                            if (f) {
-                                var submitBtn = f.querySelector('button[type="submit"], #search-icon-legacy, button#search-icon, button[aria-label*="Search"]');
-                                if (submitBtn) {
-                                    try { submitBtn.click(); } catch(e) {}
+                            if (!enterDown.defaultPrevented) {
+                                var f = el.form || (el.closest ? el.closest('form') : null);
+                                if (f) {
+                                    try {
+                                        if (typeof f.requestSubmit === 'function') {
+                                            f.requestSubmit();
+                                        } else {
+                                            var submitBtn = f.querySelector('button[type="submit"], input[type="submit"], #search-icon-legacy, button#search-icon');
+                                            if (submitBtn) submitBtn.click();
+                                            else f.submit();
+                                        }
+                                    } catch(e) {}
                                 }
-                                try {
-                                    if (typeof f.requestSubmit === 'function') f.requestSubmit();
-                                    else f.submit();
-                                } catch(e) {}
                             }
                         }
                         var inputMsg = shouldUpdateValue ? ('Typed into ' + (targetId || 'element')) : ('Submitted ' + (targetId || 'element'));
@@ -638,13 +683,14 @@
                         var rawKey = actionObj.key || actionObj.text || 'Enter';
                         var targetNode = el || document.activeElement || document.body;
 
-                        // Parse modifiers from chords like "Meta+A", "Control+Enter", "Shift+Tab"
+                        // Parse modifiers from chords case-insensitively (e.g. "meta+a", "Ctrl+Enter", "Shift+Tab")
                         var parts = rawKey.split('+');
                         var mainKey = parts[parts.length - 1];
-                        var hasMeta = parts.includes('Meta') || parts.includes('Cmd') || parts.includes('Command');
-                        var hasCtrl = parts.includes('Control') || parts.includes('Ctrl');
-                        var hasShift = parts.includes('Shift');
-                        var hasAlt = parts.includes('Alt') || parts.includes('Option');
+                        var modParts = parts.slice(0, -1).map(function(p) { return p.trim().toLowerCase(); });
+                        var hasMeta = modParts.indexOf('meta') !== -1 || modParts.indexOf('cmd') !== -1 || modParts.indexOf('command') !== -1;
+                        var hasCtrl = modParts.indexOf('control') !== -1 || modParts.indexOf('ctrl') !== -1;
+                        var hasShift = modParts.indexOf('shift') !== -1;
+                        var hasAlt = modParts.indexOf('alt') !== -1 || modParts.indexOf('option') !== -1;
 
                         var validNamedKeys = {
                             'enter': 'Enter', 'tab': 'Tab', 'escape': 'Escape', 'esc': 'Escape',
@@ -672,9 +718,14 @@
                             mainKey = validNamedKeys[normMain];
                         }
 
+                        var keyCodeStr = mainKey;
+                        if (mainKey === ' ') keyCodeStr = 'Space';
+                        else if (/^[a-z]$/i.test(mainKey)) keyCodeStr = 'Key' + mainKey.toUpperCase();
+                        else if (/^[0-9]$/.test(mainKey)) keyCodeStr = 'Digit' + mainKey;
+
                         var kopts = {
                             key: mainKey,
-                            code: mainKey,
+                            code: keyCodeStr,
                             bubbles: true,
                             cancelable: true,
                             metaKey: hasMeta,
@@ -707,18 +758,30 @@
                         } else if (normMain === 'backspace' || normMain === 'delete') {
                             if (isTextEditable(targetNode)) {
                                 if (targetNode.tagName === 'INPUT' || targetNode.tagName === 'TEXTAREA') {
-                                    var start = targetNode.selectionStart;
-                                    var end = targetNode.selectionEnd;
+                                    var inputType = (targetNode.type || '').toLowerCase();
+                                    var supportsSelection = targetNode.tagName === 'TEXTAREA' || !NON_TEXT_INPUT_TYPES[inputType] && inputType !== 'email' && inputType !== 'number';
+                                    var start = null;
+                                    var end = null;
+                                    if (supportsSelection) {
+                                        try {
+                                            start = targetNode.selectionStart;
+                                            end = targetNode.selectionEnd;
+                                        } catch(e) {}
+                                    }
                                     if (start !== null && end !== null && start !== end) {
                                         var oldVal = targetNode.value || '';
                                         targetNode.value = oldVal.slice(0, start) + oldVal.slice(end);
-                                        targetNode.selectionStart = targetNode.selectionEnd = start;
+                                        try { targetNode.selectionStart = targetNode.selectionEnd = start; } catch(e) {}
                                         targetNode.dispatchEvent(new Event('input', { bubbles: true }));
                                         targetNode.dispatchEvent(new Event('change', { bubbles: true }));
                                     } else if (start !== null && start > 0) {
                                         var oldVal = targetNode.value || '';
                                         targetNode.value = oldVal.slice(0, start - 1) + oldVal.slice(start);
-                                        targetNode.selectionStart = targetNode.selectionEnd = start - 1;
+                                        try { targetNode.selectionStart = targetNode.selectionEnd = start - 1; } catch(e) {}
+                                        targetNode.dispatchEvent(new Event('input', { bubbles: true }));
+                                        targetNode.dispatchEvent(new Event('change', { bubbles: true }));
+                                    } else if (!supportsSelection && normMain === 'backspace' && (targetNode.value || '').length > 0) {
+                                        targetNode.value = targetNode.value.slice(0, -1);
                                         targetNode.dispatchEvent(new Event('input', { bubbles: true }));
                                         targetNode.dispatchEvent(new Event('change', { bubbles: true }));
                                     }
@@ -782,9 +845,11 @@
                         var desiredVal = actionObj.optionValue;
                         var desiredTxt = actionObj.optionText;
                         var matched = false;
+                        var hasDesiredVal = desiredVal !== undefined && desiredVal !== null;
+                        var hasDesiredTxt = desiredTxt !== undefined && desiredTxt !== null;
                         for (var s = 0; s < el.options.length; s++) {
                             var opt = el.options[s];
-                            if ((desiredVal && opt.value === desiredVal) || (desiredTxt && opt.text.trim() === desiredTxt.trim())) {
+                            if ((hasDesiredVal && opt.value === String(desiredVal)) || (hasDesiredTxt && opt.text.trim() === String(desiredTxt).trim())) {
                                 el.selectedIndex = s;
                                 opt.selected = true;
                                 matched = true;
@@ -899,41 +964,28 @@
                             };
                         }
 
-                        // If element is a drag-and-drop dropzone, dispatch simulated HTML5 DragEvent sequence
-                        if (isDrop) {
-                            try {
-                                var elWinD = (el.ownerDocument && el.ownerDocument.defaultView) || window;
-                                var filePaths = actionObj.paths || actionObj.files || [];
-                                var fakeFiles = filePaths.map(function(p) {
-                                    var name = p.split('/').pop() || 'upload.bin';
-                                    return new elWinD.File([''], name, { type: 'application/octet-stream' });
-                                });
-                                var dt = new elWinD.DataTransfer();
-                                for (var fIdx = 0; fIdx < fakeFiles.length; fIdx++) {
-                                    dt.items.add(fakeFiles[fIdx]);
-                                }
-                                var dOpts = { bubbles: true, cancelable: true, view: elWinD, dataTransfer: dt };
-                                el.dispatchEvent(new elWinD.DragEvent('dragenter', dOpts));
-                                el.dispatchEvent(new elWinD.DragEvent('dragover', dOpts));
-                                el.dispatchEvent(new elWinD.DragEvent('drop', dOpts));
-                            } catch(dropErr) {}
+                        if (!fileInput) {
+                            return {
+                                success: false,
+                                code: 'DROPZONE_NO_FILE_INPUT',
+                                message: "Target dropzone '" + (targetId || 'element') + "' has no associated <input type='file'>; Dino can only upload real files through an <input type='file'> control.",
+                                elementId: targetId
+                            };
                         }
 
-                        // If an associated file input was resolved, scroll into view and trigger click to activate native staged file injection
-                        if (fileInput) {
-                            if (fileInput.ownerDocument && fileInput.ownerDocument !== document && fileInput.ownerDocument.defaultView && fileInput.ownerDocument.defaultView.frameElement) {
-                                try { fileInput.ownerDocument.defaultView.frameElement.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch(e) {}
-                            }
-                            fileInput.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                            try { fileInput.focus(); } catch(e) {}
+                        // Trigger native file input click to activate staged file injection
+                        if (fileInput.ownerDocument && fileInput.ownerDocument !== document && fileInput.ownerDocument.defaultView && fileInput.ownerDocument.defaultView.frameElement) {
+                            try { fileInput.ownerDocument.defaultView.frameElement.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch(e) {}
+                        }
+                        fileInput.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                        try { fileInput.focus(); } catch(e) {}
 
-                            try {
-                                fileInput.click();
-                            } catch(e) {
-                                var elDocU = fileInput.ownerDocument || document;
-                                var elWinU = elDocU.defaultView || window;
-                                fileInput.dispatchEvent(new elWinU.MouseEvent('click', { bubbles: true, cancelable: true, view: elWinU }));
-                            }
+                        try {
+                            fileInput.click();
+                        } catch(e) {
+                            var elDocU = fileInput.ownerDocument || document;
+                            var elWinU = elDocU.defaultView || window;
+                            fileInput.dispatchEvent(new elWinU.MouseEvent('click', { bubbles: true, cancelable: true, view: elWinU }));
                         }
                         return { success: true, message: 'Triggered file upload on ' + (targetId || 'element'), elementId: targetId };
 
@@ -1092,39 +1144,7 @@
                     curr = curr.parentElement;
                 }
 
-                // 3. Transparently patch Element.prototype.matches for :hover
-                if (!Element.prototype.__dino_orig_matches) {
-                    Element.prototype.__dino_orig_matches = Element.prototype.matches;
-                    Element.prototype.matches = function(sel) {
-                        if (sel === ':hover' || sel === '*:hover') {
-                            return this.hasAttribute('data-dino-hover') || Element.prototype.__dino_orig_matches.call(this, sel);
-                        }
-                        return Element.prototype.__dino_orig_matches.call(this, sel);
-                    };
-                }
-
-                // 4. Transparently patch Document.prototype.querySelector/querySelectorAll for :hover
-                if (!Document.prototype.__dino_orig_qs) {
-                    Document.prototype.__dino_orig_qs = Document.prototype.querySelector;
-                    Document.prototype.querySelector = function(sel) {
-                        if (sel === ':hover' || sel === '*:hover') {
-                            return this.querySelector('[data-dino-hover="true"]') || Document.prototype.__dino_orig_qs.call(this, sel);
-                        }
-                        return Document.prototype.__dino_orig_qs.call(this, sel);
-                    };
-                }
-                if (!Document.prototype.__dino_orig_qsa) {
-                    Document.prototype.__dino_orig_qsa = Document.prototype.querySelectorAll;
-                    Document.prototype.querySelectorAll = function(sel) {
-                        if (sel === ':hover' || sel === '*:hover') {
-                            var found = this.querySelectorAll('[data-dino-hover="true"]');
-                            return found.length > 0 ? found : Document.prototype.__dino_orig_qsa.call(this, sel);
-                        }
-                        return Document.prototype.__dino_orig_qsa.call(this, sel);
-                    };
-                }
-
-                // 5. Emulate CSS :hover stylesheet rules (including @media and nested blocks)
+                // 3. Emulate CSS :hover stylesheet rules (including @media and nested blocks)
                 try {
                     var sheet = elDoc.getElementById('dino-hover-emulation');
                     if (!sheet) {

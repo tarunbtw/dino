@@ -239,8 +239,11 @@ final class ArcImportService {
 
     /// Applies the parsed Arc import plan directly into Dino's BrowserStore.
     func apply(plan: ArcImportPlan, into store: BrowserStore) {
-        var totalSpaces = 0
-        var totalTabs = 0
+        store.isBatchUpdating = true
+        defer {
+            store.isBatchUpdating = false
+            store.persistSession()
+        }
 
         for (index, arcSpace) in plan.spaces.enumerated() {
             // Assign a theme color
@@ -255,17 +258,14 @@ final class ArcImportService {
                 colorHex: colorHex
             )
             store.spaces.append(newSpace)
-            totalSpaces += 1
 
             // 1. Add Basecamp favorites
             for site in arcSpace.basecamp {
-                let tab = Tab(initialURL: site.url)
-                tab.spaceId = spaceId
+                let tab = store.newTab(url: site.url, select: false, lazy: true, spaceId: spaceId)
                 tab.title = site.title
                 tab.place = .basecamp
                 tab.isPinned = true
-                store.tabs.append(tab)
-                totalTabs += 1
+                tab.homeURL = site.url
             }
 
             // 2. Add Tab Groups and their sites
@@ -280,17 +280,12 @@ final class ArcImportService {
                 store.tabGroups.append(tabGroup)
 
                 for site in group.sites {
-                    let tab = Tab(initialURL: site.url)
-                    tab.spaceId = spaceId
+                    let tab = store.newTab(url: site.url, select: false, lazy: true, spaceId: spaceId)
                     tab.title = site.title
                     tab.groupId = groupId
                     tab.place = .open
-                    store.tabs.append(tab)
-                    totalTabs += 1
                 }
             }
         }
-
-        store.persistSession()
     }
 }

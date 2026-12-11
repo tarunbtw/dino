@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 @testable import Dino
 
 @MainActor
@@ -246,5 +247,414 @@ final class CoreUnitTests: XCTestCase {
         XCTAssertFalse(shims.isEmpty)
         XCTAssertTrue(shims.contains("__dinoShim"))
         XCTAssertFalse(shims.contains("__searchShim"))
+    }
+
+    func testAllowedOriginAndSensitivePathHardening() {
+        XCTAssertTrue(DinoAgentServer.isAllowedOrigin("http://localhost:3000"))
+        XCTAssertTrue(DinoAgentServer.isAllowedOrigin("http://127.0.0.1:9222"))
+        XCTAssertTrue(DinoAgentServer.isAllowedOrigin("https://localhost"))
+        XCTAssertFalse(DinoAgentServer.isAllowedOrigin("http://localhost\r\nX-Injected: 1"))
+        XCTAssertFalse(DinoAgentServer.isAllowedOrigin("http://localhost.evil.com"))
+        XCTAssertFalse(DinoAgentServer.isAllowedOrigin("ftp://localhost:21"))
+
+        XCTAssertTrue(DinoAgentServer.isSensitivePath("/Users/test/.ssh/id_rsa"))
+        XCTAssertTrue(DinoAgentServer.isSensitivePath("/Users/test/Library/Application Support/dino/agent_vault.json"))
+        XCTAssertTrue(DinoAgentServer.isSensitivePath("/Users/test/.cursor/mcp.json"))
+        XCTAssertFalse(DinoAgentServer.isSensitivePath("/Users/test/Downloads/report.pdf"))
+    }
+
+    func testPlaybookPathJailRejectsTraversal() {
+        XCTAssertNil(AgentPlaybookManager.shared.playbookFileURL(for: "../escape"))
+        XCTAssertNil(AgentPlaybookManager.shared.playbookFileURL(for: "foo/bar"))
+        XCTAssertNil(AgentPlaybookManager.shared.playbookFileURL(for: ".."))
+        XCTAssertNotNil(AgentPlaybookManager.shared.playbookFileURL(for: "safe_playbook"))
+    }
+
+    func testSSEBroadcasterCloseAllDoesNotDeadlock() {
+        let broadcaster = EventStreamBroadcaster()
+        broadcaster.closeAll()
+        XCTAssertEqual(broadcaster.connectionCount, 0)
+    }
+
+    func testResumeOnceGuaranteesSingleSettlement() async {
+        let value = await withCheckedContinuation { (continuation: CheckedContinuation<Int, Never>) in
+            let once = ResumeOnce<Int>(continuation)
+            XCTAssertTrue(once.resume(returning: 42))
+            XCTAssertFalse(once.resume(returning: 99))
+            XCTAssertTrue(once.isSettled)
+        }
+        XCTAssertEqual(value, 42)
+    }
+
+    func testHTTPParserRejectsDuplicateCLChunkedAndSlicesBody() {
+        let dupCL = "POST /action HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\nTEST"
+        if case .failure(let err) = HTTPRequestParser.parse(Data(dupCL.utf8)) {
+            XCTAssertEqual(err, .duplicateContentLength)
+        } else {
+            XCTFail("Expected duplicate Content-Length rejection")
+        }
+
+        let chunked = "POST /action HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+        if case .failure(let err) = HTTPRequestParser.parse(Data(chunked.utf8)) {
+            XCTAssertEqual(err, .chunkedUnsupported)
+            XCTAssertEqual(err.httpStatus, "501 Not Implemented")
+        } else {
+            XCTFail("Expected 501 for chunked encoding")
+        }
+
+        let sliced = "POST /action HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nHELLOEXTRA"
+        if case .success(let req) = HTTPRequestParser.parse(Data(sliced.utf8)) {
+            XCTAssertEqual(req.bodyData, Data("HELLO".utf8))
+        } else {
+            XCTFail("Expected sliced body")
+        }
+    }
+
+    func testCDPWebSocketFrameParserValidation() {
+        // Unmasked client frame -> protocol error 1002
+        let unmasked = Data([0x81, 0x02, 0x41, 0x42])
+        if case .protocolError(let code) = CDPWebSocketFrameParser.decodeNextFrame(from: unmasked) {
+            XCTAssertEqual(code, 1002)
+        } else {
+            XCTFail("Expected 1002 for unmasked frame")
+        }
+
+        // Oversized 64-bit length (> 16MB) -> 1009 without crash
+        var oversized = Data([0x81, 0xFF])
+        var len = UInt64.max.bigEndian
+        withUnsafeBytes(of: &len) { oversized.append(contentsOf: $0) }
+        if case .protocolError(let code) = CDPWebSocketFrameParser.decodeNextFrame(from: oversized) {
+            XCTAssertEqual(code, 1009)
+        } else {
+            XCTFail("Expected 1009 for oversized frame")
+        }
+    }
+
+    func testHeadlessArgResolutionDoesNotTriggerOnFindKeyword() {
+        XCTAssertFalse(DinoHeadlessManager.resolveIsHeadless(arguments: ["dino", "find", "--text", "headless"], environment: [:]))
+        XCTAssertTrue(DinoHeadlessManager.resolveIsHeadless(arguments: ["dino", "--headless", "start"], environment: [:]))
+        XCTAssertTrue(DinoHeadlessManager.resolveIsHeadless(arguments: ["/usr/local/bin/dinod"], environment: [:]))
+        XCTAssertFalse(DinoHeadlessManager.resolveIsHeadless(arguments: ["dino", "--headless", "--gui"], environment: [:]))
+    }
+
+    func testCLIAcceptsNegativeNumbersAndAlignedFlags() {
+        let clickArgs = DinoCLIClient.parseArguments(["e1", "--x", "-10", "--y", "-2.5"], command: "click")
+        XCTAssertEqual(clickArgs.positionals, ["e1"])
+        XCTAssertEqual(clickArgs.stringOption(["--x"]), "-10")
+        XCTAssertEqual(clickArgs.stringOption(["--y"]), "-2.5")
+        XCTAssertNil(DinoCLIClient.validateOptions(for: "click", args: clickArgs))
+
+        let storageArgs = DinoCLIClient.parseArguments(["set", "k", "v", "--session", "--type", "sessionStorage"], command: "storage")
+        XCTAssertNil(DinoCLIClient.validateOptions(for: "storage", args: storageArgs))
+
+        let dlArgs = DinoCLIClient.parseArguments(["wait", "-f", "report.csv"], command: "downloads")
+        XCTAssertNil(DinoCLIClient.validateOptions(for: "downloads", args: dlArgs))
+    }
+
+    func testMCPInvalidJSONReturns32700AndNegotiatesVersion() {
+        var captured: [String] = []
+        DinoMCPServer.outputSink = { data in
+            if let s = String(data: data, encoding: .utf8) {
+                captured.append(s)
+            }
+        }
+        defer { DinoMCPServer.outputSink = nil }
+
+        DinoMCPServer.handleMessage("{invalid json")
+        XCTAssertTrue(captured.last?.contains("-32700") == true)
+
+        DinoMCPServer.handleMessage(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#)
+        XCTAssertTrue(captured.last?.contains("2025-11-25") == true)
+    }
+
+    func testSafeUnlinkSocketHandlesSymlinkAndPreservesRegularFile() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("dino-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let regularFile = tmpDir.appendingPathComponent("keep.txt")
+        try Data("keep".utf8).write(to: regularFile)
+        DinoUnixSocketBridge.safeUnlinkSocket(regularFile.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: regularFile.path))
+
+        let symlinkPath = tmpDir.appendingPathComponent("dino.sock").path
+        symlink(tmpDir.appendingPathComponent("worker.sock").path, symlinkPath)
+        var st = stat()
+        XCTAssertEqual(lstat(symlinkPath, &st), 0)
+        DinoUnixSocketBridge.safeUnlinkSocket(symlinkPath)
+        XCTAssertNotEqual(lstat(symlinkPath, &st), 0)
+    }
+
+    func testHighStakesWordBoundariesAndPromptSanitization() {
+        XCTAssertFalse(DinoDOMSanitizer.isHighStakesAction(elementText: "Display Settings"))
+        XCTAssertFalse(DinoDOMSanitizer.isHighStakesAction(elementText: "Border Radius"))
+        XCTAssertFalse(DinoDOMSanitizer.isHighStakesAction(elementText: "Reorder items"))
+        XCTAssertTrue(DinoDOMSanitizer.isHighStakesAction(elementText: "Pay $20 Now"))
+        XCTAssertTrue(DinoDOMSanitizer.isHighStakesAction(elementText: "Delete Account"))
+        XCTAssertFalse(DinoAgentHarness.systemPrompt.contains("Linways"))
+    }
+
+    func testBrowserStoreVisibleNavigationAndSpaceSwitching() {
+        let store = BrowserStore(headless: true)
+        let space1 = store.spaces[0].id
+        let space2 = store.spaces[1].id
+
+        let t1 = store.newTab(url: URL(string: "https://example.com/1"), isIncognito: true, select: true)
+        let t2 = store.newTab(url: URL(string: "https://example.com/2"), isIncognito: true, select: false)
+        store.switchSpace(id: space2)
+        let t3 = store.newTab(url: URL(string: "https://example.com/3"), isIncognito: true, select: true)
+
+        XCTAssertEqual(store.activeSpaceId, space2)
+        XCTAssertEqual(store.activeTabId, t3.id)
+
+        store.switchPreviousSpace()
+        XCTAssertEqual(store.activeSpaceId, space1)
+        XCTAssertEqual(store.activeTabId, t1.id)
+
+        store.selectNextTab()
+        XCTAssertEqual(store.activeTabId, t2.id)
+
+        store.selectPreviousTab()
+        XCTAssertEqual(store.activeTabId, t1.id)
+
+        store.closeTab(id: t1.id)
+        XCTAssertEqual(store.activeTabId, t2.id)
+
+        store.closeTab(id: t2.id)
+        store.closeTab(id: t3.id)
+    }
+
+    func testStoredSessionRoundTripWithSpaces() throws {
+        let space = Space(id: UUID(), name: "Research", icon: "book", colorHex: "#8AB4F8")
+        let record = StoredTabRecord(
+            url: URL(string: "https://example.com")!,
+            spaceId: space.id,
+            place: .open,
+            groupId: nil,
+            homeURL: nil
+        )
+        let session = StoredSession(tabs: [record], groups: [], spaces: [space], activeSpaceId: space.id)
+        let encoded = try JSONEncoder().encode(session)
+        let decoded = try JSONDecoder().decode(StoredSession.self, from: encoded)
+        XCTAssertEqual(decoded.spaces?.count, 1)
+        XCTAssertEqual(decoded.spaces?.first?.name, "Research")
+        XCTAssertEqual(decoded.activeSpaceId, space.id)
+    }
+
+    func testAgentPauseCancelsAndResumeRequiresPausedState() {
+        let runtime = DinoAgentRuntime.shared
+        runtime.abort()
+        runtime.resume()
+        XCTAssertEqual(runtime.status, .idle)
+    }
+
+    func testCRX3VerificationAndTamperRejection() throws {
+        func pbField(_ field: Int, bytes: Data) -> Data {
+            var out = Data()
+            var key = UInt64((field << 3) | 2)
+            while true {
+                var byte = UInt8(key & 0x7F)
+                key >>= 7
+                if key > 0 { byte |= 0x80 }
+                out.append(byte)
+                if key == 0 { break }
+            }
+            var len = UInt64(bytes.count)
+            while true {
+                var byte = UInt8(len & 0x7F)
+                len >>= 7
+                if len > 0 { byte |= 0x80 }
+                out.append(byte)
+                if len == 0 { break }
+            }
+            out.append(bytes)
+            return out
+        }
+
+        let privKey = P256.Signing.PrivateKey()
+        let pubSPKI = privKey.publicKey.derRepresentation
+        let crxIDBytes = Data(SHA256.hash(data: pubSPKI).prefix(16))
+        let extID = CrxDownloader.extensionIDString(from16Bytes: crxIDBytes)
+
+        let signedHeader = pbField(1, bytes: crxIDBytes)
+        let zipPayload = Data("PK\u{03}\u{04}dummyzip".utf8)
+
+        var toSign = Data("CRX3 SignedData\0".utf8)
+        var signedLenLE = UInt32(signedHeader.count).littleEndian
+        withUnsafeBytes(of: &signedLenLE) { toSign.append(contentsOf: $0) }
+        toSign.append(signedHeader)
+        toSign.append(zipPayload)
+
+        let sigDER = try privKey.signature(for: toSign).derRepresentation
+        let ecdsaProof = pbField(1, bytes: pubSPKI) + pbField(2, bytes: sigDER)
+        let header = pbField(3, bytes: ecdsaProof) + pbField(10000, bytes: signedHeader)
+
+        var crx = Data("Cr24".utf8)
+        var versionLE = UInt32(3).littleEndian
+        var hdrSizeLE = UInt32(header.count).littleEndian
+        withUnsafeBytes(of: &versionLE) { crx.append(contentsOf: $0) }
+        withUnsafeBytes(of: &hdrSizeLE) { crx.append(contentsOf: $0) }
+        crx.append(header)
+        crx.append(zipPayload)
+
+        let extracted = try CrxDownloader.verifyCRX3(data: crx, expectedID: extID)
+        XCTAssertEqual(extracted, zipPayload)
+
+        XCTAssertThrowsError(try CrxDownloader.verifyCRX3(data: crx, expectedID: String(repeating: "a", count: 32)))
+        var tampered = crx
+        tampered[tampered.count - 1] ^= 0xFF
+        XCTAssertThrowsError(try CrxDownloader.verifyCRX3(data: tampered, expectedID: extID))
+    }
+
+    func testZipAuditRejectsTraversalAndSymlinks() {
+        func fakeZipWithEntry(name: String, externalAttrs: UInt32) -> Data {
+            let nameData = Data(name.utf8)
+            var cd = Data()
+            cd.append(contentsOf: [0x50, 0x4b, 0x01, 0x02]) // CD signature
+            cd.append(contentsOf: [UInt8](repeating: 0, count: 24))
+            var nLen = UInt16(nameData.count).littleEndian
+            withUnsafeBytes(of: &nLen) { cd.append(contentsOf: $0) }
+            cd.append(contentsOf: [UInt8](repeating: 0, count: 8))
+            var ext = externalAttrs.littleEndian
+            withUnsafeBytes(of: &ext) { cd.append(contentsOf: $0) }
+            cd.append(contentsOf: [0, 0, 0, 0]) // local hdr offset
+            cd.append(nameData)
+
+            var eocd = Data()
+            eocd.append(contentsOf: [0x50, 0x4b, 0x05, 0x06])
+            eocd.append(contentsOf: [UInt8](repeating: 0, count: 4))
+            var countLE = UInt16(1).littleEndian
+            withUnsafeBytes(of: &countLE) { eocd.append(contentsOf: $0); eocd.append(contentsOf: $0) }
+            var cdSizeLE = UInt32(cd.count).littleEndian
+            var cdOffsetLE = UInt32(0).littleEndian
+            withUnsafeBytes(of: &cdSizeLE) { eocd.append(contentsOf: $0) }
+            withUnsafeBytes(of: &cdOffsetLE) { eocd.append(contentsOf: $0) }
+            eocd.append(contentsOf: [0, 0])
+            return cd + eocd
+        }
+
+        XCTAssertNoThrow(try CrxDownloader.auditZipData(fakeZipWithEntry(name: "popup.html", externalAttrs: UInt32(0o100644) << 16)))
+        XCTAssertThrowsError(try CrxDownloader.auditZipData(fakeZipWithEntry(name: "../evil.js", externalAttrs: UInt32(0o100644) << 16)))
+        XCTAssertThrowsError(try CrxDownloader.auditZipData(fakeZipWithEntry(name: "/etc/passwd", externalAttrs: UInt32(0o100644) << 16)))
+        XCTAssertThrowsError(try CrxDownloader.auditZipData(fakeZipWithEntry(name: "sym", externalAttrs: UInt32(0o120777) << 16)))
+    }
+
+    func testExtensionShimInjectionPreservesDoctypeAndStagingIsIsolated() throws {
+        var htmlNoHead = "<!DOCTYPE html><html><body>Hi</body></html>"
+        ExtensionShims.injectScriptTag("<script src=\"/dino-shim.js\"></script>", into: &htmlNoHead)
+        XCTAssertTrue(htmlNoHead.hasPrefix("<!DOCTYPE html>"))
+        XCTAssertTrue(htmlNoHead.contains("<body><script src=\"/dino-shim.js\"></script>"))
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dino-ext-stage-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let src = tmp.appendingPathComponent("raw")
+        let dst = tmp.appendingPathComponent("prepared")
+        try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
+        let manifest = #"{"manifest_version":3,"name":"Test","version":"1.0","background":{"service_worker":"bg.js"}}"#
+        try manifest.write(to: src.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try "console.log('ok');".write(to: src.appendingPathComponent("bg.js"), atomically: true, encoding: .utf8)
+
+        try ExtensionShims.prepareStagedCopy(from: src, into: dst, forceRefresh: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: src.appendingPathComponent(ExtensionShims.file).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dst.appendingPathComponent(ExtensionShims.file).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dst.appendingPathComponent(ExtensionShims.stamp).path))
+    }
+
+    func testExtensionGranularPermissionsAndIncognitoFiltering() {
+        let extId = "testext-\(UUID().uuidString.prefix(8))"
+        ExtensionManager.addApprovedPermissions(["storage", "tabs"], for: extId)
+        ExtensionManager.addApprovedPatterns(["https://example.com/*"], for: extId)
+        XCTAssertEqual(ExtensionManager.approvedPermissionSet(for: extId), ["storage", "tabs"])
+        XCTAssertEqual(ExtensionManager.approvedPatternSet(for: extId), ["https://example.com/*"])
+
+        ExtensionManager.clearStoredPermissions(for: extId)
+        XCTAssertTrue(ExtensionManager.approvedPermissionSet(for: extId).isEmpty)
+        XCTAssertTrue(ExtensionManager.approvedPatternSet(for: extId).isEmpty)
+
+        let incognitoTab = Tab(initialURL: nil, isIncognito: true, isGhost: false)
+        XCTAssertNil(ExtensionManager.shared.adapter(for: incognitoTab))
+        let ghostTab = Tab(initialURL: nil, isIncognito: false, isGhost: true)
+        XCTAssertNil(ExtensionManager.shared.adapter(for: ghostTab))
+    }
+
+    func testUpdaterEd25519SignatureVerification() throws {
+        let priv = Curve25519.Signing.PrivateKey()
+        let pubB64 = priv.publicKey.rawRepresentation.base64EncodedString()
+        let url = URL(string: "https://github.com/tarunbtw/dino/releases/download/v0.68/Dino-0.68.zip")!
+        let sha = String(repeating: "a", count: 64)
+        let payload = Updater.signedPayload(version: "0.68", build: 2, sha256: sha, url: url)
+        let sig = try priv.signature(for: payload).base64EncodedString()
+
+        var release = Updater.Release(
+            version: "0.68",
+            build: 2,
+            archive: url,
+            sha256: sha,
+            ed25519Signature: sig,
+            notes: nil,
+            minimumSystemVersion: "15.4"
+        )
+        XCTAssertTrue(Updater.verifyFeedSignature(release, publicKeyBase64: pubB64))
+
+        release.sha256 = String(repeating: "b", count: 64)
+        XCTAssertFalse(Updater.verifyFeedSignature(release, publicKeyBase64: pubB64))
+    }
+
+    func testModelVaultAESGCMEncryptionLockAndUnlock() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dino-vault-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let vaultFile = tmp.appendingPathComponent("agent_vault.json")
+        let vault = DinoModelVault(storageURL: vaultFile)
+        XCTAssertTrue(vault.saveKey("sk-secret-value-1234", for: .openai))
+        XCTAssertTrue(vault.enableEncryption(passphrase: "correct-horse-battery"))
+
+        let diskRaw = try String(contentsOf: vaultFile, encoding: .utf8)
+        XCTAssertFalse(diskRaw.contains("sk-secret-value-1234"))
+
+        let reloaded = DinoModelVault(storageURL: vaultFile)
+        XCTAssertTrue(reloaded.isEncrypted)
+        XCTAssertTrue(reloaded.isLocked)
+        XCTAssertNil(reloaded.key(for: .openai))
+        XCTAssertFalse(reloaded.saveKey("should-fail-while-locked", for: .gemini))
+
+        XCTAssertFalse(reloaded.unlock(passphrase: "wrong-passphrase"))
+        XCTAssertTrue(reloaded.unlock(passphrase: "correct-horse-battery"))
+        XCTAssertEqual(reloaded.key(for: .openai), "sk-secret-value-1234")
+    }
+
+    func testMultiWindowCoordinatorIsolationAndPersistenceModel() throws {
+        let coord = AppWindowCoordinator.shared
+        let id1 = coord.createWindowID()
+        let id2 = coord.createWindowID()
+        let s1 = coord.store(for: id1)
+        let s2 = coord.store(for: id2)
+        XCTAssertNotIdentical(s1, s2)
+        XCTAssertEqual(s1.windowId, id1)
+        XCTAssertEqual(s2.windowId, id2)
+
+        _ = s1.newTab(url: URL(string: "https://example.com"), select: true)
+        _ = s2.newTab(url: URL(string: "https://apple.com"), select: true)
+        XCTAssertEqual(s1.tabs.count, 1)
+        XCTAssertEqual(s2.tabs.count, 1)
+
+        coord.didBecomeKey(id2)
+        XCTAssertEqual(coord.activeWindowId, id2)
+        XCTAssertIdentical(coord.activeStore, s2)
+        s1.cleanup()
+        s2.cleanup()
+
+        let winSession = StoredWindowSession(
+            id: id1,
+            tabs: [StoredTabRecord(url: URL(string: "https://example.com")!, spaceId: nil, place: .open, groupId: nil, homeURL: nil)],
+            groups: [],
+            activeSpaceId: Space.defaultFirstID,
+            activeTabIndex: 0
+        )
+        let session = StoredSession(tabs: winSession.tabs, groups: [], spaces: Space.defaultSpaces, activeSpaceId: Space.defaultFirstID, windows: [winSession])
+        let decoded = try JSONDecoder().decode(StoredSession.self, from: JSONEncoder().encode(session))
+        XCTAssertEqual(decoded.windows?.count, 1)
+        XCTAssertEqual(decoded.windows?.first?.id, id1)
     }
 }

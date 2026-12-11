@@ -48,15 +48,25 @@ extension Tab: WKNavigationDelegate {
 
             let scheme = targetURL.scheme?.lowercased() ?? ""
             if scheme == "file" {
-                // Allow file:// if explicitly initiated by app/agent via load(url:), or already browsing local files
-                if allowNextFileNavigation || webView.url == nil || webView.url?.absoluteString == "about:blank" || webView.url?.isFileURL == true {
-                    decisionHandler(.allow, preferences)
-                    return
-                } else {
-                    // Disallow untrusted remote web pages from navigating to local file URLs
+                let resolvedPath = targetURL.standardizedFileURL.resolvingSymlinksInPath().path
+                if DinoAgentServer.isSensitivePath(resolvedPath) {
+                    DinoAgentServer.shared.recordSecurityAudit(type: "sensitive_file_blocked", message: "Blocked navigation to sensitive file: \(resolvedPath)", isBlocked: true)
                     decisionHandler(.cancel, preferences)
                     return
                 }
+                if allowNextFileNavigation {
+                    decisionHandler(.allow, preferences)
+                    return
+                }
+                if webView.url?.isFileURL == true {
+                    let currentDir = webView.url!.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent().path
+                    if resolvedPath.hasPrefix(currentDir + "/") || resolvedPath == currentDir {
+                        decisionHandler(.allow, preferences)
+                        return
+                    }
+                }
+                decisionHandler(.cancel, preferences)
+                return
             } else if scheme == "dino" && webView.url?.scheme != "dino" {
                 decisionHandler(.cancel, preferences)
                 return
@@ -118,11 +128,15 @@ extension Tab: WKNavigationDelegate {
                     return
                 }
 
-                // Prompt user for untrusted / self-signed certificate (or bypass modal in headless mode)
-                let host = challenge.protectionSpace.host
+                let host = challenge.protectionSpace.host.lowercased()
+                let isLoopback = (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]")
                 if DinoHeadlessManager.isHeadless {
-                    // Headless automation automatically trusts localhost/local certs without GUI blocking
-                    completionHandler(.useCredential, URLCredential(trust: serverTrust))
+                    if isLoopback {
+                        completionHandler(.useCredential, URLCredential(trust: serverTrust))
+                    } else {
+                        DinoAgentServer.shared.recordSecurityAudit(type: "tls_rejected", message: "Rejected untrusted TLS certificate in headless mode for remote host '\(host)'", isBlocked: true)
+                        completionHandler(.performDefaultHandling, nil)
+                    }
                     return
                 }
                 let alert = NSAlert()
@@ -132,11 +146,18 @@ extension Tab: WKNavigationDelegate {
                 alert.addButton(withTitle: "Cancel")
                 alert.addButton(withTitle: "Continue Anyway")
 
-                let response = alert.runModal()
-                if response == .alertSecondButtonReturn {
-                    completionHandler(.useCredential, URLCredential(trust: serverTrust))
+                if let sheetWindow = webView.window ?? NSApp.keyWindow ?? NSApp.mainWindow {
+                    alert.beginSheetModal(for: sheetWindow) { response in
+                        if response == .alertSecondButtonReturn {
+                            completionHandler(.useCredential, URLCredential(trust: serverTrust))
+                        } else {
+                            completionHandler(.performDefaultHandling, nil)
+                        }
+                    }
                     return
                 }
+                completionHandler(.performDefaultHandling, nil)
+                return
             }
         }
         completionHandler(.performDefaultHandling, nil)
@@ -157,6 +178,7 @@ extension Tab: WKNavigationDelegate {
         self.syncMockRoutes()
         self.updateNavigationState()
         self.checkMediaPlayback()
+        DinoCDPSessionManager.shared.notifyFrameNavigated(tab: self)
         if let start = self.lastNavigationStartTime {
             let elapsed = Int(Date().timeIntervalSince(start) * 1000.0)
             if let idx = self.networkEntries.lastIndex(where: { $0.type == "document" }) {
@@ -179,6 +201,7 @@ extension Tab: WKNavigationDelegate {
             "title": webView.title ?? self.title,
             "isLoading": false
         ])
+        DinoCDPSessionManager.shared.notifyLoadEventFired(tab: self)
         if webView.magnification != 1.0 {
             webView.setMagnification(1.0, centeredAt: .zero)
         }
@@ -238,6 +261,7 @@ extension Tab: WKNavigationDelegate {
         self.syncMockRoutes()
         self.updateNavigationState()
         self.checkMediaPlayback()
+        DinoCDPSessionManager.shared.notifyFrameNavigated(tab: self)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

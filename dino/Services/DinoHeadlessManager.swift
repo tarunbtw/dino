@@ -25,23 +25,41 @@ final class DinoHeadlessManager: ObservableObject {
     static let shared = DinoHeadlessManager()
 
     /// Determines if Dino was launched in headless mode via CLI argument, executable name, or environment variable.
-    static var isHeadless: Bool = {
-        let args = CommandLine.arguments
-        if args.contains("--gui") {
+    nonisolated static func resolveIsHeadless(
+        arguments: [String] = CommandLine.arguments,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        if arguments.contains("--gui") {
             return false
         }
-        let execName = (args.first as NSString?)?.lastPathComponent.lowercased() ?? ""
-        if execName == "dinod" || execName.contains("dinod") {
+        let execName = ((arguments.first ?? "") as NSString).lastPathComponent.lowercased()
+        if execName == "dinod" || execName.hasPrefix("dinod") {
             return true
         }
-        if args.contains("--headless") || args.contains("headless") {
+        if arguments.contains("--headless") || arguments.dropFirst().first == "headless" {
             return true
         }
-        if ProcessInfo.processInfo.environment["DINO_HEADLESS"] == "1" {
+        if environment["DINO_HEADLESS"] == "1" {
             return true
         }
         return false
-    }()
+    }
+
+    private nonisolated static let headlessLock = NSLock()
+    private nonisolated(unsafe) static var _isHeadless: Bool = resolveIsHeadless()
+
+    nonisolated static var isHeadless: Bool {
+        get {
+            headlessLock.lock()
+            defer { headlessLock.unlock() }
+            return _isHeadless
+        }
+        set {
+            headlessLock.lock()
+            _isHeadless = newValue
+            headlessLock.unlock()
+        }
+    }
 
     private(set) var store: BrowserStore?
     private(set) var offscreenWindow: NSWindow?
@@ -154,7 +172,7 @@ final class DinoHeadlessManager: ObservableObject {
         self.offscreenWindow = window
 
         // Initialize dedicated headless BrowserStore
-        let browserStore = BrowserStore()
+        let browserStore = BrowserStore(headless: true)
         self.store = browserStore
 
         // Ensure headless worker boots with an initial tab ready for automation

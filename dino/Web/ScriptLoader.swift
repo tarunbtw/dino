@@ -15,7 +15,8 @@ nonisolated enum ScriptLoader {
     private static let modularScripts: [String: [String]] = [
         "dino-dom-core": [
             "dino-dom-01-utils",
-            "dino-dom-02-tree",
+            "dino-dom-02a-traversal",
+            "dino-dom-02b-snapshot",
             "dino-dom-03-actions",
             "dino-dom-04-perception"
         ]
@@ -79,11 +80,13 @@ nonisolated enum ScriptLoader {
         // Hardcoded standard installation paths
         searchRoots.append(URL(fileURLWithPath: "/Applications/Dino.app/Contents/Resources"))
 
+        #if DEBUG
         // Development & current working directory fallbacks
         let currentDir = URL(fileURLWithPath: fileManager.currentDirectoryPath)
         searchRoots.append(currentDir.appendingPathComponent("dino/Resources"))
         searchRoots.append(currentDir.appendingPathComponent("Resources"))
         searchRoots.append(currentDir)
+        #endif
 
         for root in searchRoots {
             let candidates = [

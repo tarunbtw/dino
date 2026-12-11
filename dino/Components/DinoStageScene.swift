@@ -9,26 +9,15 @@ import SwiftUI
 import AppKit
 
 struct DinoStageScene: View {
-    let spaceColor: String
     @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    init(spaceColor: String = "blue") {
-        self.spaceColor = spaceColor
-    }
-
-    private var customImage: NSImage? {
-        let path = settings.customBackdropPath
-        guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return nil }
-        return NSImage(contentsOfFile: path)
-    }
 
     var body: some View {
         GeometryReader { proxy in
             ZStack {
                 Theme.page
 
-                if let image = customImage {
+                if let image = settings.cachedBackdropImage {
                     let imgSize = image.size.width > 0 && image.size.height > 0 ? image.size : proxy.size
                     BackdropImageView(image: image, animates: !reduceMotion)
                         .id(settings.customBackdropPath)

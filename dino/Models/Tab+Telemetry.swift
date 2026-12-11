@@ -22,14 +22,16 @@ final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
 }
 
 extension Tab: WKScriptMessageHandler {
-    nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        Task { @MainActor [weak self] in
-            self?.handleScriptMessage(name: message.name, body: message.body)
-        }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        let name = message.name
+        let originHost = message.frameInfo.securityOrigin.host.lowercased()
+        let originProtocol = message.frameInfo.securityOrigin.protocol.lowercased()
+        guard let body = message.body as? [String: Any] else { return }
+        handleScriptMessage(name: name, body: body, originProtocol: originProtocol, originHost: originHost)
     }
 
-    func handleScriptMessage(name: String, body: Any) {
-        if name == "dinoConsole", let dict = body as? [String: Any] {
+    func handleScriptMessage(name: String, body dict: [String: Any], originProtocol: String = "", originHost: String = "") {
+        if name == "dinoConsole" {
             let lvlStr = dict["level"] as? String ?? "log"
             let msg = dict["message"] as? String ?? ""
             let level: ConsoleEntry.Level
@@ -45,7 +47,7 @@ extension Tab: WKScriptMessageHandler {
                 "level": level.rawValue,
                 "message": msg
             ])
-        } else if name == "dinoInspect", let dict = body as? [String: Any] {
+        } else if name == "dinoInspect" {
             if dict["cancel"] as? Bool == true {
                 self.isInspectorActive = false
                 return
@@ -69,7 +71,7 @@ extension Tab: WKScriptMessageHandler {
                 agentId: agentId
             )
             self.isInspectorActive = false
-        } else if name == "dinoNetwork", let dict = body as? [String: Any] {
+        } else if name == "dinoNetwork" {
             let method = dict["method"] as? String ?? "GET"
             let url = dict["url"] as? String ?? ""
             let status = dict["status"] as? Int ?? 200
@@ -93,7 +95,7 @@ extension Tab: WKScriptMessageHandler {
             if let err = error { netPayload["error"] = err }
             if let b = responseBody { netPayload["body"] = b }
             DinoAgentServer.shared.broadcastEvent(name: "network", payload: netPayload)
-        } else if name == "dinoZapper", let dict = body as? [String: Any] {
+        } else if name == "dinoZapper" {
             if dict["cancel"] as? Bool == true {
                 self.isZapperActive = false
                 return
@@ -102,7 +104,7 @@ extension Tab: WKScriptMessageHandler {
             if let sel = dict["selector"] as? String {
                 ZapperStore.shared.addSelector(sel, for: currentHost)
             }
-        } else if name == "dinoFrameBridge", let dict = body as? [String: Any] {
+        } else if name == "dinoFrameBridge" {
             if let els = dict["elements"] as? [[String: Any]], !els.isEmpty {
                 let fid = (dict["frameId"] as? String) ?? "f1"
                 let urlStr = (dict["url"] as? String) ?? ""
@@ -125,17 +127,20 @@ extension Tab: WKScriptMessageHandler {
                     completionHandler: nil
                 )
             }
-        } else if name == "dinoLinkHover", let dict = body as? [String: Any] {
+        } else if name == "dinoLinkHover" {
             self.hoveredLink = dict["url"] as? String
-        } else if name == "dinoAutofill", let dict = body as? [String: Any] {
+        } else if name == "dinoAutofill" {
             let action = dict["action"] as? String ?? ""
             if action == "save",
-               let host = dict["host"] as? String,
+               originProtocol == "https",
+               !originHost.isEmpty,
+               let host = (dict["host"] as? String)?.lowercased(),
+               host == originHost,
                let user = dict["user"] as? String,
                let secret = dict["secret"] as? String {
                 KeychainVault.shared.save(host: host, user: user, secret: secret)
             }
-        } else if name == "dinoMedia", let dict = body as? [String: Any] {
+        } else if name == "dinoMedia" {
             if let playing = dict["playing"] as? Bool {
                 if playing {
                     self.isPlayingAudio = true

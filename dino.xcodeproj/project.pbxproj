@@ -14,11 +14,19 @@
 			remoteGlobalIDString = 8DA21329307A734C0088406C;
 			remoteInfo = dino;
 		};
+		8DA21515307A734C0088406C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8DA21322307A734C0088406C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 8DA21329307A734C0088406C;
+			remoteInfo = dino;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		8DA2132A307A734C0088406C /* Dino.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Dino.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8DA21411307A734C0088406C /* dinoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = dinoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		8DA21511307A734C0088406C /* dinoUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = dinoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -30,6 +38,11 @@
 		8DA21412307A734C0088406C /* dinoTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = dinoTests;
+			sourceTree = "<group>";
+		};
+		8DA21512307A734C0088406C /* dinoUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = dinoUITests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -45,6 +58,11 @@
 			files = (
 			);
 		};
+		8DA21513307A734C0088406C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -53,6 +71,7 @@
 			children = (
 				8DA2132C307A734C0088406C /* dino */,
 				8DA21412307A734C0088406C /* dinoTests */,
+				8DA21512307A734C0088406C /* dinoUITests */,
 				8DA2132B307A734C0088406C /* Products */,
 			);
 			sourceTree = "<group>";
@@ -62,6 +81,7 @@
 			children = (
 				8DA2132A307A734C0088406C /* Dino.app */,
 				8DA21411307A734C0088406C /* dinoTests.xctest */,
+				8DA21511307A734C0088406C /* dinoUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -108,6 +128,26 @@
 			productReference = 8DA21411307A734C0088406C /* dinoTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		8DA21510307A734C0088406C /* dinoUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8DA21519307A734C0088406C /* Build configuration list for PBXNativeTarget "dinoUITests" */;
+			buildPhases = (
+				8DA21514307A734C0088406C /* Sources */,
+				8DA21513307A734C0088406C /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				8DA21516307A734C0088406C /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				8DA21512307A734C0088406C /* dinoUITests */,
+			);
+			name = dinoUITests;
+			productName = dinoUITests;
+			productReference = 8DA21511307A734C0088406C /* dinoUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -122,6 +162,10 @@
 						CreatedOnToolsVersion = 27.0;
 					};
 					8DA21410307A734C0088406C = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = 8DA21329307A734C0088406C;
+					};
+					8DA21510307A734C0088406C = {
 						CreatedOnToolsVersion = 27.0;
 						TestTargetID = 8DA21329307A734C0088406C;
 					};
@@ -143,6 +187,7 @@
 			targets = (
 				8DA21329307A734C0088406C /* dino */,
 				8DA21410307A734C0088406C /* dinoTests */,
+				8DA21510307A734C0088406C /* dinoUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -161,7 +206,8 @@
 			inputPaths = (
 				"$(SRCROOT)/dino/Resources/Scripts/extension-shims.js",
 				"$(SRCROOT)/dino/Resources/Scripts/dino-dom-01-utils.js",
-				"$(SRCROOT)/dino/Resources/Scripts/dino-dom-02-tree.js",
+				"$(SRCROOT)/dino/Resources/Scripts/dino-dom-02a-traversal.js",
+				"$(SRCROOT)/dino/Resources/Scripts/dino-dom-02b-snapshot.js",
 				"$(SRCROOT)/dino/Resources/Scripts/dino-dom-03-actions.js",
 				"$(SRCROOT)/dino/Resources/Scripts/dino-dom-04-perception.js",
 			);
@@ -169,7 +215,8 @@
 			outputPaths = (
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Scripts/extension-shims.js",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Scripts/dino-dom-01-utils.js",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Scripts/dino-dom-02-tree.js",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Scripts/dino-dom-02a-traversal.js",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Scripts/dino-dom-02b-snapshot.js",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Scripts/dino-dom-03-actions.js",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Scripts/dino-dom-04-perception.js",
 			);
@@ -195,6 +242,11 @@
 			files = (
 			);
 		};
+		8DA21514307A734C0088406C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -202,6 +254,11 @@
 			isa = PBXTargetDependency;
 			target = 8DA21329307A734C0088406C /* dino */;
 			targetProxy = 8DA21415307A734C0088406C /* PBXContainerItemProxy */;
+		};
+		8DA21516307A734C0088406C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 8DA21329307A734C0088406C /* dino */;
+			targetProxy = 8DA21515307A734C0088406C /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -260,7 +317,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MACOSX_DEPLOYMENT_TARGET = 26.6;
+				MACOSX_DEPLOYMENT_TARGET = 15.4;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -318,7 +375,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MACOSX_DEPLOYMENT_TARGET = 26.6;
+				MACOSX_DEPLOYMENT_TARGET = 15.4;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = macosx;
@@ -345,6 +402,9 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Dino;
 				INFOPLIST_KEY_CFBundleIconFile = AppIcon;
 				INFOPLIST_KEY_CFBundleIconName = AppIcon;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Dino uses the camera when a website requests video access.";
+				INFOPLIST_KEY_NSLocationUsageDescription = "Dino uses your location when a website requests location access.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Dino uses the microphone when a website requests audio access.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -382,6 +442,9 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Dino;
 				INFOPLIST_KEY_CFBundleIconFile = AppIcon;
 				INFOPLIST_KEY_CFBundleIconName = AppIcon;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Dino uses the camera when a website requests video access.";
+				INFOPLIST_KEY_NSLocationUsageDescription = "Dino uses your location when a website requests location access.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Dino uses the microphone when a website requests audio access.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -438,6 +501,44 @@
 			};
 			name = Release;
 		};
+		8DA21517307A734C0088406C /* Debug configuration for PBXNativeTarget "dinoUITests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.67;
+				PRODUCT_BUNDLE_IDENTIFIER = tarun.dinoUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = dino;
+				USES_XCTRUNNER = YES;
+			};
+			name = Debug;
+		};
+		8DA21518307A734C0088406C /* Release configuration for PBXNativeTarget "dinoUITests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.67;
+				PRODUCT_BUNDLE_IDENTIFIER = tarun.dinoUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = dino;
+				USES_XCTRUNNER = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -462,6 +563,14 @@
 			buildConfigurations = (
 				8DA21417307A734C0088406C /* Debug configuration for PBXNativeTarget "dinoTests" */,
 				8DA21418307A734C0088406C /* Release configuration for PBXNativeTarget "dinoTests" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		8DA21519307A734C0088406C /* Build configuration list for PBXNativeTarget "dinoUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8DA21517307A734C0088406C /* Debug configuration for PBXNativeTarget "dinoUITests" */,
+				8DA21518307A734C0088406C /* Release configuration for PBXNativeTarget "dinoUITests" */,
 			);
 			defaultConfigurationName = Release;
 		};

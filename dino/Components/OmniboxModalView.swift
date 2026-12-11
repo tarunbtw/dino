@@ -13,6 +13,7 @@ struct OmniboxModalView: View {
     @ObservedObject var store: BrowserStore
     @Binding var isPresented: Bool
     var isEmbeddedStage: Bool = false
+    var isSuppressed: Bool = false
     @State private var text: String = ""
     @State private var selectedIndex: Int = 0
     @State private var liveSuggestions: [SearchSuggestion] = []
@@ -271,6 +272,7 @@ struct OmniboxModalView: View {
                             .font(Theme.font(size: 15.5))
                             .foregroundStyle(Theme.ink)
                             .focused($isFieldFocused)
+                            .accessibilityIdentifier("dino.omnibox.input")
                             .onSubmit { submit(rows: rows) }
                             .onExitCommand { dismiss(cancelledByEscape: true) }
                             .onChange(of: text) { _, newText in
@@ -364,14 +366,25 @@ struct OmniboxModalView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .background {
-            ArrowCatcher(
-                onArrow: { offset in
-                    let count = rows.count
-                    guard count > 0 else { return }
-                    selectedIndex = min(max(selectedIndex + offset, 0), count - 1)
-                },
-                requireFieldEditorFocus: isEmbeddedStage
-            )
+            let modalActive = isSuppressed
+                || store.isShowingExtensionsModal
+                || store.isShowingArcImportModal
+                || store.isShowingNewSpaceSheet
+                || (!DinoApp.isUITesting && settings.hasCompletedOnboarding && !settings.hasSeenQuickShortcutsCard)
+            if !isEmbeddedStage || (isFieldFocused && !modalActive) {
+                ArrowCatcher(
+                    onArrow: { offset in
+                        let count = rows.count
+                        guard count > 0 else { return }
+                        selectedIndex = min(max(selectedIndex + offset, 0), count - 1)
+                    },
+                    requireFieldEditorFocus: isEmbeddedStage
+                )
+            }
+        }
+        .onDisappear {
+            suggestionTask?.cancel()
+            suggestionTask = nil
         }
         .onAppear {
             selectedIndex = 0
@@ -381,12 +394,12 @@ struct OmniboxModalView: View {
                 text = ""
             }
             let canAutoFocus = !isEmbeddedStage || (
-                settings.hasCompletedOnboarding &&
-                settings.hasSeenQuickShortcutsCard &&
+                DinoApp.isUITesting ||
+                (settings.hasCompletedOnboarding && settings.hasSeenQuickShortcutsCard)
+            ) &&
                 !store.isShowingNewSpaceSheet &&
                 !store.isShowingArcImportModal &&
                 !store.isShowingExtensionsModal
-            )
             if canAutoFocus {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                     isFieldFocused = true
@@ -448,6 +461,8 @@ struct OmniboxModalView: View {
     }
 
     private func dismiss(cancelledByEscape: Bool = false) {
+        suggestionTask?.cancel()
+        suggestionTask = nil
         if isEmbeddedStage {
             text = ""
             liveSuggestions = []
@@ -486,7 +501,7 @@ struct ArrowCatcher: NSViewRepresentable {
         var onArrow: ((Int) -> Void)?
         var onReturn: (() -> Void)?
         var requireFieldEditorFocus: Bool = false
-        private var monitor: Any?
+        nonisolated(unsafe) private var monitor: Any?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -530,7 +545,13 @@ struct ArrowCatcher: NSViewRepresentable {
         }
 
         deinit {
-            if let monitor { NSEvent.removeMonitor(monitor) }
+            if let monitor {
+                if Thread.isMainThread {
+                    NSEvent.removeMonitor(monitor)
+                } else {
+                    DispatchQueue.main.async { NSEvent.removeMonitor(monitor) }
+                }
+            }
         }
     }
 }

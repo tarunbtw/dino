@@ -43,6 +43,15 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    private func presentAlert(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void = { _ in }) {
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            alert.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            let response = alert.runModal()
+            completion(response)
+        }
+    }
+
     /// Native macOS prompt to bring bookmarks over from installed browsers or files.
     func promptBringThingsOver() {
         let sources = detectedBrowserSources
@@ -57,25 +66,41 @@ final class SettingsStore: ObservableObject {
         alert.addButton(withTitle: "Choose File...")
         alert.addButton(withTitle: "Cancel")
 
-        let response = alert.runModal()
-        let buttonIndex = response.rawValue - 1000
+        presentAlert(alert) { [weak self] response in
+            guard let self else { return }
+            let buttonIndex = response.rawValue - 1000
+            if buttonIndex < sources.count {
+                let selectedSource = sources[buttonIndex]
+                Task.detached(priority: .userInitiated) {
+                    let count = await self.importBookmarksOffMain(from: selectedSource.bookmarksURL)
+                    await MainActor.run {
+                        self.showImportResultAlert(count: count, sourceName: selectedSource.name)
+                    }
+                }
+            } else if buttonIndex == sources.count {
+                let panel = NSOpenPanel()
+                panel.title = "Import Bookmarks File"
+                panel.prompt = "Import"
+                panel.allowedContentTypes = [.html, .json, .plainText]
+                panel.allowsMultipleSelection = false
+                panel.canChooseDirectories = false
 
-        if buttonIndex < sources.count {
-            let selectedSource = sources[buttonIndex]
-            let count = importBookmarks(from: selectedSource.bookmarksURL)
-            showImportResultAlert(count: count, sourceName: selectedSource.name)
-        } else if buttonIndex == sources.count {
-            // Choose File...
-            let panel = NSOpenPanel()
-            panel.title = "Import Bookmarks File"
-            panel.prompt = "Import"
-            panel.allowedContentTypes = [.html, .json, .plainText]
-            panel.allowsMultipleSelection = false
-            panel.canChooseDirectories = false
-
-            if panel.runModal() == .OK, let fileURL = panel.url {
-                let count = importBookmarks(from: fileURL)
-                showImportResultAlert(count: count, sourceName: fileURL.lastPathComponent)
+                let startPanel: (@escaping (NSApplication.ModalResponse) -> Void) -> Void = { handler in
+                    if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+                        panel.beginSheetModal(for: window, completionHandler: handler)
+                    } else {
+                        panel.begin(completionHandler: handler)
+                    }
+                }
+                startPanel { [weak self] panelResponse in
+                    guard let self, panelResponse == .OK, let fileURL = panel.url else { return }
+                    Task.detached(priority: .userInitiated) {
+                        let count = await self.importBookmarksOffMain(from: fileURL)
+                        await MainActor.run {
+                            self.showImportResultAlert(count: count, sourceName: fileURL.lastPathComponent)
+                        }
+                    }
+                }
             }
         }
     }
@@ -88,12 +113,38 @@ final class SettingsStore: ObservableObject {
             : "No new unique bookmarks were found in \(sourceName)."
         alert.alertStyle = .informational
         alert.addButton(withTitle: "Done")
-        alert.runModal()
+        presentAlert(alert)
     }
 
     // MARK: - Backdrop Preferences
-    @AppStorage("dino.customBackdropPath") var customBackdropPath: String = "" {
-        didSet { objectWillChange.send() }
+    static let backingDefaults: UserDefaults = {
+        if DinoApp.isUITesting {
+            let suite = "tarun.dino.uitesting.\(getpid())"
+            let ud = UserDefaults(suiteName: suite) ?? .standard
+            ud.removePersistentDomain(forName: suite)
+            return ud
+        }
+        return .standard
+    }()
+
+    @Published private(set) var cachedBackdropImage: NSImage? = nil
+
+    @AppStorage("dino.customBackdropPath", store: SettingsStore.backingDefaults) var customBackdropPath: String = "" {
+        didSet {
+            reloadBackdropImage()
+            objectWillChange.send()
+        }
+    }
+
+    func reloadBackdropImage() {
+        let path = customBackdropPath
+        guard !path.isEmpty,
+              FileManager.default.fileExists(atPath: path),
+              let img = NSImage(contentsOfFile: path) else {
+            cachedBackdropImage = nil
+            return
+        }
+        cachedBackdropImage = img
     }
 
     private var backdropDirectoryURL: URL {
@@ -126,26 +177,26 @@ final class SettingsStore: ObservableObject {
     }
 
     // MARK: - Appearance Preferences
-    @AppStorage("dino.theme") var theme: String = "dark" {
+    @AppStorage("dino.theme", store: SettingsStore.backingDefaults) var theme: String = "dark" {
         didSet {
             applyTheme()
             objectWillChange.send()
         }
     }
 
-    @AppStorage("dino.searchEngine") var searchEngine: String = "duckduckgo" {
+    @AppStorage("dino.searchEngine", store: SettingsStore.backingDefaults) var searchEngine: String = "duckduckgo" {
         didSet { objectWillChange.send() }
     }
-    @AppStorage("dino.searchSuggestions") var searchSuggestions: Bool = false {
+    @AppStorage("dino.searchSuggestions", store: SettingsStore.backingDefaults) var searchSuggestions: Bool = false {
         didSet { objectWillChange.send() }
     }
 
     // MARK: - Tab Layout & Sidebar Preferences
-    @AppStorage("dino.isSidebarCollapsed") var isSidebarCollapsed: Bool = false {
+    @AppStorage("dino.isSidebarCollapsed", store: SettingsStore.backingDefaults) var isSidebarCollapsed: Bool = false {
         didSet { objectWillChange.send() }
     }
 
-    @AppStorage("dino.sidebarWidth") var sidebarWidth: Double = 240 {
+    @AppStorage("dino.sidebarWidth", store: SettingsStore.backingDefaults) var sidebarWidth: Double = 240 {
         didSet { objectWillChange.send() }
     }
 
@@ -155,24 +206,24 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    @AppStorage("dino.profileColorHex") var profileColorHex: String = "#007AFF" {
+    @AppStorage("dino.profileColorHex", store: SettingsStore.backingDefaults) var profileColorHex: String = "#007AFF" {
         didSet { objectWillChange.send() }
     }
 
-    @AppStorage("dino.profileName") var profileName: String = "Personal" {
+    @AppStorage("dino.profileName", store: SettingsStore.backingDefaults) var profileName: String = "Personal" {
         didSet { objectWillChange.send() }
     }
 
     // MARK: - Navigation State
-    @AppStorage("dino.settings.activeSection") var activeSection: String = "General" {
+    @AppStorage("dino.settings.activeSection", store: SettingsStore.backingDefaults) var activeSection: String = "General" {
         didSet { objectWillChange.send() }
     }
 
     // MARK: - First-Run / Onboarding State
-    @AppStorage("dino.hasCompletedOnboarding") var hasCompletedOnboarding: Bool = false {
+    @AppStorage("dino.hasCompletedOnboarding", store: SettingsStore.backingDefaults) var hasCompletedOnboarding: Bool = false {
         didSet { objectWillChange.send() }
     }
-    @AppStorage("dino.hasSeenQuickShortcutsCard") var hasSeenQuickShortcutsCard: Bool = false {
+    @AppStorage("dino.hasSeenQuickShortcutsCard", store: SettingsStore.backingDefaults) var hasSeenQuickShortcutsCard: Bool = false {
         didSet { objectWillChange.send() }
     }
 
@@ -183,6 +234,7 @@ final class SettingsStore: ObservableObject {
 
     init() {
         loadBookmarks()
+        reloadBackdropImage()
         applyTheme()
     }
 
@@ -273,11 +325,23 @@ final class SettingsStore: ObservableObject {
         saveBookmarks()
     }
 
+    private func importBookmarksOffMain(from fileURL: URL) async -> Int {
+        let data = await Task.detached(priority: .userInitiated) {
+            try? Data(contentsOf: fileURL)
+        }.value
+        guard let data else { return 0 }
+        return importBookmarksData(data)
+    }
+
     /// Imports bookmarks from an HTML export (Chrome/Firefox/Safari) or Chrome JSON file.
     /// Returns the number of newly added bookmarks.
     @discardableResult
     func importBookmarks(from fileURL: URL) -> Int {
         guard let data = try? Data(contentsOf: fileURL) else { return 0 }
+        return importBookmarksData(data)
+    }
+
+    private func importBookmarksData(_ data: Data) -> Int {
 
         var imported: [(title: String, url: String)] = []
 

@@ -14,7 +14,7 @@ import WebKit
 struct DevDrawerView: View {
     @ObservedObject var tab: Tab
     @ObservedObject var store: BrowserStore
-    @StateObject private var agentServer = DinoAgentServer.shared
+    @ObservedObject private var agentServer = DinoAgentServer.shared
 
     @AppStorage("dino.devDrawer.height") private var drawerHeight: Double = 270
     @State private var dragStartHeight: Double = 270
@@ -73,7 +73,7 @@ struct DevDrawerView: View {
             headerBar
                 .padding(.horizontal, 12)
                 .frame(height: 34)
-                .background(Color(nsColor: .windowBackgroundColor).opacity(0.95))
+                .background(Theme.frame)
 
             Divider().opacity(0.12)
 
@@ -97,7 +97,7 @@ struct DevDrawerView: View {
             }
             .animation(.easeInOut(duration: 0.16), value: selectedTab)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor).opacity(0.45))
+            .background(Theme.page)
         }
         .frame(height: max(160, min(drawerHeight, 650)))
     }
@@ -111,20 +111,14 @@ struct DevDrawerView: View {
                 .frame(height: 5)
 
             Capsule()
-                .fill(Color.primary.opacity(isDragging ? 0.35 : 0.12))
+                .fill(isDragging ? Theme.muted : Theme.faint.opacity(0.45))
                 .frame(width: 36, height: 3)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 5)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.95))
+        .background(Theme.frame)
         .contentShape(Rectangle())
-        .onHover { inside in
-            if inside {
-                NSCursor.resizeUpDown.push()
-            } else {
-                NSCursor.pop()
-            }
-        }
+        .systemCursor(.resizeUpDown)
         .onTapGesture(count: 2) {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                 drawerHeight = (drawerHeight > 320) ? 240 : 460
@@ -194,11 +188,11 @@ struct DevDrawerView: View {
                         .background {
                             if selectedTab == tabOption {
                                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(Color.primary.opacity(0.08))
+                                    .fill(Theme.surfaceActive)
                                     .matchedGeometryEffect(id: "activeDevTabPill", in: tabNamespace)
                             }
                         }
-                        .foregroundStyle(selectedTab == tabOption ? Color.primary : Color.secondary)
+                        .foregroundStyle(selectedTab == tabOption ? Theme.ink : Theme.muted)
                     }
                     .buttonStyle(.plain)
                 }
@@ -220,7 +214,7 @@ struct DevDrawerView: View {
                 Text("Right-click page → Inspect Element")
                     .font(.system(size: 10))
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.muted)
 
             // Close Drawer (immediate 0ms response, fluid spring animation)
             Button(action: {
@@ -230,9 +224,9 @@ struct DevDrawerView: View {
             }) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(isHoveringClose ? Color.primary : Color.secondary)
+                    .foregroundStyle(isHoveringClose ? Theme.ink : Theme.muted)
                     .frame(width: 20, height: 20)
-                    .background(isHoveringClose ? Color.primary.opacity(0.08) : Color.clear, in: Circle())
+                    .background(isHoveringClose ? Theme.surfaceHover : Color.clear, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -251,13 +245,14 @@ struct DevDrawerView: View {
                     HStack(spacing: 5) {
                         Image(systemName: tab.isInspectorActive ? "viewfinder.circle.fill" : "viewfinder")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(tab.isInspectorActive ? Color.accentColor : Color.primary)
+                            .foregroundStyle(tab.isInspectorActive ? Theme.accent : Theme.ink)
                         Text(tab.isInspectorActive ? "Inspecting (Click element)..." : "Pick Element")
                             .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.ink)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(tab.isInspectorActive ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
+                    .background(tab.isInspectorActive ? Theme.accentFaint : Theme.hover, in: RoundedRectangle(cornerRadius: 5))
                 }
                 .buttonStyle(.plain)
                 .help("Hover over page elements and click to inspect")
@@ -265,7 +260,7 @@ struct DevDrawerView: View {
                 if let info = tab.inspectedElementInfo {
                     Text(info.selector)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.muted)
                         .lineLimit(1)
 
                     Spacer()
@@ -291,7 +286,7 @@ struct DevDrawerView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(Color.primary.opacity(0.02))
+            .background(Theme.frame.opacity(0.6))
 
             Divider().opacity(0.08)
 
@@ -314,10 +309,10 @@ struct DevDrawerView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Classes:")
                                     .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.muted)
                                 Text(info.classes)
                                     .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(Theme.ink)
                             }
                         }
 
@@ -325,10 +320,10 @@ struct DevDrawerView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Inner Text:")
                                     .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.muted)
                                 Text(info.text)
                                     .font(.system(size: 11))
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(Theme.ink)
                                     .lineLimit(3)
                             }
                         }
@@ -344,7 +339,7 @@ struct DevDrawerView: View {
                         .foregroundStyle(.tertiary)
                     Text("Click 'Pick Element' above to inspect live DOM nodes and attributes.")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.muted)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
@@ -356,14 +351,14 @@ struct DevDrawerView: View {
         HStack(spacing: 4) {
             Text(label + ":")
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.muted)
             Text(value)
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(isAccent ? Color.accentColor : Color.primary)
+                .foregroundStyle(isAccent ? Theme.accent : Theme.ink)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 4))
+        .background(Theme.hover, in: RoundedRectangle(cornerRadius: 4))
     }
 
     // MARK: - Console Tab
@@ -378,8 +373,8 @@ struct DevDrawerView: View {
                             .font(.system(size: 10, weight: consoleFilter == filter ? .semibold : .regular))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(consoleFilter == filter ? Color.primary.opacity(0.1) : Color.clear, in: Capsule())
-                            .foregroundStyle(consoleFilter == filter ? Color.primary : Color.secondary)
+                            .background(consoleFilter == filter ? Theme.surfaceActive : Color.clear, in: Capsule())
+                            .foregroundStyle(consoleFilter == filter ? Theme.ink : Theme.muted)
                     }
                     .buttonStyle(.plain)
                 }
@@ -391,11 +386,11 @@ struct DevDrawerView: View {
                 }
                 .font(.system(size: 10))
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.muted)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
-            .background(Color.primary.opacity(0.02))
+            .background(Theme.frame.opacity(0.6))
 
             Divider().opacity(0.08)
 
@@ -412,7 +407,7 @@ struct DevDrawerView: View {
 
                                 Text(entry.message)
                                     .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(entry.level == .error ? Color.red : (entry.level == .warn ? Color.orange : Color.primary))
+                                    .foregroundStyle(entry.level == .error ? Color.red : (entry.level == .warn ? Color.orange : Theme.ink))
                                     .lineLimit(4)
 
                                 Spacer()
@@ -437,7 +432,7 @@ struct DevDrawerView: View {
             HStack(spacing: 6) {
                 Text(">")
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Theme.accent)
 
                 TextField("Evaluate JavaScript in active tab...", text: $replInput)
                     .textFieldStyle(.plain)
@@ -455,7 +450,7 @@ struct DevDrawerView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Color(nsColor: .windowBackgroundColor).opacity(0.8))
+            .background(Theme.frame)
         }
     }
 
@@ -517,16 +512,16 @@ struct DevDrawerView: View {
 
                     Text("http://127.0.0.1:\(agentServer.port)")
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.muted)
 
                     Spacer()
 
                     Text("\(agentServer.requestCount) requests served")
                         .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.muted)
                 }
                 .padding(8)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 6))
 
                 // Actions
                 HStack(spacing: 10) {
@@ -554,14 +549,14 @@ struct DevDrawerView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Dense Semantic Tree for LLMs (~300 tokens):")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.muted)
 
                         Text(summary)
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Theme.ink)
                             .padding(8)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 6))
                     }
                 }
 
@@ -569,14 +564,14 @@ struct DevDrawerView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Vision Grounded Screenshot with Element Badges:")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.muted)
 
                         Image(nsImage: img)
                             .resizable()
                             .scaledToFit()
                             .frame(maxHeight: 180)
                             .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.1), lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.border, lineWidth: 1))
                     }
                 }
             }
@@ -637,8 +632,8 @@ struct DevDrawerView: View {
                             .font(.system(size: 10, weight: networkFilter == filter ? .semibold : .regular))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(networkFilter == filter ? Color.primary.opacity(0.1) : Color.clear, in: Capsule())
-                            .foregroundStyle(networkFilter == filter ? Color.primary : Color.secondary)
+                            .background(networkFilter == filter ? Theme.surfaceActive : Color.clear, in: Capsule())
+                            .foregroundStyle(networkFilter == filter ? Theme.ink : Theme.muted)
                     }
                     .buttonStyle(.plain)
                 }
@@ -647,7 +642,7 @@ struct DevDrawerView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 9))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.muted)
                     TextField("Filter URL...", text: $networkSearch)
                         .textFieldStyle(.plain)
                         .font(.system(size: 10))
@@ -656,20 +651,20 @@ struct DevDrawerView: View {
                         Button(action: { networkSearch = "" }) {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 9))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.muted)
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 4))
+                .background(Theme.hover, in: RoundedRectangle(cornerRadius: 4))
 
                 Spacer()
 
                 Text("\(tab.networkEntries.count) requests")
                     .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.muted)
 
                 Button("Clear") {
                     tab.networkEntries.removeAll()
@@ -677,11 +672,11 @@ struct DevDrawerView: View {
                 }
                 .font(.system(size: 10))
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.muted)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
-            .background(Color.primary.opacity(0.02))
+            .background(Theme.frame.opacity(0.6))
 
             Divider().opacity(0.08)
 
@@ -694,7 +689,7 @@ struct DevDrawerView: View {
                         .foregroundStyle(.tertiary)
                     Text("No network requests recorded.")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.muted)
                     Text("Perform fetch() or XMLHttpRequest calls on the page to inspect network traffic.")
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
@@ -735,10 +730,10 @@ struct DevDrawerView: View {
                     .frame(width: 50, alignment: .trailing)
             }
             .font(.system(size: 9, weight: .semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.muted)
             .padding(.horizontal, 10)
             .padding(.vertical, 3)
-            .background(Color.primary.opacity(0.02))
+            .background(Theme.frame.opacity(0.6))
 
             Divider().opacity(0.06)
 
@@ -764,14 +759,14 @@ struct DevDrawerView: View {
                                 // Method badge
                                 Text(entry.method)
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(Color.primary.opacity(0.8))
+                                    .foregroundStyle(Theme.ink.opacity(0.8))
                                     .frame(width: 46, alignment: .leading)
 
                                 // Path / resource
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(urlDisplayName(for: entry.url))
                                         .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(entry.isError ? Color.red : Color.primary)
+                                        .foregroundStyle(entry.isError ? Color.red : Theme.ink)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                 }
@@ -780,19 +775,19 @@ struct DevDrawerView: View {
                                 // Type badge
                                 Text(entry.type.uppercased())
                                     .font(.system(size: 9, weight: .medium))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.muted)
                                     .frame(width: 42, alignment: .trailing)
 
                                 // Duration
                                 Text("\(entry.durationMs)ms")
                                     .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.muted)
                                     .frame(width: 50, alignment: .trailing)
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 3)
                             .background(
-                                isSelected ? Color.accentColor.opacity(0.12) : Color.clear,
+                                isSelected ? Theme.accentFaint : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 3)
                             )
                             .contentShape(Rectangle())
@@ -817,7 +812,7 @@ struct DevDrawerView: View {
                 Button(action: { selectedNetworkEntry = nil }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 9))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.muted)
                 }
                 .buttonStyle(.plain)
             }
@@ -831,7 +826,7 @@ struct DevDrawerView: View {
                             .font(.system(size: 11, weight: .bold, design: .monospaced))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                            .background(Theme.surfaceActive, in: RoundedRectangle(cornerRadius: 4))
 
                         Text(entry.status == 0 ? "Failed" : "\(entry.status)")
                             .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -841,18 +836,18 @@ struct DevDrawerView: View {
 
                         Text("\(entry.durationMs) ms")
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.muted)
                     }
 
                     // URL
                     VStack(alignment: .leading, spacing: 3) {
                         Text("URL:")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.muted)
 
                         Text(entry.url)
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Theme.ink)
                             .textSelection(.enabled)
                             .lineLimit(4)
                     }
@@ -892,7 +887,7 @@ struct DevDrawerView: View {
             }
         }
         .padding(10)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.85))
+        .background(Theme.frame)
     }
 
     private func statusColor(for status: Int) -> Color {

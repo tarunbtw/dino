@@ -24,8 +24,8 @@ struct QuickSwitchKeyMonitor: NSViewRepresentable {
 
     final class KeyView: NSView {
         weak var store: BrowserStore?
-        private var monitor: Any?
-        private var resignObserver: (any NSObjectProtocol)?
+        nonisolated(unsafe) private var monitor: Any?
+        nonisolated(unsafe) private var resignObserver: (any NSObjectProtocol)?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -85,6 +85,19 @@ struct QuickSwitchKeyMonitor: NSViewRepresentable {
                 break
             }
             return switching
+        }
+
+        deinit {
+            if let resignObserver {
+                NotificationCenter.default.removeObserver(resignObserver)
+            }
+            if let monitor {
+                if Thread.isMainThread {
+                    NSEvent.removeMonitor(monitor)
+                } else {
+                    DispatchQueue.main.async { NSEvent.removeMonitor(monitor) }
+                }
+            }
         }
     }
 }

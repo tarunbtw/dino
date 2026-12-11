@@ -26,7 +26,7 @@ struct HitlBannerView: View {
                 HStack(spacing: 6) {
                     Text("Security Check Required")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Theme.ink)
 
                     if let type = tab.hitlChallengeType {
                         Text("• \(type)")
@@ -37,7 +37,7 @@ struct HitlBannerView: View {
 
                 Text("Complete the check directly in the page. Dino will automatically resume.")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.muted)
             }
 
             Spacer()
@@ -82,9 +82,9 @@ struct HitlBannerView: View {
                 }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.muted)
                         .frame(width: 22, height: 22)
-                        .background(Color.primary.opacity(0.06), in: Circle())
+                        .background(Theme.hover, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .help("Dismiss Banner")
@@ -92,11 +92,7 @@ struct HitlBannerView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(
-            Color(nsColor: .windowBackgroundColor)
-                .opacity(0.96)
-                .background(.ultraThinMaterial)
-        )
+        .background(Theme.surface)
         .overlay(
             Rectangle()
                 .frame(height: 1)
@@ -104,8 +100,10 @@ struct HitlBannerView: View {
             alignment: .bottom
         )
         .onReceive(autoCheckTimer) { _ in
-            guard tab.isHitlActive else { return }
+            guard tab.isHitlActive, !isChecking else { return }
+            isChecking = true
             Task {
+                defer { isChecking = false }
                 let status = await tab.checkHitlStatus()
                 if status.resolved {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {

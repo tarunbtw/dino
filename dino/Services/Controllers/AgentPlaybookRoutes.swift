@@ -44,12 +44,12 @@ extension DinoAgentServer {
             return true
 
         case ("POST", "/playbook/replay"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            let bodyJSON = bodyData.flatMap { !$0.isEmpty ? (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] : nil }
+            guard let activeTab = requireTab(id: extractTabId(queryItem: queryItem, bodyJSON: bodyJSON), connection: connection, origin: origin) else { return true }
             var actionsToReplay: [DinoAction]? = nil
             var variables: [String: String] = [:]
 
-            if let bodyData = bodyData,
-               let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] {
+            if let json = bodyJSON {
                 if let vars = json["variables"] as? [String: String] ?? json["params"] as? [String: String] {
                     variables = vars
                 }
@@ -64,7 +64,7 @@ extension DinoAgentServer {
             }
 
             guard let actions = actionsToReplay, !actions.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"No actions or valid playbook name provided for replay\",\"code\":\"NO_ACTIONS\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "NO_ACTIONS", message: "No actions or valid playbook name provided for replay", origin: origin)
                 return true
             }
 
@@ -77,7 +77,7 @@ extension DinoAgentServer {
                     "error": replayResult.error as Any? ?? NSNull()
                 ], origin: origin)
             } catch {
-                sendResponse(connection: connection, status: "500 Internal Server Error", body: "{\"error\":\"\(error.localizedDescription)\",\"code\":\"REPLAY_ERROR\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "500 Internal Server Error", code: "REPLAY_ERROR", message: error.localizedDescription, origin: origin)
             }
             return true
 
@@ -93,12 +93,12 @@ extension DinoAgentServer {
 
         case ("GET", "/playbook/export"):
             guard let name = queryItem("name"), !name.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing required 'name' query parameter\",\"code\":\"MISSING_NAME\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_NAME", message: "Missing required 'name' query parameter", origin: origin)
                 return true
             }
             guard let actions = manager.load(name: name),
                   let data = try? JSONEncoder().encode(actions) else {
-                sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"Playbook '\(name)' not found\",\"code\":\"NOT_FOUND\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "404 Not Found", code: "NOT_FOUND", message: "Playbook '\(name)' not found", origin: origin)
                 return true
             }
             sendRaw(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", data: data, origin: origin)
@@ -111,7 +111,7 @@ extension DinoAgentServer {
                 name = json["name"] as? String
             }
             guard let playbookName = name, !playbookName.isEmpty else {
-                sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing required 'name'\",\"code\":\"MISSING_NAME\",\"success\":false}", origin: origin)
+                sendError(connection: connection, status: "400 Bad Request", code: "MISSING_NAME", message: "Missing required 'name'", origin: origin)
                 return true
             }
             manager.delete(name: playbookName)
@@ -122,7 +122,7 @@ extension DinoAgentServer {
             return true
 
         case ("GET", "/hitl/status"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            guard let activeTab = requireTab(id: extractTabId(queryItem: queryItem), connection: connection, origin: origin) else { return true }
             let hitlStatus = await activeTab.checkHitlStatus()
             sendJSON(connection: connection, object: [
                 "success": true,
@@ -135,7 +135,8 @@ extension DinoAgentServer {
             return true
 
         case ("POST", "/hitl/resolve"):
-            guard let activeTab = requireTab(id: queryItem("tabId"), connection: connection, origin: origin) else { return true }
+            let bodyJSON = bodyData.flatMap { !$0.isEmpty ? (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] : nil }
+            guard let activeTab = requireTab(id: extractTabId(queryItem: queryItem, bodyJSON: bodyJSON), connection: connection, origin: origin) else { return true }
             activeTab.isHitlActive = false
             activeTab.hitlChallengeType = nil
             sendJSON(connection: connection, object: [

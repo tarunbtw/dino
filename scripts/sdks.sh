@@ -84,9 +84,12 @@ if [ "$TARGET_NPM" = "true" ]; then
   fi
   echo "==> Authenticated as: ${NPM_USER}"
 
-  # Build TypeScript
-  echo "==> Compiling TypeScript..."
-  npm run build
+  # Build and Test TypeScript
+  echo "==> Compiling and testing TypeScript SDK..."
+  if [ ! -d "node_modules" ]; then
+    npm ci --no-audit --no-fund
+  fi
+  npm test
 
   if [ ! -f "dist/index.js" ] || [ ! -f "dist/index.d.ts" ]; then
     echo "❌ Error: Build output missing in sdks/typescript/dist" >&2
@@ -118,6 +121,9 @@ if [ "$TARGET_PYTHON" = "true" ]; then
 
   cd "$PROJECT_ROOT/sdks/python"
   rm -rf dist build *.egg-info
+
+  echo "==> Running Python SDK unit tests..."
+  python3 -m unittest discover -s tests -p 'test_*.py'
 
   # Check if build tool is available
   if python3 -m build --version >/dev/null 2>&1; then

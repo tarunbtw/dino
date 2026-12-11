@@ -16,7 +16,13 @@ extension DinoAgentServer {
         // Validate Origin header against DNS rebinding & cross-site exfiltration attacks
         if !Self.isAllowedOrigin(origin) {
             print("[dino] Blocked cross-origin request from untrusted origin: \(origin ?? "unknown")")
-            sendResponse(connection: connection, status: "403 Forbidden", body: "{\"error\":\"Forbidden: cross-origin requests from untrusted web origins are blocked by Dino security policy.\",\"code\":\"FORBIDDEN\",\"success\":false}", origin: nil)
+            sendError(
+                connection: connection,
+                status: "403 Forbidden",
+                code: "FORBIDDEN",
+                message: "Forbidden: cross-origin requests from untrusted web origins are blocked by Dino security policy.",
+                origin: nil
+            )
             return
         }
 
@@ -183,7 +189,13 @@ extension DinoAgentServer {
             }
 
             if let targetPath = requestedPath, !DinoUnixSocketBridge.isSafeSocketPath(targetPath) {
-                sendResponse(connection: connection, status: "403 Forbidden", body: "{\"error\":\"Access denied: socket path must reside within ~/.dino or temporary directory\",\"code\":\"ACCESS_DENIED\",\"success\":false}", origin: origin)
+                sendError(
+                    connection: connection,
+                    status: "403 Forbidden",
+                    code: "ACCESS_DENIED",
+                    message: "Access denied: socket path must reside within ~/.dino or temporary directory",
+                    origin: origin
+                )
                 return
             }
 
@@ -411,7 +423,7 @@ extension DinoAgentServer {
                 guard let bodyData = bodyData,
                       let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any],
                       let id = json["id"] as? String else {
-                    sendResponse(connection: connection, status: "400 Bad Request", body: "{\"error\":\"Missing 'id' in approval decision\",\"code\":\"MISSING_ID\",\"success\":false}", origin: origin)
+                    sendError(connection: connection, status: "400 Bad Request", code: "MISSING_ID", message: "Missing 'id' in approval decision", origin: origin)
                     return
                 }
                 let decision = (json["decision"] as? String)?.lowercased() ?? "deny"
@@ -497,7 +509,7 @@ extension DinoAgentServer {
         }
 
         guard self.store != nil else {
-            sendResponse(connection: connection, status: "503 Service Unavailable", body: "{\"error\":\"BrowserStore not connected\",\"code\":\"SERVICE_UNAVAILABLE\",\"success\":false}", origin: origin)
+            sendError(connection: connection, status: "503 Service Unavailable", code: "SERVICE_UNAVAILABLE", message: "BrowserStore not connected", origin: origin)
             return
         }
 
@@ -510,7 +522,7 @@ extension DinoAgentServer {
         if await handlePerceptionRoute(method: method, cleanPath: cleanPath, bodyData: bodyData, queryItem: queryItem, connection: connection, origin: origin) {
             return
         }
-        if await handleActionRoute(method: method, cleanPath: cleanPath, bodyData: bodyData, connection: connection, origin: origin) {
+        if await handleActionRoute(method: method, cleanPath: cleanPath, bodyData: bodyData, queryItem: queryItem, connection: connection, origin: origin) {
             return
         }
         if await handlePlaybookRoute(method: method, cleanPath: cleanPath, bodyData: bodyData, queryItem: queryItem, connection: connection, origin: origin) {
@@ -520,6 +532,6 @@ extension DinoAgentServer {
             return
         }
 
-        sendResponse(connection: connection, status: "404 Not Found", body: "{\"error\":\"Endpoint not found: \(method) \(path)\",\"code\":\"NOT_FOUND\",\"success\":false}", origin: origin)
+        sendError(connection: connection, status: "404 Not Found", code: "NOT_FOUND", message: "Endpoint not found: \(method) \(path)", origin: origin)
     }
 }

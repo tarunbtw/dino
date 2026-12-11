@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import AppKit
 
 struct TabGroupCardView: View {
     @ObservedObject var store: BrowserStore
@@ -14,8 +15,7 @@ struct TabGroupCardView: View {
 
     @State private var isHoveringHeader = false
     @State private var draft: String = ""
-    @State private var isDropTargeted = false
-    @FocusState private var isFieldFocused: Bool
+    @State private var draggingMemberOffset: CGFloat = 0
 
     private var isRenaming: Bool {
         store.renamingGroupId == group.id
@@ -23,6 +23,9 @@ struct TabGroupCardView: View {
 
     var body: some View {
         let memberTabs = store.tabs(in: group)
+        let isDropTargeted = store.hoveredDropGroupId == group.id
+            && store.draggingTabId != nil
+            && !memberTabs.contains(where: { $0.id == store.draggingTabId })
         VStack(spacing: 2) {
             // Group Header
             HStack(spacing: 6) {
@@ -35,31 +38,33 @@ struct TabGroupCardView: View {
                     .animation(.spring(response: 0.22, dampingFraction: 0.88), value: group.isFolded)
 
                 if isRenaming {
-                    TextField("Group Name", text: $draft)
-                        .textFieldStyle(.plain)
-                        .font(Theme.groupHeaderFont)
-                        .foregroundStyle(Theme.ink)
-                        .focused($isFieldFocused)
-                        .onSubmit {
-                            store.renameGroup(id: group.id, name: draft)
-                        }
-                        .onExitCommand {
-                            store.renamingGroupId = nil
-                        }
-                        .onChange(of: isFieldFocused) { _, focused in
-                            if !focused {
-                                store.renameGroup(id: group.id, name: draft)
-                            }
-                        }
-                        .onAppear {
-                            draft = group.name
-                            isFieldFocused = true
-                        }
+                    GroupRenameTextField(
+                        text: $draft,
+                        onCommit: { store.renameGroup(id: group.id, name: draft) },
+                        onCancel: { store.renamingGroupId = nil }
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 18)
+                    .onAppear {
+                        draft = group.name
+                    }
                 } else {
                     Text(group.name)
                         .font(Theme.groupHeaderFont)
                         .foregroundStyle(Theme.ink)
                         .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            store.toggleFoldGroup(id: group.id)
+                        }
+                        .simultaneousGesture(
+                            TapGesture(count: 2).onEnded {
+                                draft = group.name
+                                store.renamingGroupId = group.id
+                            }
+                        )
+                        .accessibilityIdentifier("dino.group.label")
                 }
 
                 Spacer(minLength: 4)
@@ -88,19 +93,8 @@ struct TabGroupCardView: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 28)
+            .accessibilityElement(children: .contain)
             .background(isHoveringHeader && !isRenaming ? Theme.hover.opacity(0.8) : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if !isRenaming {
-                    store.toggleFoldGroup(id: group.id)
-                }
-            }
-            .simultaneousGesture(
-                TapGesture(count: 2).onEnded {
-                    draft = group.name
-                    store.renamingGroupId = group.id
-                }
-            )
             .onHover { isHoveringHeader = $0 }
             .contextMenu {
                 Button("Rename Group", systemImage: "pencil") {
@@ -110,7 +104,7 @@ struct TabGroupCardView: View {
                 Button("New Tab in Group", systemImage: "plus") {
                     let tab = store.newTab(url: nil, select: true)
                     tab.groupId = group.id
-                    store.isAddressBarFocused = true
+                    store.openNewTabOmnibox()
                 }
                 Divider()
                 Button("Ungroup", systemImage: "rectangle.stack.badge.minus") {
@@ -133,12 +127,14 @@ struct TabGroupCardView: View {
                             tab: tab,
                             isActive: tab.id == store.activeTabId,
                             isDragging: store.draggingTabId == tab.id,
-                            offsetY: 0,
-                            onDragChanged: { _ in
+                            offsetY: store.draggingTabId == tab.id ? draggingMemberOffset : 0,
+                            onDragChanged: { translation, _ in
                                 store.draggingTabId = tab.id
+                                draggingMemberOffset = translation
                             },
-                            onDragEnded: { translation in
+                            onDragEnded: { translation, _ in
                                 store.draggingTabId = nil
+                                draggingMemberOffset = 0
                                 if abs(translation) > 36 {
                                     store.moveTab(tabId: tab.id, toGroupId: nil)
                                 }
@@ -162,14 +158,86 @@ struct TabGroupCardView: View {
                     lineWidth: isDropTargeted ? 1.0 : 0.5
                 )
         )
-        .onHover { inside in
-            if inside, let draggingId = store.draggingTabId, !memberTabs.contains(where: { $0.id == draggingId }) {
-                isDropTargeted = true
-            } else {
-                isDropTargeted = false
-            }
-        }
         .animation(.spring(response: 0.22, dampingFraction: 0.88), value: isDropTargeted)
         .animation(.spring(response: 0.24, dampingFraction: 0.88), value: group.isFolded)
+    }
+}
+
+private struct GroupRenameTextField: NSViewRepresentable {
+    @Binding var text: String
+    let onCommit: () -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let tf = NSTextField(string: text)
+        tf.isBordered = false
+        tf.drawsBackground = false
+        tf.focusRingType = .none
+        tf.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        tf.textColor = NSColor(hex: 0xE8EAED)
+        tf.placeholderString = "Group Name"
+        tf.lineBreakMode = .byTruncatingTail
+        tf.cell?.usesSingleLineMode = true
+        tf.cell?.isScrollable = true
+        tf.setAccessibilityIdentifier("dino.group.renameField")
+        tf.delegate = context.coordinator
+        return tf
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if nsView.currentEditor() == nil && nsView.stringValue != text {
+            nsView.stringValue = text
+        }
+        if !context.coordinator.didRequestFocus, let window = nsView.window {
+            context.coordinator.didRequestFocus = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                if window.firstResponder !== nsView.currentEditor() {
+                    window.makeFirstResponder(nsView)
+                }
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: GroupRenameTextField
+        var didRequestFocus = false
+        private var didFinish = false
+
+        init(_ parent: GroupRenameTextField) {
+            self.parent = parent
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let tf = obj.object as? NSTextField else { return }
+            parent.text = tf.stringValue
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            guard !didFinish else { return }
+            didFinish = true
+            parent.onCommit()
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                guard !didFinish else { return true }
+                didFinish = true
+                parent.text = control.stringValue
+                parent.onCommit()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                guard !didFinish else { return true }
+                didFinish = true
+                parent.onCancel()
+                return true
+            }
+            return false
+        }
     }
 }
