@@ -70,6 +70,7 @@ All commands run via `dino <command> [options]`. Add `--worker` for headless dae
   - `mode: "auto"` (Default): Awaits network idle, pending navigation, and DOM mutation bursts.
   - `mode: "stability"`: Waits for mutation churning to settle (useful after clicks/accordions).
   - `mode: "selector", selector: "#target"`: Resolves immediately once node mounts in DOM.
+  - Additional modes: `networkidle`, `navigation`, `url`, `text`, `state`, and `timeout` (`durationMs`).
 
 ---
 
@@ -125,7 +126,7 @@ All endpoints require `Authorization: Bearer <token>` (or `X-Dino-Token`). Read 
 | `/tabs/switch` | `POST` | `{"tabId": "..."}` or `{"index": 1}` | Switch focused tab |
 | `/tabs/close` | `POST` | `{"tabId": "..."}` or `{"index": 1}` | Close tab |
 | `/tabs/tier` | `POST` | `{"tabId": "...", "tier": "hot"\|"warm"\|"cold"}` | Manage tab memory tier |
-| `/tabs/split` | `POST` | `{"leftTabId": "...", "rightTabId": "..."}` | Open split pair side-by-side |
+| `/tabs/split` | `POST` | `{"tabId": "...", "ratio": 0.5}` | Open split pair side-by-side (defaults to first ghost tab) |
 | `/tabs/promote` | `POST` | `{"tabId": "..."}` | Promote ghost tab to visible user space |
 | `/navigate` | `POST` | `{"url": "...", "action": "url"\|"back"\|"forward"}`| Navigate or history traversal |
 | `/snapshot` | `GET` | `?mode=text&limit=50&viewportOnly=true` | Semantic markdown AST |
@@ -135,7 +136,10 @@ All endpoints require `Authorization: Bearer <token>` (or `X-Dino-Token`). Read 
 | `/action` | `POST` | `{"action": "click"\|"type", "target": "e2", ...}` | Interaction dispatch |
 | `/screenshot` | `GET` | `?labeled=true&somCrop=true&fullPage=true` | GPU snapshot with Set-of-Marks badges (`fullPage` support) |
 | `/pdf` | `GET` / `POST` | `?tabId=...` | Vector PDF artifact generation |
-| `/extract` | `GET` / `POST` | `?selector=...&mode=table\|jsonld\|records` | Zero-token structured DOM extractor |
+| `/windows` | `GET` | — | List open browser windows |
+| `/windows/new` | `POST` | `{"url": "..."}` | Open a new browser window |
+| `/dialog` | `GET` / `POST` | `{"action": "accept"\|"dismiss", "policy": "..."}` | Inspect or handle active JS dialogs |
+| `/extract` | `GET` / `POST` | `?selector=...&mode=auto\|table\|jsonld\|records` | Zero-token structured DOM extractor |
 | `/session/export` | `GET` / `POST` | `?tabId=...` | Export cookies & storage in universal Playwright format |
 | `/session/import` | `POST` | `{"cookies": [...], "origins": [...]}` | Restore cookies & storage from JSON state |
 | `/view` | `GET` | — | Web-based live observability stream viewer |
@@ -143,7 +147,7 @@ All endpoints require `Authorization: Bearer <token>` (or `X-Dino-Token`). Read 
 | `/evaluate` | `POST` | `{"expression": "...", "world": "isolated"\|"page"}`| Execute JavaScript |
 | `/playbook/replay`| `POST` | `{"name": "...", "variables": {"key": "val"}}` | Deterministic macro replay |
 | `/route` | `POST` | `{"pattern": "...", "action": "abort"\|"mock"}` | Block or mock network routes |
-| `/cookies` | `GET` / `DELETE` | `?domain=...` | Query or clear cookies |
+| `/cookies` | `GET` / `POST` / `DELETE` | `?domain=...` | Query, set, or clear cookies |
 | `/storage` | `GET` / `POST` / `DELETE` | `{"key": "...", "value": "..."}` | Local/session storage manipulation |
 | `/console` | `GET` / `DELETE` | `?tabId=...` | Read or clear page console logs |
 | `/network` | `GET` / `DELETE` | `?tabId=...` | Read or clear network request telemetry |

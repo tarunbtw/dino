@@ -62,6 +62,14 @@ extension DinoAgentServer {
                 providedToken = customHeader.trimmingCharacters(in: .whitespaces)
             } else if let urlToken = queryItem("token") {
                 providedToken = urlToken.trimmingCharacters(in: .whitespaces)
+            } else if cleanPath == "/stream" || cleanPath == "/view", let cookieHeader = headers["cookie"] {
+                for pair in cookieHeader.components(separatedBy: ";") {
+                    let kv = pair.split(separator: "=", maxSplits: 1)
+                    if kv.count == 2 && kv[0].trimmingCharacters(in: .whitespaces) == "dino_view_token" {
+                        providedToken = String(kv[1]).trimmingCharacters(in: .whitespaces)
+                        break
+                    }
+                }
             } else if let proto = headers["sec-websocket-protocol"] {
                 let parts = proto.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
                 if parts.count >= 2 && parts[0].lowercased() == "token" {

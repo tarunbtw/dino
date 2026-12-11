@@ -402,6 +402,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Dino;
 				INFOPLIST_KEY_CFBundleIconFile = AppIcon;
 				INFOPLIST_KEY_CFBundleIconName = AppIcon;
+				INFOPLIST_KEY_DinoReleaseSigningPublicKey = "$(DINO_RELEASE_SIGNING_PUBLIC_KEY)";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Dino uses the camera when a website requests video access.";
 				INFOPLIST_KEY_NSLocationUsageDescription = "Dino uses your location when a website requests location access.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Dino uses the microphone when a website requests audio access.";
@@ -442,6 +443,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Dino;
 				INFOPLIST_KEY_CFBundleIconFile = AppIcon;
 				INFOPLIST_KEY_CFBundleIconName = AppIcon;
+				INFOPLIST_KEY_DinoReleaseSigningPublicKey = "$(DINO_RELEASE_SIGNING_PUBLIC_KEY)";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Dino uses the camera when a website requests video access.";
 				INFOPLIST_KEY_NSLocationUsageDescription = "Dino uses your location when a website requests location access.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Dino uses the microphone when a website requests audio access.";

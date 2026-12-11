@@ -102,8 +102,10 @@ final class ExtensionPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSPopo
 
     private func follow() {
         measureAndResize()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.measureAndResize()
+        for delay in [0.15, 0.45, 1.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.measureAndResize()
+            }
         }
     }
 
@@ -207,8 +209,8 @@ final class ExtensionPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSPopo
                 manager: ExtensionManager.shared,
                 returnWindow: returnWin
             ) {
-                let targetURLs = action.request.url.map { [$0] } ?? []
-                popWin.present(urls: targetURLs, focused: true)
+                popWin.present(urls: [], focused: true)
+                close()
                 return popWin.webView
             }
         }

@@ -52,20 +52,22 @@ extension DinoCDPWebSocketSession {
 
         case "Target.attachToTarget":
             let targetIdStr = params["targetId"] as? String ?? ""
-            let tab = store?.tabs.first(where: { $0.id.uuidString == targetIdStr }) ?? store?.activeTab
+            let matchedTab = targetIdStr.isEmpty
+                ? store?.activeTab
+                : store?.tabs.first(where: { $0.id.uuidString == targetIdStr })
+            guard let tab = matchedTab else {
+                sendError(id: id, code: -32000, message: "Target not found", sessionId: sessionId)
+                return
+            }
             let sessId = UUID().uuidString
-            if let tab = tab {
-                sessionMap[sessId] = tab.id
-            }
+            sessionMap[sessId] = tab.id
             sendResult(id: id, result: ["sessionId": sessId], sessionId: sessionId)
-            if let tab = tab {
-                let info = cdpTargetInfo(for: tab, serverPort: serverPort)
-                sendEvent(method: "Target.attachedToTarget", params: [
-                    "sessionId": sessId,
-                    "targetInfo": info,
-                    "waitingForDebugger": false
-                ])
-            }
+            let info = cdpTargetInfo(for: tab, serverPort: serverPort)
+            sendEvent(method: "Target.attachedToTarget", params: [
+                "sessionId": sessId,
+                "targetInfo": info,
+                "waitingForDebugger": false
+            ])
 
         case "Target.detachFromTarget":
             if let sessId = params["sessionId"] as? String {
@@ -76,14 +78,26 @@ extension DinoCDPWebSocketSession {
 
         case "Target.createTarget":
             let urlStr = params["url"] as? String
-            let url = urlStr.flatMap { URL(string: $0) }
-            if let store = store {
-                let tab = store.newTab(url: url)
-                DinoCDPSessionManager.shared.notifyTargetCreated(tab: tab, serverPort: serverPort)
-                sendResult(id: id, result: ["targetId": tab.id.uuidString], sessionId: sessionId)
-            } else {
-                sendResult(id: id, result: ["targetId": UUID().uuidString], sessionId: sessionId)
+            let parsedURL: URL? = urlStr.flatMap { raw in
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return nil }
+                if trimmed.contains("://") || trimmed.hasPrefix("about:") || trimmed.hasPrefix("file:") || trimmed.hasPrefix("javascript:") || trimmed.hasPrefix("dino:") {
+                    return URL(string: trimmed)
+                }
+                return URLParser.parse(trimmed)
             }
+            if let targetURL = parsedURL,
+               let violation = DinoAgentServer.shared.validateNavigationURL(targetURL, allowLocalFiles: false) {
+                sendError(id: id, code: -32000, message: violation.message, sessionId: sessionId)
+                return
+            }
+            guard let store = store else {
+                sendError(id: id, code: -32000, message: "Browser store unavailable", sessionId: sessionId)
+                return
+            }
+            let tab = store.newTab(url: parsedURL)
+            DinoCDPSessionManager.shared.notifyTargetCreated(tab: tab, serverPort: serverPort)
+            sendResult(id: id, result: ["targetId": tab.id.uuidString], sessionId: sessionId)
 
         case "Target.closeTarget":
             let targetIdStr = params["targetId"] as? String
@@ -105,7 +119,7 @@ extension DinoCDPWebSocketSession {
             self.autoAttachEnabled = autoAttach
             sendResult(id: id, result: [:], sessionId: sessionId)
             if autoAttach, let store = store {
-                for tab in store.tabs {
+                for tab in store.tabs where !sessionMap.values.contains(tab.id) {
                     let info = cdpTargetInfo(for: tab, serverPort: serverPort)
                     let sessId = UUID().uuidString
                     sessionMap[sessId] = tab.id
@@ -175,32 +189,30 @@ extension DinoCDPWebSocketSession {
                 sendError(id: id, code: -32000, message: "Target tab not found", sessionId: sessionId)
                 return
             }
-            let urlStr = params["url"] as? String ?? ""
-            guard let url = URL(string: urlStr) ?? URL(string: "https://" + urlStr),
-                  let scheme = url.scheme?.lowercased() else {
+            let urlStr = (params["url"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedURL: URL?
+            if urlStr.contains("://") || urlStr.hasPrefix("about:") || urlStr.hasPrefix("file:") || urlStr.hasPrefix("javascript:") || urlStr.hasPrefix("dino:") {
+                resolvedURL = URL(string: urlStr)
+            } else {
+                resolvedURL = URLParser.parse(urlStr)
+            }
+            guard let url = resolvedURL, let scheme = url.scheme?.lowercased(), !scheme.isEmpty else {
                 sendError(id: id, code: -32000, message: "Invalid URL", sessionId: sessionId)
                 return
             }
-            if scheme == "javascript" {
-                sendError(id: id, code: -32000, message: "javascript: URLs are not permitted", sessionId: sessionId)
-                return
-            }
-            if scheme == "file" {
-                let filePath = url.path
-                if DinoAgentServer.isSensitivePath(filePath) {
-                    sendError(id: id, code: -32000, message: "Access to sensitive file or directory is blocked by Dino security policy", sessionId: sessionId)
-                    return
-                }
-            }
-            if let host = url.host, !host.isEmpty, !DinoAgentServer.shared.isDomainAllowed(host) {
-                sendError(id: id, code: -32000, message: "Navigation to domain '\(host)' blocked by policy", sessionId: sessionId)
+            if let violation = DinoAgentServer.shared.validateNavigationURL(url, allowLocalFiles: true) {
+                sendError(id: id, code: -32000, message: violation.message, sessionId: sessionId)
                 return
             }
             tab.load(url: url)
             await tab.waitForNavigationSettled(timeout: 15.0)
             let frameId = tab.id.uuidString
             let loaderId = UUID().uuidString
-            sendResult(id: id, result: ["frameId": frameId, "loaderId": loaderId], sessionId: sessionId)
+            var navResult: [String: Any] = ["frameId": frameId, "loaderId": loaderId]
+            if let err = tab.lastNavigationError {
+                navResult["errorText"] = err
+            }
+            sendResult(id: id, result: navResult, sessionId: sessionId)
 
         case "Page.reload":
             let tab = resolveTargetTab(sessionId: sessionId)
@@ -210,11 +222,17 @@ extension DinoCDPWebSocketSession {
         case "Page.getFrameTree":
             let tab = resolveTargetTab(sessionId: sessionId)
             let frameId = tab?.id.uuidString ?? UUID().uuidString
+            let securityOrigin: String
+            if let u = tab?.webView.url ?? tab?.url, let scheme = u.scheme, let host = u.host {
+                securityOrigin = u.port.map { "\(scheme)://\(host):\($0)" } ?? "\(scheme)://\(host)"
+            } else {
+                securityOrigin = "null"
+            }
             let frameObj: [String: Any] = [
                 "id": frameId,
                 "loaderId": frameId,
-                "url": tab?.url?.absoluteString ?? "",
-                "securityOrigin": tab?.url?.host ?? "",
+                "url": (tab?.webView.url ?? tab?.url)?.absoluteString ?? "",
+                "securityOrigin": securityOrigin,
                 "mimeType": "text/html"
             ]
             sendResult(id: id, result: ["frameTree": ["frame": frameObj, "childFrames": []]], sessionId: sessionId)
@@ -256,8 +274,14 @@ extension DinoCDPWebSocketSession {
                 return
             }
             let expr = params["expression"] as? String ?? ""
+            let awaitPromise = (params["awaitPromise"] as? Bool) ?? false
             do {
-                let res = try await tab.webView.evaluateJavaScript(expr)
+                let res: Any?
+                if awaitPromise {
+                    res = try await tab.webView.callAsyncJavaScript("return await (\(expr));", arguments: [:], in: nil, contentWorld: .page)
+                } else {
+                    res = try await tab.webView.evaluateJavaScript(expr)
+                }
                 let ro = cdpRemoteObject(from: res)
                 sendResult(id: id, result: ["result": ro], sessionId: sessionId)
             } catch {
@@ -330,18 +354,36 @@ extension DinoCDPWebSocketSession {
             }
             let text = params["text"] as? String
             let key = params["key"] as? String
-            if let t = text, !t.isEmpty, keyEventType == "char" || (key == nil || key?.count == 1) {
-                var act = DinoAction()
-                act.action = "type"
-                act.text = t
-                act.native = true
-                _ = try? await tab.performAction(act)
-            } else if let k = key, !k.isEmpty {
-                var act = DinoAction()
-                act.action = "press"
-                act.key = k
-                act.native = true
-                _ = try? await tab.performAction(act)
+            if keyEventType == "char" {
+                if let t = text, !t.isEmpty {
+                    var act = DinoAction()
+                    act.action = "type"
+                    act.text = t
+                    act.native = true
+                    _ = try? await tab.performAction(act)
+                }
+            } else if keyEventType == "keyDown" {
+                if let t = text, !t.isEmpty, (key == nil || key?.count == 1) {
+                    var act = DinoAction()
+                    act.action = "type"
+                    act.text = t
+                    act.native = true
+                    _ = try? await tab.performAction(act)
+                } else if let k = key, !k.isEmpty {
+                    var act = DinoAction()
+                    act.action = "press"
+                    act.key = k
+                    act.native = true
+                    _ = try? await tab.performAction(act)
+                }
+            } else if keyEventType == "rawKeyDown" {
+                if let k = key, k.count > 1 {
+                    var act = DinoAction()
+                    act.action = "press"
+                    act.key = k
+                    act.native = true
+                    _ = try? await tab.performAction(act)
+                }
             }
             sendResult(id: id, result: [:], sessionId: sessionId)
 
@@ -469,15 +511,19 @@ extension DinoAgentServer {
 
         case ("GET", "/json/new"), ("PUT", "/json/new"):
             var targetURL: URL? = nil
-            if let qURL = queryItem("url"), let parsed = URL(string: qURL) {
-                targetURL = parsed
-            } else if !queryString.isEmpty, let parsed = URL(string: queryString) {
-                targetURL = parsed
+            var allowLocal = false
+            if let qURL = queryItem("url"), !qURL.isEmpty {
+                targetURL = qURL.contains("://") || qURL.hasPrefix("about:") ? URL(string: qURL) : URLParser.parse(qURL)
             } else if let bodyData = bodyData,
                       let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any],
-                      let urlStr = json["url"] as? String,
-                      let parsed = URL(string: urlStr) {
-                targetURL = parsed
+                      let urlStr = json["url"] as? String, !urlStr.isEmpty {
+                allowLocal = (json["allowLocalFiles"] as? Bool) ?? false
+                targetURL = urlStr.contains("://") || urlStr.hasPrefix("about:") ? URL(string: urlStr) : URLParser.parse(urlStr)
+            }
+            if let targetURL,
+               let violation = DinoAgentServer.shared.validateNavigationURL(targetURL, allowLocalFiles: allowLocal) {
+                sendError(connection: connection, status: violation.status, code: violation.code, message: violation.message, origin: origin)
+                return true
             }
             let newTab = store.newTab(url: targetURL)
             DinoCDPSessionManager.shared.notifyTargetCreated(tab: newTab, serverPort: self.port)

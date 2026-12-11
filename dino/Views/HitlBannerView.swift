@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import Combine
 
 /// Elegant in-browser Human-in-the-Loop notification banner.
 /// Alerts the user when Cloudflare Turnstile, reCAPTCHA, or 2FA is present,
@@ -14,7 +13,6 @@ import Combine
 struct HitlBannerView: View {
     @ObservedObject var tab: Tab
     @State private var isChecking: Bool = false
-    private let autoCheckTimer = Timer.publish(every: 0.6, on: .main, in: .common).autoconnect()
 
     var body: some View {
         HStack(spacing: 12) {
@@ -99,11 +97,11 @@ struct HitlBannerView: View {
                 .foregroundStyle(Color.orange.opacity(0.3)),
             alignment: .bottom
         )
-        .onReceive(autoCheckTimer) { _ in
-            guard tab.isHitlActive, !isChecking else { return }
-            isChecking = true
-            Task {
-                defer { isChecking = false }
+        .task(id: tab.isHitlActive) {
+            while !Task.isCancelled && tab.isHitlActive {
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled, tab.isHitlActive, !isChecking else { continue }
+                isChecking = true
                 let status = await tab.checkHitlStatus()
                 if status.resolved {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
@@ -111,6 +109,7 @@ struct HitlBannerView: View {
                         tab.hitlChallengeType = nil
                     }
                 }
+                isChecking = false
             }
         }
     }

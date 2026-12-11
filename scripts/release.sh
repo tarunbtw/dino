@@ -20,6 +20,12 @@ LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Versions/Current/F
 
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ] || [ "${1:-}" = "help" ]; then
+  echo "Usage: ./scripts/release.sh [version]"
+  echo "Examples: ./scripts/release.sh 0.68   |   ./scripts/release.sh 0.68.1"
+  exit 0
+fi
+
 RELEASE_SUCCESS=false
 ZIP_PATH=""
 BUILT_APP=""
@@ -72,12 +78,23 @@ NEW_BUILD=$((CURRENT_BUILD + 1))
 if [ -n "${1:-}" ]; then
   NEW_VERSION="$1"
 else
-  # Auto-bump minor version (e.g. 0.41 -> 0.42)
+  # Auto-bump last version component (e.g. 0.41.1 -> 0.41.2, 0.67 -> 0.68)
   MAJOR=$(echo "$CURRENT_VERSION" | cut -d. -f1)
   MINOR=$(echo "$CURRENT_VERSION" | cut -d. -f2)
-  NEW_MINOR=$((MINOR + 1))
-  NEW_VERSION="${MAJOR}.${NEW_MINOR}"
+  PATCH=$(echo "$CURRENT_VERSION" | cut -d. -f3 -s)
+  if [ -n "$PATCH" ]; then
+    NEW_PATCH=$((PATCH + 1))
+    NEW_VERSION="${MAJOR}.${MINOR}.${NEW_PATCH}"
+  else
+    NEW_MINOR=$((MINOR + 1))
+    NEW_VERSION="${MAJOR}.${NEW_MINOR}"
+  fi
   echo "==> No version specified. Auto-bumping from ${CURRENT_VERSION} to ${NEW_VERSION}"
+fi
+
+if ! [[ "$NEW_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+  echo "❌ Error: Invalid version '$NEW_VERSION'. Expected semantic format like 0.68 or 0.68.1." >&2
+  exit 1
 fi
 
 echo "=========================================================="
@@ -108,6 +125,9 @@ if [ -n "$(cd "$TAP_DIR" && git status --porcelain)" ]; then
   exit 1
 fi
 
+echo "==> Running full verification suite (./scripts/test.sh) before releasing..."
+"$PROJECT_ROOT/scripts/test.sh"
+
 # 3. Version & Build Update in project.pbxproj, DinoVersion.swift, local packaging, tap, and SDKs
 echo "==> Updating version numbers to ${NEW_VERSION} (build ${NEW_BUILD})..."
 sed -i '' -E "s/MARKETING_VERSION = [0-9.]+;/MARKETING_VERSION = ${NEW_VERSION};/g" dino.xcodeproj/project.pbxproj
@@ -137,6 +157,19 @@ BUILD_DIR="$PROJECT_ROOT/build/DerivedData"
 mkdir -p "$BUILD_DIR"
 BUILD_LOG="$BUILD_DIR/xcodebuild.log"
 
+SIGNING_KEY_FILE="${DINO_SIGNING_KEY:-$HOME/.dino/release-ed25519.key}"
+PINNED_PUBLIC_KEY="${DINO_RELEASE_SIGNING_PUBLIC_KEY:-}"
+if [ -z "$PINNED_PUBLIC_KEY" ] && [ -f "$SIGNING_KEY_FILE" ]; then
+  PINNED_PUBLIC_KEY=$(node - "$SIGNING_KEY_FILE" <<'NODE'
+const fs = require('fs');
+const crypto = require('crypto');
+const keyObj = crypto.createPrivateKey(fs.readFileSync(process.argv[2], 'utf8'));
+const spki = crypto.createPublicKey(keyObj).export({ type: 'spki', format: 'der' });
+process.stdout.write(spki.subarray(-32).toString('base64'));
+NODE
+)
+fi
+
 set +e
 xcodebuild -project dino.xcodeproj \
   -scheme dino \
@@ -145,6 +178,7 @@ xcodebuild -project dino.xcodeproj \
   -derivedDataPath "$BUILD_DIR" \
   MARKETING_VERSION="${NEW_VERSION}" \
   CURRENT_PROJECT_VERSION="${NEW_BUILD}" \
+  DINO_RELEASE_SIGNING_PUBLIC_KEY="${PINNED_PUBLIC_KEY}" \
   SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
   GCC_TREAT_WARNINGS_AS_ERRORS=YES \
   build > "$BUILD_LOG" 2>&1
@@ -285,7 +319,7 @@ NODE
 
 # 10. Commit & Tag in Dino repository
 echo "==> Committing release changes in dino repository..."
-git add .
+git add dino.xcodeproj/project.pbxproj dino/Services/DinoVersion.swift packaging/homebrew/dino.rb appcast.json sdks/typescript/package.json sdks/typescript/bin/dino.js sdks/python/pyproject.toml sdks/python/dino_browser/__init__.py
 if git diff --cached --quiet; then
   echo "==> Working directory clean, no new changes to commit in dino."
 else

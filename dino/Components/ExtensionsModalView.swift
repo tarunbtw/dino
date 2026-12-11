@@ -188,59 +188,63 @@ struct ExtensionsModalView: View {
         let context = manager.contexts[ext.id]
         let action = context?.action(for: nil)
 
-        Button(action: {
-            activate(ext)
-        }) {
-            HStack(spacing: 10) {
-                if let nsImage = action?.icon(for: CGSize(width: 16, height: 16)) {
-                    Image(nsImage: nsImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 16, height: 16)
-                } else {
-                    Image(systemName: "puzzlepiece.extension")
-                        .font(.system(size: 14))
-                        .frame(width: 16, height: 16)
-                        .foregroundStyle(ext.enabled ? Theme.muted : Theme.faint)
+        HStack(spacing: 10) {
+            Button(action: {
+                activate(ext)
+            }) {
+                HStack(spacing: 10) {
+                    if let nsImage = action?.icon(for: CGSize(width: 16, height: 16)) {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 16, height: 16)
+                    } else {
+                        Image(systemName: "puzzlepiece.extension")
+                            .font(.system(size: 14))
+                            .frame(width: 16, height: 16)
+                            .foregroundStyle(ext.enabled ? Theme.muted : Theme.faint)
+                    }
+
+                    Text(ext.name)
+                        .font(Theme.font(size: 13))
+                        .foregroundStyle(ext.enabled ? Theme.ink : Theme.muted)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 12)
                 }
-
-                Text(ext.name)
-                    .font(Theme.font(size: 13))
-                    .foregroundStyle(ext.enabled ? Theme.ink : Theme.muted)
-                    .lineLimit(1)
-
-                Spacer(minLength: 12)
-
-                // Pin / Unpin button
-                Button(action: {
-                    manager.togglePinned(id: ext.id)
-                }) {
-                    Image(systemName: ext.pinned ? "pin.fill" : "pin")
-                        .font(.system(size: 11))
-                        .foregroundStyle(ext.pinned ? Theme.ink : Theme.faint)
-                        .frame(width: 20, height: 20)
-                }
-                .buttonStyle(.plain)
-                .help(ext.pinned ? "Unpin from toolbar" : "Pin to toolbar")
-
-                // Enable / Disable switch
-                Toggle("", isOn: Binding(
-                    get: { ext.enabled },
-                    set: { _ in manager.toggleEnabled(id: ext.id) }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .labelsHidden()
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10)
-            .frame(height: 36)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Theme.press : Color.clear)
-            )
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            // Pin / Unpin button
+            Button(action: {
+                manager.togglePinned(id: ext.id)
+            }) {
+                Image(systemName: ext.pinned ? "pin.fill" : "pin")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ext.pinned ? Theme.ink : Theme.faint)
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+            .help(ext.pinned ? "Unpin from toolbar" : "Pin to toolbar")
+
+            // Enable / Disable switch
+            Toggle("", isOn: Binding(
+                get: { ext.enabled },
+                set: { _ in manager.toggleEnabled(id: ext.id) }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .labelsHidden()
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isSelected ? Theme.press : Color.clear)
+        )
+        .contentShape(Rectangle())
         .onHover { isHover in
             if isHover { selectedIndex = index }
         }

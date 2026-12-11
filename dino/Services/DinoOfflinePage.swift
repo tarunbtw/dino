@@ -41,8 +41,15 @@ enum DinoOfflinePage {
 
     /// Generates the self-contained offline page HTML for the requested URL.
     static func html(for url: URL, error: Error? = nil) -> String {
-        let rawURL = url.absoluteString
-        let safeURL = rawURL.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+        let encodedTargetURL: String
+        if let data = try? JSONSerialization.data(withJSONObject: [url.absoluteString], options: [.withoutEscapingSlashes]),
+           let json = String(data: data, encoding: .utf8),
+           json.count >= 2 {
+            let inner = String(json.dropFirst().dropLast())
+            encodedTargetURL = inner.replacingOccurrences(of: "</", with: "<\\/")
+        } else {
+            encodedTargetURL = "\"\""
+        }
         let treeMarkup: String
         if let base64 = treeImageBase64 {
             treeMarkup = """
@@ -183,7 +190,7 @@ enum DinoOfflinePage {
 
           <script>
             function retry() {
-              var target = '\(safeURL)';
+              var target = \(encodedTargetURL);
               if (target && target !== 'about:blank' && !target.startsWith('data:') && !target.startsWith('file:///tmp/')) {
                 window.location.href = target;
               } else {

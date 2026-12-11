@@ -7,7 +7,7 @@ import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { execFileSync, spawn } from 'child_process';
+import { execFile, execFileSync, spawn } from 'child_process';
 
 export interface DinoOptions {
   port?: number;
@@ -33,8 +33,14 @@ export interface SnapshotOptions {
 export interface WaitOptions {
   mode?: 'auto' | 'stability' | 'selector' | 'networkidle' | 'navigation' | 'url' | 'timeout' | 'text' | 'state';
   selector?: string;
+  timeoutMs?: number;
   timeout?: number;
+  durationMs?: number;
   duration?: number;
+  urlPattern?: string;
+  state?: string;
+  quietMs?: number;
+  idleMs?: number;
   text?: string;
   tabId?: string;
 }
@@ -189,6 +195,7 @@ export class Dino {
     const candidates = [
       '/Applications/Dino.app/Contents/MacOS/Dino',
       '/Applications/Dino.app/Contents/MacOS/dino',
+      path.join(os.homedir(), '.dino', 'Dino.app', 'Contents', 'MacOS', 'Dino'),
       path.join(os.homedir(), '.dino', 'bin', 'dino')
     ];
     for (const candidate of candidates) {
@@ -226,6 +233,40 @@ export class Dino {
 
     if (!binary) {
       throw new Error('Dino binary not found. Install via "brew install tarunbtw/tap/dino", "npx dino-browser install", or set DINO_BIN.');
+    }
+
+    if (headless && !(options.args || []).length) {
+      const startArgs = ['start', '--profile', profile, '--idle-timeout', String(idleTimeout)];
+      if (options.port) startArgs.push('--port', String(options.port));
+
+      const stdout = await new Promise<string>((resolve, reject) => {
+        execFile(binary, startArgs, { env: process.env, timeout: 15000 }, (err, out, errOut) => {
+          if (err) {
+            reject(new Error(`Failed to start Dino worker: ${errOut || err.message}`));
+            return;
+          }
+          resolve(out);
+        });
+      });
+
+      let parsedPort = options.port;
+      let parsedSocket: string | undefined;
+      for (const line of stdout.split('\n')) {
+        const trimmed = line.trim();
+        if (trimmed.includes('Socket:')) {
+          const candidate = trimmed.split('Socket:')[1]?.trim();
+          if (candidate) parsedSocket = candidate;
+        } else if (trimmed.includes('HTTP: http://127.0.0.1:')) {
+          const p = Number(trimmed.split(':').pop()?.trim());
+          if (Number.isFinite(p) && p > 0) parsedPort = p;
+        }
+      }
+      if (parsedSocket && fs.existsSync(parsedSocket)) {
+        return new Dino({ socketPath: parsedSocket, port: parsedPort });
+      }
+      if (parsedPort) {
+        return new Dino({ port: parsedPort });
+      }
     }
 
     const spawnArgs = [...(options.args || [])];
@@ -548,8 +589,12 @@ export class Dino {
     return this.request('POST', '/wait', {
       mode: options.mode || 'auto',
       selector: options.selector,
-      timeout: options.timeout,
-      duration: options.duration,
+      timeoutMs: options.timeoutMs ?? options.timeout,
+      durationMs: options.durationMs ?? options.duration,
+      urlPattern: options.urlPattern,
+      state: options.state,
+      quietMs: options.quietMs,
+      idleMs: options.idleMs,
       text: options.text,
       tabId: options.tabId
     });
@@ -648,9 +693,12 @@ export class Dino {
   };
 
   readonly storage = {
-    get: (options: { type?: 'all' | 'local' | 'session' | 'cookies'; redact?: boolean; tabId?: string } = {}) => {
+    get: (options: { type?: 'all' | 'local' | 'session' | 'cookies' | 'localStorage' | 'sessionStorage'; redact?: boolean; tabId?: string } = {}) => {
       const params = new URLSearchParams();
-      if (options.type) params.append('type', options.type);
+      if (options.type) {
+        const mappedType = options.type === 'localStorage' ? 'local' : (options.type === 'sessionStorage' ? 'session' : options.type);
+        params.append('type', mappedType);
+      }
       if (options.redact === false) params.append('redact', 'false');
       if (options.tabId) params.append('tabId', options.tabId);
       const qs = params.toString();
@@ -714,6 +762,19 @@ export class Dino {
       this.request('POST', '/route', { pattern, action: 'mock', body, status, headers }),
     list: () => this.request('GET', '/route/list'),
     clear: () => this.request('DELETE', '/route')
+  };
+
+  readonly windows = {
+    list: () => this.request('GET', '/windows'),
+    create: (options: { url?: string } = {}) => this.request('POST', '/windows/new', options),
+    focus: (windowId: string) => this.request('POST', '/windows/focus', { windowId }),
+    close: (windowId?: string) => this.request('POST', '/windows/close', windowId ? { windowId } : {})
+  };
+
+  readonly dialog = {
+    get: (tabId?: string) => this.request('GET', tabId ? `/dialog?tabId=${encodeURIComponent(tabId)}` : '/dialog'),
+    handle: (options: { policy?: string; action?: string; response?: string; tabId?: string }) =>
+      this.request('POST', '/dialog', options)
   };
 
   readonly hitl = {

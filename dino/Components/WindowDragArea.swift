@@ -18,7 +18,7 @@ struct WindowDragArea: NSViewRepresentable {
 }
 
 final class DragNSView: NSView {
-    private static var didApplyInitialSize = false
+    private static var sizedWindows: Set<ObjectIdentifier> = []
 
     override var mouseDownCanMoveWindow: Bool { true }
 
@@ -26,8 +26,9 @@ final class DragNSView: NSView {
         super.viewDidMoveToWindow()
         guard let window = window else { return }
 
-        if !Self.didApplyInitialSize {
-            Self.didApplyInitialSize = true
+        let key = ObjectIdentifier(window)
+        if !Self.sizedWindows.contains(key) {
+            Self.sizedWindows.insert(key)
             window.setContentSize(NSSize(width: 1180, height: 780))
             window.center()
         }

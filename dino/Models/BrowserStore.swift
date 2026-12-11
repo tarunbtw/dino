@@ -269,20 +269,6 @@ final class BrowserStore: ObservableObject {
         persistSession()
     }
 
-    func checkDrift() {
-        let cutoff = Date().addingTimeInterval(-12 * 3600)
-        let toDrift = tabs.filter {
-            $0.place == .open &&
-            !$0.isPinned &&
-            $0.groupId == nil &&
-            $0.lastActiveTime < cutoff &&
-            $0.id != activeTabId
-        }
-        for tab in toDrift {
-            drift(tab: tab)
-        }
-    }
-
     var pinnedTabs: [Tab] {
         tabs.filter { ($0.place == .basecamp || $0.isPinned) && !$0.isGhost }
     }
@@ -305,11 +291,16 @@ final class BrowserStore: ObservableObject {
     }
 
     func cleanup() {
+        closePeek()
         for tab in tabs {
             tab.cleanup()
             ExtensionManager.shared.didCloseTab(id: tab.id)
         }
         tabs.removeAll()
+        splitPairs.removeAll()
+        tabGroups.removeAll()
+        tabSnapshots.removeAll()
+        recentlyClosedTabs.removeAll()
         activeTabId = nil
         ExtensionManager.shared.didCloseWindow(windowId: windowId)
     }
@@ -465,7 +456,7 @@ final class BrowserStore: ObservableObject {
             let targetURL = action.request.url
             let isIncog = (tab?.wantsNextNewTabIncognito == true) || (tab?.isIncognito ?? false)
             tab?.wantsNextNewTabIncognito = false
-            let newCreated = self.newTab(url: targetURL, configuration: config, isIncognito: isIncog, select: true)
+            let newCreated = self.newTab(url: targetURL, configuration: config, exactConfiguration: true, isIncognito: isIncog, select: true)
             if tab?.wantsNextNewTabInSplit == true {
                 tab?.wantsNextNewTabInSplit = false
                 if let tab = tab {
@@ -529,6 +520,7 @@ final class BrowserStore: ObservableObject {
     func newTab(
         url: URL? = nil,
         configuration: WKWebViewConfiguration? = nil,
+        exactConfiguration: Bool = false,
         isIncognito: Bool = false,
         isGhost: Bool = false,
         select: Bool = true,
@@ -558,7 +550,7 @@ final class BrowserStore: ObservableObject {
             }
         }
 
-        let tab = Tab(initialURL: url, configuration: configuration, isIncognito: isIncognito, isGhost: isGhost, lazy: lazy)
+        let tab = Tab(initialURL: url, configuration: configuration, exactConfiguration: exactConfiguration, isIncognito: isIncognito, isGhost: isGhost, lazy: lazy)
         tab.spaceId = spaceId ?? activeSpaceId
         attachTab(tab, select: select, append: true)
         return tab
@@ -816,6 +808,7 @@ final class BrowserStore: ObservableObject {
         let tab = updated.remove(at: sourceIndex)
         updated.insert(tab, at: destinationIndex)
         tabs = updated
+        persistSession()
     }
 
     /// Selects the previous visible tab in the active space (⌘{).

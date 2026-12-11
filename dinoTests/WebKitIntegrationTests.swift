@@ -256,11 +256,19 @@ final class WebKitIntegrationTests: XCTestCase {
         defer { ExtensionShims.purgeState(for: ctx.uniqueIdentifier) }
 
         let setReply = try await ExtensionShims.answer(["api": "storage.session.set", "args": [["unlocked": true, "account": "0xabc"]]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
-        XCTAssertNotNil((setReply?["value"] as? [String: Any])?["unlocked"])
+        let setChanges = try XCTUnwrap(setReply?["value"] as? [String: Any])
+        let unlockedChange = try XCTUnwrap(setChanges["unlocked"] as? [String: Any])
+        XCTAssertNil(unlockedChange["oldValue"])
+        XCTAssertEqual(unlockedChange["newValue"] as? Bool, true)
+
+        let updateReply = try await ExtensionShims.answer(["api": "storage.session.set", "args": [["unlocked": false]]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
+        let updateUnlocked = try XCTUnwrap(((updateReply?["value"] as? [String: Any])?["unlocked"] as? [String: Any]))
+        XCTAssertEqual(updateUnlocked["oldValue"] as? Bool, true)
+        XCTAssertEqual(updateUnlocked["newValue"] as? Bool, false)
 
         let getReply = try await ExtensionShims.answer(["api": "storage.session.get", "args": [["unlocked", "missing"]]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
         let gotDict = try XCTUnwrap(getReply?["value"] as? [String: Any])
-        XCTAssertEqual(gotDict["unlocked"] as? Bool, true)
+        XCTAssertEqual(gotDict["unlocked"] as? Bool, false)
         XCTAssertNil(gotDict["missing"])
 
         let rmReply = try await ExtensionShims.answer(["api": "storage.session.remove", "args": ["unlocked"]], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
@@ -268,5 +276,36 @@ final class WebKitIntegrationTests: XCTestCase {
 
         let afterClear = try await ExtensionShims.answer(["api": "storage.session.get", "args": []], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
         XCTAssertEqual((afterClear?["value"] as? [String: Any])?.count, 1)
+    }
+
+    func testTabExactConfigurationAndActionQueueMutualExclusion() async {
+        let customConfig = WKWebViewConfiguration()
+        let popupTab = Tab(initialURL: nil, configuration: customConfig, exactConfiguration: true)
+        XCTAssertTrue(popupTab.webView.configuration.userContentController === customConfig.userContentController)
+        popupTab.cleanup()
+
+        let queue = TabActionQueue()
+        let firstAcquired = await queue.acquire()
+        XCTAssertTrue(firstAcquired)
+
+        let waiterTask = Task { await queue.acquire() }
+        try? await Task.sleep(nanoseconds: 25_000_000)
+        await queue.cancelAll()
+        let waiterAcquired = await waiterTask.value
+        XCTAssertFalse(waiterAcquired)
+
+        // Mutex must remain held until the first holder releases.
+        var thirdAcquired = false
+        let thirdTask = Task {
+            let ok = await queue.acquire()
+            thirdAcquired = ok
+            if ok { await queue.release() }
+        }
+        try? await Task.sleep(nanoseconds: 25_000_000)
+        XCTAssertFalse(thirdAcquired)
+
+        await queue.release()
+        await thirdTask.value
+        XCTAssertTrue(thirdAcquired)
     }
 }

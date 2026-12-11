@@ -335,7 +335,7 @@
   }
 
   // Native-backed shared storage.session across background, popups, tabs, and offscreen contexts.
-  if (chrome.storage && !chrome.storage.session) {
+  if (chrome.storage && !inContent && !chrome.storage.session) {
     const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("dino-session-" + runtime.id) : null;
     const _sessionOnChanged = event();
     if (sessionChannel) {
@@ -397,8 +397,9 @@
     };
   }
 
-  if (chrome.storage && !embedded && typeof BroadcastChannel === "function") {
+  if (chrome.storage && !inContent && !embedded && typeof BroadcastChannel === "function") {
     const relay = new BroadcastChannel("dino-storage");
+    let lastRelaySig = "";
     if (background && chrome.storage.onChanged) {
       kept.add(chrome.storage.onChanged);
       chrome.storage.onChanged.addListener((changes, area) => {
@@ -421,14 +422,25 @@
         const nativeRemove = typeof chrome.storage.onChanged.removeListener === "function"
           ? chrome.storage.onChanged.removeListener.bind(chrome.storage.onChanged)
           : null;
+        const wrappedListeners = new WeakMap();
         put(chrome.storage.onChanged, "addListener", (f) => {
           if (typeof f !== "function") return;
           all.add(f);
-          if (nativeAdd) nativeAdd(f);
+          if (nativeAdd) {
+            let wf = wrappedListeners.get(f);
+            if (!wf) {
+              wf = (changes, area) => {
+                try { lastRelaySig = area + ":" + JSON.stringify(changes); } catch (e) {}
+                f(changes, area);
+              };
+              wrappedListeners.set(f, wf);
+            }
+            nativeAdd(wf);
+          }
         });
         put(chrome.storage.onChanged, "removeListener", (f) => {
           all.delete(f);
-          if (nativeRemove) nativeRemove(f);
+          if (nativeRemove) nativeRemove(wrappedListeners.get(f) || f);
         });
         put(chrome.storage.onChanged, "hasListener", (f) => all.has(f));
         put(chrome.storage.onChanged, "hasListeners", () => all.size > 0);
@@ -436,6 +448,12 @@
       }
       relay.onmessage = ({ data }) => {
         if (!data || !data.changes) return;
+        let sig = "";
+        try { sig = data.area + ":" + JSON.stringify(data.changes); } catch (e) {}
+        if (sig && sig === lastRelaySig) {
+          lastRelaySig = "";
+          return;
+        }
         for (const f of [...all]) try { f(data.changes, data.area); } catch (e) {}
       };
     }

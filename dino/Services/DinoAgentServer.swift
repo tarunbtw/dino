@@ -309,18 +309,8 @@ final class DinoAgentServer: ObservableObject {
         let targetPort: UInt16
         if let explicit = port {
             targetPort = explicit
-        } else if DinoHeadlessManager.isHeadless {
-            if Self.isPortAvailable(Self.defaultPort) {
-                targetPort = Self.defaultPort
-            } else {
-                targetPort = Self.findAvailablePort(startingAt: 9223)
-            }
         } else {
-            if Self.isPortAvailable(Self.defaultPort) {
-                targetPort = Self.defaultPort
-            } else {
-                targetPort = Self.findAvailablePort(startingAt: 9223)
-            }
+            targetPort = Self.isPortAvailable(Self.defaultPort) ? Self.defaultPort : Self.findAvailablePort(startingAt: 9223)
         }
         self.port = targetPort
 
@@ -395,10 +385,44 @@ final class DinoAgentServer: ObservableObject {
         }
     }
 
+    /// Validates a navigation or tab creation URL against scheme, sensitive path, and domain allowlist policies.
+    func validateNavigationURL(_ url: URL, allowLocalFiles: Bool) -> (status: String, code: String, message: String)? {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "javascript" {
+            return ("400 Bad Request", "INVALID_URL_SCHEME", "javascript: URLs are not permitted in navigate. Use /evaluate instead.")
+        }
+        if scheme == "file" {
+            let resolvedPath = url.standardizedFileURL.resolvingSymlinksInPath().path
+            if DinoAgentServer.isSensitivePath(resolvedPath) || DinoAgentServer.isSensitivePath(url.path) {
+                recordSecurityAudit(type: "sensitive_file_blocked", message: "Access to sensitive path blocked: \(resolvedPath)", isBlocked: true)
+                return ("403 Forbidden", "ACCESS_DENIED", "Access to sensitive directory or credential file is blocked by Dino security policy.")
+            }
+            if !allowLocalFiles {
+                return ("403 Forbidden", "FILE_URLS_DISABLED", "file:// URLs are disabled by default. Pass allowLocalFiles: true to navigate local files.")
+            }
+            if !FileManager.default.fileExists(atPath: resolvedPath) {
+                return ("404 Not Found", "FILE_NOT_FOUND", "File not found at path '\(url.path)'")
+            }
+        }
+        if let host = url.host, !host.isEmpty, !isDomainAllowed(host) {
+            recordSecurityAudit(type: "navigation_blocked", message: "Navigation to domain '\(host)' blocked by policy (\(policyMode))", isBlocked: true)
+            return ("403 Forbidden", "DOMAIN_NOT_ALLOWED", "Navigation to domain '\(host)' is blocked by Dino security policy (\(policyMode)).")
+        }
+        return nil
+    }
+
     /// Stops the server and cleanly releases all sockets and connections.
     func stop() {
         isStarting = false
         isRunning = false
+        if DinoHeadlessManager.isHeadless {
+            let defaultSock = "\(DinoCLIManager.dinoDirectory)/dino.sock"
+            let expectedTarget = DinoCLIManager.workerSocketPath(for: getpid())
+            if let linkDest = try? FileManager.default.destinationOfSymbolicLink(atPath: defaultSock),
+               linkDest == expectedTarget {
+                try? FileManager.default.removeItem(atPath: defaultSock)
+            }
+        }
         DinoUnixSocketBridge.shared.stop()
         eventBroadcaster.closeAll()
         DinoCDPSessionManager.shared.closeAllSessions()

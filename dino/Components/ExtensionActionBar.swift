@@ -19,7 +19,7 @@ struct ExtensionActionBar: View {
         if !pinned.isEmpty {
             HStack(spacing: 2) {
                 ForEach(pinned) { ext in
-                    ExtensionActionButton(extensionItem: ext, manager: manager, store: store)
+                    ExtensionActionButton(extensionItem: ext, manager: manager, windowId: store.windowId)
                 }
             }
             .padding(.trailing, 2)
@@ -31,9 +31,8 @@ struct ExtensionActionBar: View {
 struct ExtensionActionButton: View {
     let extensionItem: InstalledExtension
     @ObservedObject var manager: ExtensionManager
-    @ObservedObject var store: BrowserStore
+    let windowId: UUID
 
-    @State private var anchorView: NSView? = nil
     @State private var isHovered: Bool = false
 
     var body: some View {
@@ -77,7 +76,7 @@ struct ExtensionActionButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(ExtensionAnchor(id: extensionItem.id))
+        .background(ExtensionAnchor(id: extensionItem.id, windowId: windowId))
         .onHover { isHovered = $0 }
         .help(action?.label ?? extensionItem.name)
         .contextMenu {
@@ -103,12 +102,18 @@ struct ExtensionActionButton: View {
 /// A real view under the button so the extension popup hangs accurately from it.
 struct ExtensionAnchor: NSViewRepresentable {
     let id: String
+    let windowId: UUID
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        ExtensionManager.shared.anchors[id] = WeakView(view)
+        let mgr = ExtensionManager.shared
+        mgr.anchors["\(windowId.uuidString):\(id)"] = WeakView(view)
+        mgr.anchors[id] = WeakView(view)
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) {}
+    func updateNSView(_ view: NSView, context: Context) {
+        let mgr = ExtensionManager.shared
+        mgr.anchors["\(windowId.uuidString):\(id)"] = WeakView(view)
+    }
 }

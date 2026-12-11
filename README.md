@@ -41,7 +41,7 @@ cd dino
 ./scripts/test.sh
 ```
 
-The compiled binary will be placed at `build/DerivedData/Build/Products/Release/Dino.app`.
+Note: `./scripts/test.sh` removes temporary `build/` artifacts on exit. To keep the built `.app`, run `xcodebuild -project dino.xcodeproj -scheme dino -configuration Release -derivedDataPath build/DerivedData build`, producing `build/DerivedData/Build/Products/Release/Dino.app`.
 
 ---
 
@@ -75,7 +75,8 @@ dino mcp
 Run automated scripts in background headless processes without opening GUI windows:
 
 ```bash
-dino --headless --port 9223 goto https://example.com
+dino start --port 9223
+dino --port 9223 goto https://example.com
 ```
 
 ---
@@ -98,6 +99,7 @@ const snapshot = await browser.snapshot({ viewportOnly: true });
 console.log(snapshot);
 
 await browser.click('e2');
+// Close the active tab
 await browser.close();
 ```
 
@@ -136,7 +138,7 @@ When running, Dino exposes local control interfaces for external tools:
 
 | Interface | Address | Protocol | Purpose |
 |---|---|---|---|
-| **HTTP API** | `http://127.0.0.1:9222` | REST / CDP | DevTools protocol (`/json/list`, `/json/version`) and REST automation (`/snapshot`, `/action`, `/evaluate`) |
+| **HTTP API** | `http://127.0.0.1:9222` (or worker port) | REST / CDP | DevTools (`/json/list`, `/json/version`) and REST automation (`/snapshot`, `/action`, `/evaluate`); requires Bearer or `X-Dino-Token` header |
 | **UNIX Socket** | `~/.dino/dino.sock` | HTTP over Unix Socket | Ultra-low-latency local IPC for CLI and native tools |
 | **MCP** | `stdio` | MCP | Direct integration with Claude Desktop, Cursor, Antigravity, and Codex |
 

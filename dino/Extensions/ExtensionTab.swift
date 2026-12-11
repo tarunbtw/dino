@@ -21,12 +21,18 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
         super.init()
     }
 
+    private var owningStore: BrowserStore? {
+        guard let tab else { return manager.store }
+        return manager.store(for: tab)
+    }
+
     func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
-        manager.currentWindow
+        guard let tab else { return manager.activeExtensionWindow ?? manager.currentWindow }
+        return manager.window(for: tab)
     }
 
     func indexInWindow(for context: WKWebExtensionContext) -> Int {
-        guard let tab, let store = manager.store else { return NSNotFound }
+        guard let tab, let store = owningStore else { return NSNotFound }
         return store.tabs.filter { !$0.isIncognito && !$0.isGhost }.firstIndex(where: { $0.id == tab.id }) ?? NSNotFound
     }
 
@@ -47,7 +53,7 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
     }
 
     func isSelected(for context: WKWebExtensionContext) -> Bool {
-        tab?.id == manager.store?.activeTabId
+        tab?.id == owningStore?.activeTabId
     }
 
     func isPinned(for context: WKWebExtensionContext) -> Bool {
@@ -63,7 +69,7 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
               !tab.isIncognito,
               !tab.isGhost,
               !tab.isInternalPage,
-              tab.id == manager.store?.activeTabId,
+              tab.id == owningStore?.activeTabId,
               let scheme = tab.url?.scheme?.lowercased() else {
             return false
         }
@@ -72,7 +78,7 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
 
     func activate(for context: WKWebExtensionContext) async throws {
         guard let tab else { return }
-        manager.store?.selectTab(id: tab.id)
+        owningStore?.selectTab(id: tab.id)
     }
 
     func loadURL(_ url: URL, for context: WKWebExtensionContext) async throws {
@@ -94,6 +100,6 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
 
     func close(for context: WKWebExtensionContext) async throws {
         guard let tab else { return }
-        manager.store?.closeTab(id: tab.id)
+        owningStore?.closeTab(id: tab.id)
     }
 }

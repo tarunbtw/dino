@@ -241,11 +241,34 @@
         function getAccessibleLabel(el) {
             try {
                 // Strict redaction of password and sensitive inputs: NEVER return value or prefilled text
+                var rootScope = (el.getRootNode ? el.getRootNode() : document) || document;
+                function lookupById(targetId) {
+                    if (rootScope && rootScope.getElementById) {
+                        var hit = rootScope.getElementById(targetId);
+                        if (hit) return hit;
+                    }
+                    if (rootScope && rootScope.querySelector) {
+                        try {
+                            var scopedHit = rootScope.querySelector('[id="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(targetId) : targetId) + '"]');
+                            if (scopedHit) return scopedHit;
+                        } catch(e) {}
+                    }
+                    return document.getElementById ? document.getElementById(targetId) : null;
+                }
+                function lookupLabelFor(targetId) {
+                    var sel = 'label[for="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(targetId) : targetId) + '"]';
+                    if (rootScope && rootScope.querySelector) {
+                        var hit = rootScope.querySelector(sel);
+                        if (hit) return hit;
+                    }
+                    return (el.ownerDocument || document).querySelector(sel);
+                }
+
                 if (isSensitiveField(el) || isSensitiveValue(el.value)) {
                     if (el.getAttribute('aria-label')) return el.getAttribute('aria-label').trim();
                     if (el.placeholder) return el.placeholder.trim();
                     if (el.id) {
-                        var pwL = document.querySelector('label[for="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.id) : el.id) + '"]');
+                        var pwL = lookupLabelFor(el.id);
                         if (pwL) return (pwL.innerText || pwL.textContent || '').trim();
                     }
                     return '';
@@ -259,7 +282,7 @@
                     var lblIds = labelledBy.trim().split(/\s+/);
                     var lblParts = [];
                     for (var li = 0; li < lblIds.length; li++) {
-                        var ref = lblIds[li] ? document.getElementById(lblIds[li]) : null;
+                        var ref = lblIds[li] ? lookupById(lblIds[li]) : null;
                         if (ref) {
                             var rt = (ref.innerText || ref.textContent || '').trim();
                             if (rt) lblParts.push(rt);
@@ -268,7 +291,7 @@
                     if (lblParts.length > 0) return lblParts.join(' ');
                 }
                 if (el.id && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
-                    var l = document.querySelector('label[for="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.id) : el.id) + '"]');
+                    var l = lookupLabelFor(el.id);
                     if (l) return (l.innerText || l.textContent || '').trim();
                 }
                 var parentLabel = el.closest('label');
@@ -298,7 +321,8 @@
                 var rawText = (el.innerText || el.textContent || fallbackVal).trim();
                 if (!rawText && (el.tagName === 'CANVAS' || el.draggable === true || el.getAttribute('draggable') !== null || el.id === 'hit' || (el.id && el.id.indexOf('hit') !== -1))) {
                     if (el.id) return '#' + el.id;
-                    if (el.className) return '.' + String(el.className).trim().split(' ')[0];
+                    var clsLabel = getClassString(el);
+                    if (clsLabel) return '.' + clsLabel.trim().split(' ')[0];
                     if (el.tagName === 'CANVAS') return 'canvas';
                 }
                 if (isSensitiveValue(rawText)) return '';

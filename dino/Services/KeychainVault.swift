@@ -18,7 +18,7 @@ nonisolated struct StoredCredential: Identifiable, Equatable, Hashable, Sendable
     var id: String { "\(host):\(user)" }
 }
 
-/// Native macOS Keychain service for secure website password storage and Touch ID retrieval.
+/// Native macOS Keychain service for website password storage.
 nonisolated final class KeychainVault: @unchecked Sendable {
     static let shared = KeychainVault()
     private static let serviceLabel = "Dino"
@@ -27,12 +27,16 @@ nonisolated final class KeychainVault: @unchecked Sendable {
 
     // MARK: - Credential Queries
 
-    /// Lists all stored credentials for a specific web host (matching domain and subdomains).
+    nonisolated static func matchesHost(_ storedHost: String, targetHost: String) -> Bool {
+        let cleanStored = storedHost.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTarget = targetHost.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanStored.isEmpty, !cleanTarget.isEmpty else { return false }
+        return cleanStored == cleanTarget || cleanTarget.hasSuffix("." + cleanStored)
+    }
+
+    /// Lists all stored credentials for a specific web host (exact match or matching parent credential for subdomains).
     func credentials(for host: String) -> [StoredCredential] {
-        let cleanHost = host.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        return allCredentials().filter { item in
-            item.host == cleanHost || cleanHost.hasSuffix("." + item.host) || item.host.hasSuffix("." + cleanHost)
-        }
+        allCredentials().filter { Self.matchesHost($0.host, targetHost: host) }
     }
 
     /// Lists all stored credentials without reading password secrets.
@@ -61,7 +65,7 @@ nonisolated final class KeychainVault: @unchecked Sendable {
         }.sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }
     }
 
-    /// Reads the password secret for a specific credential, prompting for Touch ID / Mac password if required.
+    /// Reads the password secret for a specific credential.
     func readPassword(for credential: StoredCredential, prompt: String = "Access saved password for Dino") -> String? {
         var query: [String: Any] = [
             kSecClass as String: kSecClassInternetPassword,

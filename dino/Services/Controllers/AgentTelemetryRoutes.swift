@@ -286,7 +286,10 @@ extension DinoAgentServer {
                 let host = activeTab.url?.host ?? ""
                 let allCookies = await activeTab.webView.configuration.websiteDataStore.httpCookieStore.allCookies()
                 let matched = allCookies.filter { c in
-                    host.isEmpty || c.domain.hasSuffix(host) || host.hasSuffix(c.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+                    if host.isEmpty { return true }
+                    let cDomain = c.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+                    let cleanHost = host.lowercased()
+                    return cDomain == cleanHost || cleanHost.hasSuffix("." + cDomain) || cDomain.hasSuffix("." + cleanHost)
                 }.map { c -> [String: Any] in
                     var d: [String: Any] = [
                         "name": c.name,
@@ -328,37 +331,27 @@ extension DinoAgentServer {
                 if !updated.contains(storeName) { updated.append(storeName) }
             }
 
-            if let lsUpdates = json["localStorage"] as? [String: Any],
-               let lsData = try? JSONSerialization.data(withJSONObject: lsUpdates),
-               let lsJSON = String(data: lsData, encoding: .utf8) {
+            if let lsUpdates = json["localStorage"] as? [String: Any] {
+                var pairs: [String: String] = [:]
+                for (k, v) in lsUpdates { pairs[k] = "\(v)" }
                 let script = """
-                (() => {
-                    var u = \(lsJSON);
-                    for (var k in u) {
-                        if (Object.prototype.hasOwnProperty.call(u, k)) {
-                            localStorage.setItem(k, String(u[k]));
-                        }
-                    }
-                })()
+                for (const [k, v] of Object.entries(updates)) {
+                    localStorage.setItem(k, String(v));
+                }
                 """
-                _ = try? await activeTab.webView.evaluateJavaScript(script)
+                _ = try? await activeTab.webView.callAsyncJavaScript(script, arguments: ["updates": pairs], in: nil, contentWorld: .page)
                 updated.append("localStorage")
             }
 
-            if let ssUpdates = json["sessionStorage"] as? [String: Any],
-               let ssData = try? JSONSerialization.data(withJSONObject: ssUpdates),
-               let ssJSON = String(data: ssData, encoding: .utf8) {
+            if let ssUpdates = json["sessionStorage"] as? [String: Any] {
+                var pairs: [String: String] = [:]
+                for (k, v) in ssUpdates { pairs[k] = "\(v)" }
                 let script = """
-                (() => {
-                    var u = \(ssJSON);
-                    for (var k in u) {
-                        if (Object.prototype.hasOwnProperty.call(u, k)) {
-                            sessionStorage.setItem(k, String(u[k]));
-                        }
-                    }
-                })()
+                for (const [k, v] of Object.entries(updates)) {
+                    sessionStorage.setItem(k, String(v));
+                }
                 """
-                _ = try? await activeTab.webView.evaluateJavaScript(script)
+                _ = try? await activeTab.webView.callAsyncJavaScript(script, arguments: ["updates": pairs], in: nil, contentWorld: .page)
                 updated.append("sessionStorage")
             }
 
@@ -517,20 +510,22 @@ extension DinoAgentServer {
             var originsCount = 0
             if let originsList = json["origins"] as? [[String: Any]] {
                 for oDict in originsList {
-                    guard let lsItems = oDict["localStorage"] as? [[String: Any]],
-                          let lsData = try? JSONSerialization.data(withJSONObject: lsItems),
-                          let lsJSON = String(data: lsData, encoding: .utf8) else { continue }
-                    let script = """
-                    (() => {
-                        var items = \(lsJSON);
-                        for (var i = 0; i < items.length; i++) {
-                            if (items[i] && items[i].name !== undefined) {
-                                localStorage.setItem(items[i].name, String(items[i].value ?? ''));
-                            }
+                    guard let lsItems = oDict["localStorage"] as? [[String: Any]] else { continue }
+                    var encodedItems: [[String: String]] = []
+                    for item in lsItems {
+                        if let name = item["name"] as? String {
+                            let valStr = item["value"].map { "\($0)" } ?? ""
+                            encodedItems.append(["name": name, "value": valStr])
                         }
-                    })()
+                    }
+                    let script = """
+                    for (const item of items) {
+                        if (item && item.name !== undefined) {
+                            localStorage.setItem(item.name, String(item.value ?? ''));
+                        }
+                    }
                     """
-                    _ = try? await activeTab.webView.evaluateJavaScript(script)
+                    _ = try? await activeTab.webView.callAsyncJavaScript(script, arguments: ["items": encodedItems], in: nil, contentWorld: .page)
                     originsCount += 1
                 }
             }
@@ -541,7 +536,12 @@ extension DinoAgentServer {
             ], origin: origin)
             return true
 
-        case ("GET", "/events"):
+        case ("GET", "/events"), ("HEAD", "/events"):
+            if method == "HEAD" {
+                let hdrs = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache, no-transform\r\nConnection: close\r\n\r\n"
+                connection.send(Data(hdrs.utf8), closeAfter: true)
+                return true
+            }
             registerEventStream(connection: connection, origin: origin)
             return true
 

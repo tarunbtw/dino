@@ -63,55 +63,59 @@ struct SplitRowView: View {
         let isTabActive = store.activeTabId == tab.id
         let isTabHovered = hoveredTabId == tab.id
 
-        Button {
-            store.selectTab(id: tab.id)
-        } label: {
-            HStack(spacing: 6) {
-                // Favicon
-                if let favicon = tab.favicon {
-                    Image(nsImage: favicon)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .frame(width: 14, height: 14)
-                        .clipShape(RoundedRectangle(cornerRadius: 2.5))
-                } else {
-                    Image(systemName: "globe")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.faint)
-                        .frame(width: 14, height: 14)
-                }
-
-                // Title
-                Text(tab.title.isEmpty ? (tab.url?.host ?? "Tab") : tab.title)
-                    .font(Theme.tabFont)
-                    .foregroundStyle(isTabActive ? Theme.ink : Theme.muted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 2)
-
-                // Close button on hover
-                if isTabHovered || (isHoveringRow && isTabActive) {
-                    Button(action: {
-                        store.closeTab(id: tab.id)
-                    }) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .semibold))
+        HStack(spacing: 2) {
+            Button {
+                store.selectTab(id: tab.id)
+            } label: {
+                HStack(spacing: 6) {
+                    // Favicon
+                    if let favicon = tab.favicon {
+                        Image(nsImage: favicon)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .frame(width: 14, height: 14)
+                            .clipShape(RoundedRectangle(cornerRadius: 2.5))
+                    } else {
+                        Image(systemName: "globe")
+                            .font(.system(size: 11))
                             .foregroundStyle(Theme.faint)
-                            .frame(width: 16, height: 16)
-                            .contentShape(Rectangle())
+                            .frame(width: 14, height: 14)
                     }
-                    .buttonStyle(.plain)
-                    .help("Close tab")
+
+                    // Title
+                    Text(tab.title.isEmpty ? (tab.url?.host ?? "Tab") : tab.title)
+                        .font(Theme.tabFont)
+                        .foregroundStyle(isTabActive ? Theme.ink : Theme.muted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 2)
                 }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 8)
-            .frame(width: width, height: Theme.rowHeight, alignment: .leading)
-            .background(isTabActive && !isOnScreen ? Theme.press : Color.clear)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            // Close button on hover
+            if isTabHovered || (isHoveringRow && isTabActive) {
+                Button(action: {
+                    store.closeTab(id: tab.id)
+                }) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Theme.faint)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Close tab")
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .frame(width: width, height: Theme.rowHeight, alignment: .leading)
+        .background(isTabActive && !isOnScreen ? Theme.press : Color.clear)
+        .contentShape(Rectangle())
         .onHover { isHover in
             if isHover {
                 hoveredTabId = tab.id

@@ -13,6 +13,8 @@
                 var isolateState = Boolean(options.isolateState);
 
                 var savedLastResults = isolateState ? this.lastResults : null;
+                var savedElements = isolateState ? Object.assign({}, this.elements || {}) : null;
+                var savedElementSignatures = isolateState ? Object.assign({}, this.elementSignatures || {}) : null;
                 var savedElementsBounds = isolateState ? this.elementsBounds : null;
                 var savedLastTracked = isolateState ? this._lastTrackedIds : null;
 
@@ -221,22 +223,35 @@
                                     isObscured = true;
                                 }
                             } else if (topEl && topEl !== el && !el.contains(topEl) && !topEl.contains(el)) {
-                                var rootNode = el.getRootNode ? el.getRootNode() : null;
-                                var host = (rootNode && rootNode.host) ? rootNode.host : null;
-                                if (topEl !== host && (!host || !host.contains(topEl))) {
+                                var matchedHost = false;
+                                var curRoot = el.getRootNode ? el.getRootNode() : null;
+                                while (curRoot && curRoot.host) {
+                                    var host = curRoot.host;
+                                    if (topEl === host || host.contains(topEl)) {
+                                        matchedHost = true;
+                                        break;
+                                    }
+                                    curRoot = host.getRootNode ? host.getRootNode() : null;
+                                }
+                                if (!matchedHost) {
                                     isObscured = true;
                                 }
                             }
                         } catch(e) {}
                     }
 
-                    var cls = (el.className && typeof el.className === 'string') ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : null;
+                    var clsStr = getClassString(el);
+                    var cls = clsStr ? clsStr.trim().split(/\s+/).slice(0, 2).join('.') : null;
                     var itemRank = getItemRank(el);
 
                     var disabled = Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true');
                     var checked = Boolean(el.checked || el.getAttribute('aria-checked') === 'true');
                     var selected = Boolean(el.selected || el.getAttribute('aria-selected') === 'true');
-                    var focused = Boolean(document.activeElement === el);
+                    var deepActive = (el.ownerDocument || document).activeElement;
+                    while (deepActive && deepActive.shadowRoot && deepActive.shadowRoot.activeElement) {
+                        deepActive = deepActive.shadowRoot.activeElement;
+                    }
+                    var focused = Boolean(deepActive === el);
                     var readOnly = Boolean(el.readOnly || el.getAttribute('aria-readonly') === 'true');
                     var inShadow = Boolean(el.getRootNode && el.getRootNode().host);
                     var href = (tag === 'a' || tag === 'area') ? (el.getAttribute('href') || el.href || null) : null;
@@ -334,14 +349,25 @@
                                 var subEls = [];
                                 var subSel = 'a, button, input, textarea, select, details, summary, h1, h2, h3, h4, h5, h6, img, li, p, td, th, [role="button"], [role="link"], [role="checkbox"], [contenteditable="true"]';
                                 var foundSub = doc.querySelectorAll(subSel);
+                                var maxSubId = 0;
+                                for (var mi = 0; mi < foundSub.length; mi++) {
+                                    var existingSid = foundSub[mi].getAttribute('data-dino-id');
+                                    if (existingSid && existingSid.indexOf('e') === 0) {
+                                        var numSid = parseInt(existingSid.substring(1), 10);
+                                        if (!isNaN(numSid) && numSid > maxSubId) maxSubId = numSid;
+                                    }
+                                }
                                 for (var si = 0; si < foundSub.length; si++) {
                                     var se = foundSub[si];
                                     var sRect = se.getBoundingClientRect();
                                     if (sRect.width <= 0 || sRect.height <= 0) continue;
                                     var sStyle = ifr.contentWindow.getComputedStyle(se);
                                     if (sStyle.display === 'none' || sStyle.visibility === 'hidden') continue;
-                                    var sid = se.getAttribute('data-dino-id') || ('e' + (si + 1));
-                                    se.setAttribute('data-dino-id', sid);
+                                    var sid = se.getAttribute('data-dino-id');
+                                    if (!sid) {
+                                        sid = 'e' + (++maxSubId);
+                                        se.setAttribute('data-dino-id', sid);
+                                    }
                                     var sTag = se.tagName.toLowerCase();
                                     var sSens = isSensitiveField(se) || isSensitiveValue(se.value);
                                     var sRawText = sSens
@@ -626,6 +652,8 @@
                 var tokenEst = Math.round(fullSummary.length / 4);
                 if (isolateState) {
                     this.lastResults = savedLastResults;
+                    this.elements = savedElements;
+                    this.elementSignatures = savedElementSignatures;
                     this.elementsBounds = savedElementsBounds;
                     this._lastTrackedIds = savedLastTracked;
                     window.__dino_elements_bounds = savedElementsBounds;

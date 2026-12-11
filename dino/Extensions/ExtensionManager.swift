@@ -58,6 +58,17 @@ final class ExtensionManager: NSObject, ObservableObject {
         return browserWindows.values.first ?? currentWindow
     }
 
+    func store(for tab: Tab) -> BrowserStore? {
+        AppWindowCoordinator.shared.allStores.first(where: { $0.tabs.contains(where: { $0.id == tab.id }) }) ?? store
+    }
+
+    func window(for tab: Tab) -> ExtensionWindow? {
+        if let s = store(for: tab), let w = browserWindows[s.windowId] {
+            return w
+        }
+        return activeExtensionWindow ?? currentWindow
+    }
+
     func registerPopupWindow(_ popup: ExtensionPopupWindow) {
         if !popupWindows.contains(where: { $0 === popup }) {
             popupWindows.append(popup)
@@ -68,8 +79,13 @@ final class ExtensionManager: NSObject, ObservableObject {
         popupWindows.removeAll { $0 === popup }
     }
 
-    /// Finds the NSView anchor for an extension's button, falling back to the puzzle menu anchor.
+    /// Finds the NSView anchor for an extension's button, scoping by active window first.
     func anchor(for id: String) -> NSView? {
+        if let activeId = AppWindowCoordinator.shared.activeWindowId,
+           let scoped = anchors["\(activeId.uuidString):\(id)"]?.view,
+           scoped.window != nil {
+            return scoped
+        }
         let own = anchors[id]?.view
         return own?.window != nil ? own : anchors["extensions_menu_anchor"]?.view
     }

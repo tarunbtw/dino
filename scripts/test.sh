@@ -58,12 +58,19 @@ echo "==> Running Xcode XCTest suite (strict: 0 warnings, 0 errors)..."
 mkdir -p "$BUILD_DIR"
 LOG_FILE=$(mktemp -t dino_build_verify.XXXXXX.log)
 
+XCTEST_SKIP_ARGS=()
+if [ "${DINO_SKIP_UI_TESTS:-0}" = "1" ]; then
+  XCTEST_SKIP_ARGS=(-skip-testing:dinoUITests)
+  echo "==> DINO_SKIP_UI_TESTS=1: skipping dinoUITests on headless CI..."
+fi
+
 set +e
 xcodebuild -project dino.xcodeproj \
   -scheme dino \
   -configuration Debug \
   -destination "platform=macOS" \
   -derivedDataPath "$BUILD_DIR" \
+  "${XCTEST_SKIP_ARGS[@]+"${XCTEST_SKIP_ARGS[@]}"}" \
   SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
   GCC_TREAT_WARNINGS_AS_ERRORS=YES \
   test > "$LOG_FILE" 2>&1

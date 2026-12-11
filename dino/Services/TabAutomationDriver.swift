@@ -88,16 +88,8 @@ final class TabAutomationDriver {
     // MARK: - Isolated Content World Execution Helpers (Ponytail: immune to in-page tampering and bot detection)
 
     @discardableResult
-    func callAsyncIsolated(_ script: String, arguments: [String: Any] = [:]) async throws -> Any? {
-        let (_, webView) = try requireTab()
-        return try await withCheckedThrowingContinuation { continuation in
-            webView.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .defaultClient) { result in
-                switch result {
-                case .success(let val): continuation.resume(returning: val)
-                case .failure(let err): continuation.resume(throwing: err)
-                }
-            }
-        }
+    func callAsyncIsolated(_ script: String, arguments: [String: Any] = [:], timeoutSeconds: TimeInterval = 15.0) async throws -> Any? {
+        try await callAsyncIsolatedWithTimeout(script, arguments: arguments, timeoutSeconds: timeoutSeconds)
     }
 
     @discardableResult
@@ -129,13 +121,23 @@ final class TabAutomationDriver {
     }
 
     @discardableResult
-    func evalIsolated(_ script: String) async throws -> Any? {
+    func evalIsolated(_ script: String, timeoutSeconds: TimeInterval = 10.0) async throws -> Any? {
         let (_, webView) = try requireTab()
         return try await withCheckedThrowingContinuation { continuation in
+            let once = ResumeOnce(continuation)
+            let timerTask = Task {
+                try? await Task.sleep(nanoseconds: UInt64(max(0.05, timeoutSeconds) * 1_000_000_000))
+                once.resume(throwing: NSError(
+                    domain: "DinoAgent",
+                    code: -6,
+                    userInfo: [NSLocalizedDescriptionKey: "JavaScript evaluation timed out after \(String(format: "%.1f", timeoutSeconds))s"]
+                ))
+            }
             webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
+                timerTask.cancel()
                 switch result {
-                case .success(let val): continuation.resume(returning: val)
-                case .failure(let err): continuation.resume(throwing: err)
+                case .success(let val): once.resume(returning: val)
+                case .failure(let err): once.resume(throwing: err)
                 }
             }
         }
@@ -323,7 +325,9 @@ final class TabAutomationDriver {
     /// Actions on the same tab are serialized through `tab.actionQueue` to prevent focus/input collisions.
     func performAction(_ action: DinoAction) async throws -> DinoActionResult {
         let (tab, _) = try requireTab()
-        await tab.actionQueue.acquire()
+        guard await tab.actionQueue.acquire() else {
+            throw CancellationError()
+        }
         do {
             let result = try await executeAction(action)
             await tab.actionQueue.release()

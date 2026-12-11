@@ -74,22 +74,47 @@ struct NetworkEntry: Identifiable, Sendable {
 /// Serializes automation actions per tab in strict FIFO arrival order to prevent focus collisions.
 actor TabActionQueue {
     private var isExecuting = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
+    private var cancelledWaiters: Set<UUID> = []
 
-    func acquire() async {
+    @discardableResult
+    func acquire() async -> Bool {
+        if Task.isCancelled { return false }
         if !isExecuting {
             isExecuting = true
+            return true
+        }
+        let waitId = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                enqueueWaiter(id: waitId, continuation: continuation)
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id: waitId) }
+        }
+    }
+
+    private func enqueueWaiter(id: UUID, continuation: CheckedContinuation<Bool, Never>) {
+        if cancelledWaiters.remove(id) != nil {
+            continuation.resume(returning: false)
             return
         }
-        await withCheckedContinuation { continuation in
-            waiters.append(continuation)
+        waiters.append((id: id, continuation: continuation))
+    }
+
+    private func cancelWaiter(id: UUID) {
+        if let idx = waiters.firstIndex(where: { $0.id == id }) {
+            let removed = waiters.remove(at: idx)
+            removed.continuation.resume(returning: false)
+        } else {
+            cancelledWaiters.insert(id)
         }
     }
 
     func release() {
         if !waiters.isEmpty {
             let next = waiters.removeFirst()
-            next.resume()
+            next.continuation.resume(returning: true)
         } else {
             isExecuting = false
         }
@@ -98,9 +123,9 @@ actor TabActionQueue {
     func cancelAll() {
         let pending = waiters
         waiters.removeAll()
-        isExecuting = false
+        cancelledWaiters.removeAll()
         for waiter in pending {
-            waiter.resume()
+            waiter.continuation.resume(returning: false)
         }
     }
 }
@@ -274,6 +299,8 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     
     private let frameBridgeNonce = UUID().uuidString
     var allowNextFileNavigation: Bool = false
+    var activeExtensionHost: String? = nil
+    weak var offlineNavigation: WKNavigation? = nil
     var currentNavigation: WKNavigation? = nil
     var blockedURLPatterns: [String] = []
     var mockRoutes: [[String: Any]] = []
@@ -349,7 +376,7 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     private(set) var hasLoaded: Bool = false
     var observers: [NSKeyValueObservation] = []
 
-    init(id: UUID = UUID(), initialURL: URL? = nil, configuration: WKWebViewConfiguration? = nil, profileType: DinoProfileType? = nil, isIncognito: Bool = false, isGhost: Bool = false, lazy: Bool = false) {
+    init(id: UUID = UUID(), initialURL: URL? = nil, configuration: WKWebViewConfiguration? = nil, exactConfiguration: Bool = false, profileType: DinoProfileType? = nil, isIncognito: Bool = false, isGhost: Bool = false, lazy: Bool = false) {
         self.id = id
         self.url = initialURL
         self.isIncognito = isIncognito
@@ -370,9 +397,16 @@ final class Tab: NSObject, Identifiable, ObservableObject {
 
         self.isBlank = (initialURL == nil || initialURL?.absoluteString == "about:blank")
         
-        let baseConfig = configuration ?? ExtensionManager.shared.configuration(for: initialURL) ?? WebKitPool.makeConfiguration(profile: effectiveProfile, isIncognito: isIncognito)
-        // Clone configuration so each tab owns isolated script message handlers while keeping WebExtensions and content blocker rules.
-        let effectiveConfig = (baseConfig.copy() as? WKWebViewConfiguration) ?? baseConfig
+        let extensionConfig = ExtensionManager.shared.configuration(for: initialURL)
+        let baseConfig = configuration ?? extensionConfig ?? WebKitPool.makeConfiguration(profile: effectiveProfile, isIncognito: isIncognito)
+        // Preserve WebKit's exact configuration when invoked from createWebViewWith; copy pooled/shared configs per tab.
+        let effectiveConfig = exactConfiguration ? baseConfig : ((baseConfig.copy() as? WKWebViewConfiguration) ?? baseConfig)
+        if let initialURL = initialURL,
+           (initialURL.scheme == ExtensionManager.scheme || initialURL.scheme == "webkit-extension"),
+           let host = initialURL.host,
+           ExtensionManager.shared.contexts[host]?.webViewConfiguration != nil {
+            self.activeExtensionHost = host
+        }
         let ucc = effectiveConfig.userContentController
 
         let webView = BrowserWebView(frame: NSRect(x: 0, y: 0, width: 1180, height: 730), configuration: effectiveConfig)

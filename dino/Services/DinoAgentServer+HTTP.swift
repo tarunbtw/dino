@@ -9,14 +9,13 @@ import Darwin
 
 /// Transport-agnostic client connection wrapping either NWConnection (TCP loopback) or a POSIX fd (AF_UNIX IPC).
 nonisolated final class DinoConnection: @unchecked Sendable {
-    private static let sharedPosixWriteQueue = DispatchQueue(label: "dino.ipc.fdwrite", qos: .userInitiated)
-
     private enum Kind {
         case network(NWConnection)
         case posix(fd: Int32)
     }
 
     private let kind: Kind
+    private let posixWriteQueue: DispatchQueue?
     private let lock = NSLock()
     private var isClosed = false
     private var _suppressBody = false
@@ -36,6 +35,7 @@ nonisolated final class DinoConnection: @unchecked Sendable {
 
     init(nwConnection: NWConnection) {
         self.kind = .network(nwConnection)
+        self.posixWriteQueue = nil
         nwConnection.stateUpdateHandler = { [weak self] state in
             if case .cancelled = state {
                 self?.notifyClosed()
@@ -47,6 +47,7 @@ nonisolated final class DinoConnection: @unchecked Sendable {
 
     init(unixFd: Int32) {
         self.kind = .posix(fd: unixFd)
+        self.posixWriteQueue = DispatchQueue(label: "dino.ipc.fdwrite.\(unixFd)", qos: .userInitiated)
     }
 
     var nwConnection: NWConnection? {
@@ -103,7 +104,8 @@ nonisolated final class DinoConnection: @unchecked Sendable {
             })
 
         case .posix(let fd):
-            Self.sharedPosixWriteQueue.async { [weak self] in
+            let writeQueue = posixWriteQueue ?? DispatchQueue.global(qos: .userInitiated)
+            writeQueue.async { [weak self] in
                 guard let self = self else {
                     completion?(false)
                     return
@@ -199,6 +201,7 @@ nonisolated enum HTTPRequestParser {
         case malformedRequestLine
         case invalidContentLength
         case duplicateContentLength
+        case incompleteBody
         case chunkedUnsupported
         case payloadTooLarge
         case invalidHost(String)
@@ -225,6 +228,8 @@ nonisolated enum HTTPRequestParser {
                 return "{\"error\":\"Invalid Content-Length header\",\"code\":\"INVALID_CONTENT_LENGTH\",\"success\":false}"
             case .duplicateContentLength:
                 return "{\"error\":\"Conflicting or duplicate Content-Length header\",\"code\":\"DUPLICATE_CONTENT_LENGTH\",\"success\":false}"
+            case .incompleteBody:
+                return "{\"error\":\"Request body truncated before Content-Length bytes received\",\"code\":\"INCOMPLETE_BODY\",\"success\":false}"
             case .chunkedUnsupported:
                 return "{\"error\":\"Chunked Transfer-Encoding is not implemented\",\"code\":\"CHUNKED_NOT_SUPPORTED\",\"success\":false}"
             case .payloadTooLarge:
@@ -297,8 +302,14 @@ nonisolated enum HTTPRequestParser {
             }
             if cl == 0 {
                 bodyData = nil
-            } else if let rawBody = rawBodyData, rawBody.count > cl {
-                bodyData = rawBody.prefix(cl)
+            } else {
+                let actualCount = rawBodyData?.count ?? 0
+                if actualCount < cl {
+                    return .failure(.incompleteBody)
+                }
+                if let rawBody = rawBodyData, rawBody.count > cl {
+                    bodyData = rawBody.prefix(cl)
+                }
             }
         }
 
@@ -333,9 +344,9 @@ extension DinoAgentServer {
             }
         }
 
-        nwConnection.start(queue: serverQueue)
         let wrapped = DinoConnection(nwConnection: nwConnection)
         registerConnection(wrapped)
+        nwConnection.start(queue: serverQueue)
         self.receiveRequest(nwConnection: nwConnection, wrapped: wrapped, accumulatedData: Data())
     }
 
@@ -455,7 +466,7 @@ extension DinoAgentServer {
         sendRaw(connection: connection, status: status, contentType: "application/json; charset=utf-8", data: bodyData, origin: origin)
     }
 
-    nonisolated func sendRaw(connection: DinoConnection, status: String = "200 OK", contentType: String, data: Data, origin: String? = nil) {
+    nonisolated func sendRaw(connection: DinoConnection, status: String = "200 OK", contentType: String, data: Data, extraHeaders: String = "", origin: String? = nil) {
         var corsHeaders = ""
         if let origin = origin, !origin.isEmpty, Self.isAllowedOrigin(origin) {
             corsHeaders = """
@@ -468,7 +479,7 @@ extension DinoAgentServer {
         HTTP/1.1 \(status)\r
         Content-Type: \(contentType)\r
         Content-Length: \(data.count)\r
-        \(corsHeaders)Connection: close\r
+        \(extraHeaders)\(corsHeaders)Connection: close\r
         \r\n
         """
         var responseData = Data(headers.utf8)

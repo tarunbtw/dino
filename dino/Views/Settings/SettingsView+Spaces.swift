@@ -96,15 +96,20 @@ extension SettingsView {
                             .foregroundStyle(Theme.muted)
 
                         TextField("Space Name", text: Binding(
-                            get: { activeSpace.name },
+                            get: { store.spaces.first(where: { $0.id == activeSpace.id })?.name ?? activeSpace.name },
                             set: { newName in
-                                let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !clean.isEmpty,
-                                      let idx = store.spaces.firstIndex(where: { $0.id == activeSpace.id }) else { return }
+                                guard let idx = store.spaces.firstIndex(where: { $0.id == activeSpace.id }) else { return }
+                                store.spaces[idx].name = newName
+                            }
+                        ))
+                        .onSubmit {
+                            guard let idx = store.spaces.firstIndex(where: { $0.id == activeSpace.id }) else { return }
+                            let clean = store.spaces[idx].name.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !clean.isEmpty {
                                 store.spaces[idx].name = clean
                                 store.persistSession()
                             }
-                        ))
+                        }
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 280)
                     }

@@ -331,6 +331,8 @@ try {
   const winList = JSON.parse((await unixRequest(sockPath, 'GET', '/windows', undefined, token)).body.toString('utf8'));
   assert.equal(winList.success, true);
   assert(Array.isArray(winList.windows));
+  const badTab = await unixRequest(sockPath, 'POST', '/tabs/new', { url: 'javascript:alert(1)' }, token);
+  assert.equal(badTab.status, 400);
   const tabNewRes = JSON.parse((await unixRequest(sockPath, 'POST', '/tabs/new', { url: 'about:blank', select: false }, token)).body.toString('utf8'));
   assert.equal(tabNewRes.success, true);
   const createdTabId = tabNewRes.tab?.id || tabNewRes.tabId;
@@ -354,6 +356,12 @@ try {
   assert(tsStatus.tabCount >= 1);
   const tsEval = await tsClient.evaluate("document.getElementById('out').textContent");
   assert.equal(tsEval, 'Dino E2E 🚀:beta');
+  const tsWait = await tsClient.wait({ mode: 'timeout', durationMs: 30 });
+  assert.equal(tsWait.waitedMs, 30);
+  const tsStor = await tsClient.storage.get({ type: 'localStorage', redact: false });
+  assert.equal(tsStor.localStorage?.e2e_k, 'ok');
+  const tsWins = await tsClient.windows.list();
+  assert.equal(tsWins.success, true);
 
   // 5. Real Python SDK round-trip
   const pyOut = execFileSync(
@@ -365,7 +373,10 @@ try {
       `c = Dino(port=${port}, socket_path=${JSON.stringify(sockPath)}, token=${JSON.stringify(token)}); ` +
       `s = c.status(); assert s['tabCount'] >= 1; ` +
       `ev = c.evaluate("document.getElementById('out').textContent"); ` +
-      `assert ev == 'Dino E2E 🚀:beta', ev; print('PY_E2E_OK')`
+      `assert ev == 'Dino E2E 🚀:beta', ev; ` +
+      `w = c.wait(mode='timeout', duration_ms=30); assert w['waitedMs'] == 30, w; ` +
+      `st = c.storage.get('localStorage', redact=False); assert st['localStorage']['e2e_k'] == 'ok', st; ` +
+      `wl = c.windows.list(); assert wl['success'] is True; print('PY_E2E_OK')`
     ],
     { encoding: 'utf8' }
   );

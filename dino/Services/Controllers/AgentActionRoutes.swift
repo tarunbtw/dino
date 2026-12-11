@@ -10,6 +10,31 @@ import Network
 import WebKit
 
 extension DinoAgentServer {
+    private func checkActionPolicy(tab: Tab, actionName: String, targetName: String, connection: DinoConnection, origin: String?) -> Bool {
+        guard policyMode != "permissive", let host = tab.url?.host, !host.isEmpty else {
+            return true
+        }
+        if policyMode == "strict", !isDomainAllowed(host) {
+            recordSecurityAudit(type: "action_blocked", message: "\(actionName) on unlisted domain '\(host)' blocked by strict policy", origin: host, isBlocked: true)
+            sendError(connection: connection, status: "403 Forbidden", code: "DOMAIN_NOT_ALLOWED", message: "Action blocked: domain '\(host)' is not allowlisted under strict policy.", origin: origin)
+            return false
+        }
+        if policyMode == "ask", !isDomainAllowed(host) {
+            let item = PendingApprovalItem(id: UUID().uuidString, type: actionName, target: "\(host): \(targetName)", timestamp: Date().timeIntervalSince1970 * 1000.0)
+            pendingApprovals.append(item)
+            if pendingApprovals.count > 100 { pendingApprovals.removeFirst() }
+            recordSecurityAudit(type: "approval_requested", message: "Approval requested (\(item.id)) for \(actionName) on \(host)", origin: host, isBlocked: true)
+            sendJSON(connection: connection, status: "409 Conflict", object: [
+                "success": false,
+                "code": "APPROVAL_REQUIRED",
+                "error": "Domain '\(host)' requires approval under ask policy.",
+                "approvalId": item.id
+            ], origin: origin)
+            return false
+        }
+        return true
+    }
+
     func handleActionRoute(method: String, cleanPath: String, bodyData: Data?, queryItem: ((String) -> String?)? = nil, connection: DinoConnection, origin: String?) async -> Bool {
         switch (method, cleanPath) {
         case ("POST", "/action"):
@@ -23,6 +48,11 @@ extension DinoAgentServer {
             }
             let tid = extractTabId(queryItem: { queryItem?($0) }, bodyJSON: json)
             guard let activeTab = requireTab(id: tid, connection: connection, origin: origin) else { return true }
+            let actionName = (json["action"] as? String) ?? cleanPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let targetName = (json["target"] as? String) ?? (json["selector"] as? String) ?? (activeTab.url?.host ?? "")
+            guard checkActionPolicy(tab: activeTab, actionName: actionName, targetName: targetName, connection: connection, origin: origin) else {
+                return true
+            }
             do {
                 let action = try JSONDecoder().decode(DinoAction.self, from: bodyData)
                 let result = try await activeTab.performAction(action)
@@ -98,6 +128,11 @@ extension DinoAgentServer {
             }
             let tid = extractTabId(queryItem: { queryItem?($0) }, bodyJSON: json)
             guard let activeTab = requireTab(id: tid, connection: connection, origin: origin) else { return true }
+            let actionName = (json["action"] as? String) ?? cleanPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let targetName = (json["target"] as? String) ?? (json["selector"] as? String) ?? (activeTab.url?.host ?? "")
+            guard checkActionPolicy(tab: activeTab, actionName: actionName, targetName: targetName, connection: connection, origin: origin) else {
+                return true
+            }
             do {
                 let action = DinoAction(action: "upload", target: targetId, paths: paths)
                 let result = try await activeTab.performAction(action)
@@ -132,6 +167,11 @@ extension DinoAgentServer {
             }
             let tid = extractTabId(queryItem: { queryItem?($0) }, bodyJSON: json)
             guard let activeTab = requireTab(id: tid, connection: connection, origin: origin) else { return true }
+            let actionName = (json["action"] as? String) ?? cleanPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let targetName = (json["target"] as? String) ?? (json["selector"] as? String) ?? (activeTab.url?.host ?? "")
+            guard checkActionPolicy(tab: activeTab, actionName: actionName, targetName: targetName, connection: connection, origin: origin) else {
+                return true
+            }
             if activeTab.webView.isLoading {
                 let start = Date()
                 while activeTab.webView.isLoading && Date().timeIntervalSince(start) < 0.4 {

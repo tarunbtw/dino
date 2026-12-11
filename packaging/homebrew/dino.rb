@@ -4,7 +4,7 @@ cask "dino" do
 
   url "https://github.com/tarunbtw/dino/releases/download/v#{version}/Dino-#{version}.zip"
   name "Dino"
-  desc "Ultra-lightweight native macOS WebKit browser engine and agent runtime"
+  desc "Ultra-lightweight WebKit browser engine and agent runtime"
   homepage "https://github.com/tarunbtw/dino"
 
   depends_on macos: :sequoia
@@ -26,7 +26,7 @@ cask "dino" do
     "~/Library/HTTPStorages/tarun.dino",
     "~/Library/Preferences/tarun.dino.plist",
     "~/Library/Saved Application State/tarun.dino.savedState",
-    "~/Library/WebKit/tarun.dino"
+    "~/Library/WebKit/tarun.dino",
   ]
 end
 

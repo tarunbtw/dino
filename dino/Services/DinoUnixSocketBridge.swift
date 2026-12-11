@@ -214,6 +214,15 @@ nonisolated final class DinoUnixSocketBridge: @unchecked Sendable {
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let maxPathLen = MemoryLayout.size(ofValue: addr.sun_path) - 1
+        let pathUTF8Count = socketPath.utf8.count
+        guard pathUTF8Count <= maxPathLen else {
+            print("[dino] UNIX socket path exceeds \(maxPathLen) bytes: \(socketPath)")
+            stateLock.lock()
+            lastError = "socket path exceeds \(maxPathLen) bytes"
+            stateLock.unlock()
+            Darwin.close(fd)
+            return
+        }
         socketPath.withCString { cstr in
             withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
                 let raw = UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: CChar.self)
@@ -221,9 +230,8 @@ nonisolated final class DinoUnixSocketBridge: @unchecked Sendable {
                 strncpy(raw, cstr, maxPathLen)
             }
         }
-        let pathLen = min(socketPath.utf8.count, maxPathLen)
         let sunOffset = 2
-        let sunLen = UInt8(sunOffset + pathLen)
+        let sunLen = UInt8(sunOffset + pathUTF8Count)
         addr.sun_len = sunLen
 
         var bindRes = withUnsafePointer(to: &addr) { ptr in

@@ -283,6 +283,8 @@ struct BrowserView: View {
                 store.isEditingCurrentURL = false
             } else if store.peekTab != nil {
                 store.closePeek()
+            } else if let tab = store.activeTab, tab.isReaderModeActive {
+                tab.toggleReaderMode()
             } else if let tab = store.activeTab, tab.isZapperActive {
                 tab.stopElementZapper()
             }
@@ -600,21 +602,23 @@ private struct SplitStageView: View {
                     .allowsHitTesting(false)
             }
 
-            // Quick Separate / Ungroup button in top-trailing corner of each pane
-            Button(action: {
-                store.closeSplit(for: tab.id)
-            }) {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Theme.muted)
-                    .padding(5)
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
+            // Quick Separate / Ungroup button in top-trailing corner of each pane (hide when Find bar is visible to prevent overlap)
+            if !tab.isFindBarVisible {
+                Button(action: {
+                    store.closeSplit(for: tab.id)
+                }) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
+                        .padding(5)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
+                .padding(.trailing, 8)
+                .help("Separate Tabs (Ungroup)")
             }
-            .buttonStyle(.plain)
-            .padding(.top, 8)
-            .padding(.trailing, 8)
-            .help("Separate Tabs (Ungroup)")
         }
         .frame(width: width)
         .clipped()
@@ -873,6 +877,8 @@ struct CursorRectView: NSViewRepresentable {
 
 final class CursorNSView: NSView {
     var cursor: NSCursor = .arrow
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func resetCursorRects() {
         discardCursorRects()

@@ -700,51 +700,6 @@ struct CollapsibleStepGroupView: View {
     }
 }
 
-// MARK: - Copy Button
-
-struct CopyButton: View {
-    let text: String
-    @State private var isCopied: Bool = false
-    @State private var isHovered: Bool = false
-
-    var body: some View {
-        Button(action: {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            withAnimation(.spring(response: 0.2, dampingFraction: 0.7)) {
-                isCopied = true
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                withAnimation {
-                    isCopied = false
-                }
-            }
-        }) {
-            HStack(spacing: 3) {
-                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(isCopied ? Theme.accent : (isHovered ? Theme.ink : Theme.faint))
-
-                if isCopied {
-                    Text("Copied")
-                        .font(Theme.font(size: 9.5, weight: .medium))
-                        .foregroundStyle(Theme.accent)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                }
-            }
-            .padding(.horizontal, isCopied ? 5 : 3)
-            .padding(.vertical, 3)
-            .background(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(isHovered ? Theme.hover : Color.clear)
-            )
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(isCopied ? "Copied" : "Copy")
-    }
-}
-
 // MARK: - Minimized Floating Corner Button
 
 struct AutopilotMinimizedButton: View {

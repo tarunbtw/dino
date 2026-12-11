@@ -390,12 +390,14 @@ enum WebKitPool {
                             }
                         }
 
-                        const res = await origFetch.apply(this, args);
+                        let res = await origFetch.apply(this, args);
                         const duration = Math.round(performance.now() - startTime);
                         let bodyText = null;
                         try {
-                            const cType = (res.headers && res.headers.get('content-type')) || '';
-                            if (cType.includes('json') || cType.includes('text') || cType.includes('xml') || cType.includes('javascript')) {
+                            const cType = ((res.headers && res.headers.get('content-type')) || '').toLowerCase();
+                            const cLen = Number(res.headers && res.headers.get('content-length') || 0);
+                            const isStream = cType.includes('text/event-stream') || cLen > 65536;
+                            if (!isStream && (cType.includes('json') || cType.includes('text') || cType.includes('xml') || cType.includes('javascript'))) {
                                 const cloned = res.clone();
                                 const txt = await cloned.text();
                                 bodyText = txt.length <= 65536 ? txt : (txt.slice(0, 65536) + '... [truncated]');

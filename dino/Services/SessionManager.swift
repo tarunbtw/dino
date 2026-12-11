@@ -92,8 +92,11 @@ final class SessionManager {
         }
 
         let hasCustomSpaces = spaces != Space.defaultSpaces && !spaces.isEmpty
-        guard !records.isEmpty || hasCustomSpaces || activeSpaceId != Space.defaultFirstID else {
-            try? FileManager.default.removeItem(at: SessionManager.sessionFileURL)
+        guard !records.isEmpty || !groups.isEmpty || hasCustomSpaces || activeSpaceId != Space.defaultFirstID else {
+            let url = SessionManager.sessionFileURL
+            Self.ioQueue.async {
+                try? FileManager.default.removeItem(at: url)
+            }
             return
         }
 
@@ -126,8 +129,12 @@ final class SessionManager {
         }
         let hasCustomSpaces = spaces != Space.defaultSpaces && !spaces.isEmpty
         let hasAnyTabs = windows.contains { !$0.tabs.isEmpty }
-        guard hasAnyTabs || windows.count > 1 || hasCustomSpaces || activeSpaceId != Space.defaultFirstID else {
-            try? FileManager.default.removeItem(at: SessionManager.sessionFileURL)
+        let hasAnyGroups = !primaryGroups.isEmpty || windows.contains { !$0.groups.isEmpty }
+        guard hasAnyTabs || hasAnyGroups || windows.count > 1 || hasCustomSpaces || activeSpaceId != Space.defaultFirstID else {
+            let url = SessionManager.sessionFileURL
+            Self.ioQueue.async {
+                try? FileManager.default.removeItem(at: url)
+            }
             return
         }
 
@@ -141,10 +148,13 @@ final class SessionManager {
         writeSession(session)
     }
 
+    private static let ioQueue = DispatchQueue(label: "dino.session.io", qos: .utility)
+
     private func writeSession(_ session: StoredSession) {
         let url = SessionManager.sessionFileURL
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(session) {
+        guard let data = try? JSONEncoder().encode(session) else { return }
+        Self.ioQueue.async {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
         }
     }

@@ -44,7 +44,8 @@ final class ExtensionPopupWindow: NSObject, WKWebExtensionWindow, NSWindowDelega
         let width = (raw.width.isFinite && raw.width >= 180) ? min(raw.width, 1200) : defaultSize.width
         let height = (raw.height.isFinite && raw.height >= 180) ? min(raw.height, 1000) : defaultSize.height
         let x = raw.origin.x.isFinite ? raw.origin.x : (parentFrame.midX - width / 2)
-        let y = raw.origin.y.isFinite ? raw.origin.y : (parentFrame.midY - height / 2)
+        let primaryTop = NSScreen.screens.first?.frame.maxY ?? parentFrame.maxY
+        let y = raw.origin.y.isFinite ? (primaryTop - raw.origin.y - height) : (parentFrame.midY - height / 2)
         let targetFrame = NSRect(x: x, y: y, width: width, height: height)
 
         let panel = NSWindow(

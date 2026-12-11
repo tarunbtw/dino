@@ -213,7 +213,9 @@ nonisolated final class DinoMCPServer {
 
         case "tools/call":
             guard let toolName = params["name"] as? String, !toolName.isEmpty else {
-                sendError(id: id, code: -32602, message: "Invalid params: missing tool 'name'")
+                if id != nil {
+                    sendError(id: id, code: -32602, message: "Invalid params: missing tool 'name'")
+                }
                 return
             }
             let toolArgs = params["arguments"] as? [String: Any] ?? [:]
@@ -253,10 +255,15 @@ nonisolated final class DinoMCPServer {
 
         case "prompts/get":
             guard let promptName = params["name"] as? String, !promptName.isEmpty else {
-                sendError(id: id, code: -32602, message: "Invalid params: missing prompt 'name'")
+                if id != nil {
+                    sendError(id: id, code: -32602, message: "Invalid params: missing prompt 'name'")
+                }
                 return
             }
-            let promptArgs = (params["arguments"] as? [String: String]) ?? [:]
+            var promptArgs: [String: String] = [:]
+            if let rawArgs = params["arguments"] as? [String: Any] {
+                for (k, v) in rawArgs { promptArgs[k] = "\(v)" }
+            }
             handlePromptGet(name: promptName, args: promptArgs, id: id)
 
         default:
@@ -336,7 +343,8 @@ nonisolated final class DinoMCPServer {
                     respondTool(id: id, res: res, error: nil)
                     return
                 }
-                if (args["mode"] as? String) == "json" {
+                let requestedMode = (args["mode"] as? String)?.lowercased()
+                if requestedMode == "json" || requestedMode == "full" {
                     if let prettyData = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]),
                        let str = String(data: prettyData, encoding: .utf8) {
                         sendToolText(id: id, text: str)
@@ -553,13 +561,28 @@ nonisolated final class DinoMCPServer {
 
         case "dino_storage":
             let op = (args["operation"] as? String) ?? "get"
+            let rawType = (args["type"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let lowerType = rawType.lowercased()
+            if op == "set", lowerType == "cookies" || lowerType == "cookie" {
+                var cookieBody: [String: Any] = [:]
+                if let key = args["key"] as? String { cookieBody["name"] = key }
+                if let val = args["value"] as? String { cookieBody["value"] = val }
+                if let domain = args["domain"] as? String { cookieBody["domain"] = domain }
+                if let path = args["path"] as? String { cookieBody["path"] = path }
+                if let tid = args["tabId"] as? String { cookieBody["tabId"] = tid }
+                callDino(method: "POST", path: "/cookies", body: cookieBody) { res, err in
+                    respondIfActive(res, err)
+                }
+                return
+            }
             let method = op == "set" ? "POST" : (op == "clear" ? "DELETE" : "GET")
             var qs: [String] = []
             if let tabId = args["tabId"] as? String, !tabId.isEmpty {
                 qs.append("tabId=\(encodeQuery(tabId))")
             }
-            if let t = args["type"] as? String, !t.isEmpty {
-                qs.append("type=\(encodeQuery(t))")
+            if !lowerType.isEmpty {
+                let normType = lowerType == "localstorage" ? "local" : (lowerType == "sessionstorage" ? "session" : rawType)
+                qs.append("type=\(encodeQuery(normType))")
             }
             if let raw = args["raw"] as? Bool, raw {
                 qs.append("raw=true")

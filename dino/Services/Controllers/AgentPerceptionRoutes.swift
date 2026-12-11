@@ -32,6 +32,7 @@ extension DinoAgentServer {
             var target = queryItem("target")?.trimmingCharacters(in: .whitespacesAndNewlines)
             var depth = queryItem("depth").flatMap(Int.init)
             var track = queryBool("track")
+            var includeCoords = queryBool("coords") || queryBool("includeCoords") || queryBool("box")
             var isUnrestricted = queryBool("unrestricted") || queryBool("force")
             var includeSummary = queryBool("summary") || queryBool("includeSummary")
             if let json = bodyJSON {
@@ -45,6 +46,7 @@ extension DinoAgentServer {
                 if let tgt = json["target"] as? String { target = tgt.trimmingCharacters(in: .whitespacesAndNewlines) }
                 if let d = json["depth"] as? Int { depth = d }
                 if let trk = json["track"] as? Bool { track = trk }
+                if let c = (json["coords"] as? Bool) ?? (json["includeCoords"] as? Bool) ?? (json["box"] as? Bool) { includeCoords = c }
                 if let u = json["unrestricted"] as? Bool { isUnrestricted = u }
                 if let f = json["force"] as? Bool { isUnrestricted = isUnrestricted || f }
                 if let s = json["includeSummary"] as? Bool ?? json["summary"] as? Bool { includeSummary = s }
@@ -60,7 +62,8 @@ extension DinoAgentServer {
 
             let currentURL = activeTab.webView.url ?? activeTab.url
             if let url = currentURL, url.pathExtension.lowercased() == "pdf" {
-                if let pdfDoc = PDFDocument(url: url) {
+                let parsedPDF = await Task.detached(priority: .userInitiated) { () -> (Int, String, [String])? in
+                    guard let pdfDoc = PDFDocument(url: url) else { return nil }
                     let pageCount = pdfDoc.pageCount
                     var pageStrings: [String] = []
                     let maxPages = min(pageCount, 30)
@@ -73,6 +76,9 @@ extension DinoAgentServer {
                         pageStrings.append("[PDF Document with \(pageCount) page(s) has no extractable text layer or is scanned image]")
                     }
                     let title = (pdfDoc.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String) ?? url.lastPathComponent
+                    return (pageCount, title, pageStrings)
+                }.value
+                if let (pageCount, title, pageStrings) = parsedPDF {
                     let body = """
                     [Document: \(title) | Format: PDF | Pages: \(pageCount)]
 
@@ -92,7 +98,7 @@ extension DinoAgentServer {
                             "tokenEstimate": tokenEst
                         ], origin: origin)
                     } else {
-                        sendResponse(connection: connection, status: "200 OK", body: fullSummary, origin: origin)
+                        sendRaw(connection: connection, contentType: "text/plain; charset=utf-8", data: Data(fullSummary.utf8), origin: origin)
                     }
                     return true
                 }
@@ -121,8 +127,6 @@ extension DinoAgentServer {
                     limit = 100
                 }
             }
-
-            let includeCoords = (queryItem("coords") == "true") || (queryItem("includeCoords") == "true") || (queryItem("box") == "true")
 
             do {
                 let snapshot = try await activeTab.getSemanticTree(
@@ -562,7 +566,6 @@ extension DinoAgentServer {
             return true
 
         case ("GET", "/view"), ("HEAD", "/view"):
-            let tokenParam = self.token.isEmpty ? "" : "?token=\(self.token)"
             let html = """
             <!DOCTYPE html>
             <html lang="en">
@@ -582,12 +585,13 @@ extension DinoAgentServer {
             <body>
               <div class="badge"><div class="pulse"></div> Dino Live Observability (15 FPS)</div>
               <div class="screen">
-                <img src="/stream\(tokenParam)" alt="Live View Stream" />
+                <img src="/stream" alt="Live View Stream" />
               </div>
             </body>
             </html>
             """
-            sendRaw(connection: connection, contentType: "text/html; charset=utf-8", data: Data(html.utf8), origin: origin)
+            let extraHeaders = self.token.isEmpty ? "" : "Set-Cookie: dino_view_token=\(self.token); HttpOnly; SameSite=Strict; Path=/\r\n"
+            sendRaw(connection: connection, contentType: "text/html; charset=utf-8", data: Data(html.utf8), extraHeaders: extraHeaders, origin: origin)
             return true
 
         case ("GET", "/stream"), ("HEAD", "/stream"):

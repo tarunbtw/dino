@@ -24,6 +24,17 @@ struct ArcImportModal: View {
     }
 
     var body: some View {
+        ZStack {
+            Theme.commandDim
+                .ignoresSafeArea()
+                .onTapGesture { isPresented = false }
+
+            modalCard
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var modalCard: some View {
         VStack(alignment: .leading, spacing: 18) {
             // Header
             HStack {

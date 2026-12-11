@@ -171,6 +171,9 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
         let item = DownloadItem(originalURL: url, suggestedFilename: cleanName, manager: self)
         downloadItems[key] = item
         downloads.insert(item, at: 0)
+        if downloads.count > 200 {
+            downloads.removeLast(downloads.count - 200)
+        }
 
         // Observe live progress from WebKit's NSProgress
         attachProgressObservers(for: download, key: key, item: item)
@@ -252,13 +255,15 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
 
         if let item = item {
             item.progress = 1.0
-            item.state = .completed
-            item.completedAt = Date()
             if let dest = item.destinationURL {
                 var finalDest = dest
                 if !DinoHeadlessManager.isHeadless && dest.path.contains(".dino/downloads") {
                     let targetURL = self.uniqueDestinationURL(for: item.suggestedFilename, in: self.standardDownloadsDirectory)
-                    if (try? FileManager.default.copyItem(at: dest, to: targetURL)) != nil {
+                    if (try? FileManager.default.moveItem(at: dest, to: targetURL)) != nil {
+                        item.destinationURL = targetURL
+                        finalDest = targetURL
+                    } else if (try? FileManager.default.copyItem(at: dest, to: targetURL)) != nil {
+                        try? FileManager.default.removeItem(at: dest)
                         item.destinationURL = targetURL
                         finalDest = targetURL
                     }
@@ -268,9 +273,21 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
                     item.receivedBytes = fileSize
                     if item.totalBytes <= 0 { item.totalBytes = fileSize }
                 }
-                item.sha256 = Self.computeSHA256(for: finalDest)
+                Task { @MainActor [weak self, weak item] in
+                    let sha = await Task.detached(priority: .utility) {
+                        Self.computeSHA256(for: finalDest)
+                    }.value
+                    guard let item else { return }
+                    item.sha256 = sha
+                    item.state = .completed
+                    item.completedAt = Date()
+                    self?.notifyWaiters(item)
+                }
+            } else {
+                item.state = .completed
+                item.completedAt = Date()
+                notifyWaiters(item)
             }
-            notifyWaiters(item)
         }
     }
 
@@ -372,13 +389,8 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
         if let dest = item.destinationURL {
             dict["path"] = dest.path
             dict["destination"] = dest.path
-            if item.state == .completed && FileManager.default.fileExists(atPath: dest.path) {
-                if let sha = item.sha256 {
-                    dict["sha256"] = sha
-                } else if let computed = Self.computeSHA256(for: dest) {
-                    item.sha256 = computed
-                    dict["sha256"] = computed
-                }
+            if item.state == .completed, let sha = item.sha256 {
+                dict["sha256"] = sha
             }
         }
         if let mime = item.mimeType {
@@ -548,12 +560,15 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
             deletedFromDisk = true
         }
 
+        let targetPath = targetURL?.standardizedFileURL.resolvingSymlinksInPath().path
+        let expandedPath = URL(fileURLWithPath: expanded).standardizedFileURL.resolvingSymlinksInPath().path
         let initialCount = downloads.count
         downloads.removeAll(where: {
-            $0.destinationURL?.path == expanded ||
-            $0.destinationURL?.path == targetURL?.path ||
-            $0.suggestedFilename == clean ||
-            $0.id.uuidString.lowercased() == clean.lowercased()
+            let itemPath = $0.destinationURL?.standardizedFileURL.resolvingSymlinksInPath().path
+            return itemPath == expandedPath ||
+                   (targetPath != nil && itemPath == targetPath) ||
+                   $0.suggestedFilename == clean ||
+                   $0.id.uuidString.lowercased() == clean.lowercased()
         })
         let removedFromList = downloads.count < initialCount
 
