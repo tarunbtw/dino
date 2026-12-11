@@ -130,11 +130,8 @@ if [ "$TARGET_PYTHON" = "true" ]; then
     echo "==> Building Python sdist and wheel via python3 -m build..."
     python3 -m build
   else
-    echo "==> Building Python sdist and wheel via setup.py..."
-    python3 -c "import setuptools; setuptools.setup()" sdist bdist_wheel 2>/dev/null || {
-      python3 -m pip install --user --upgrade build
-      python3 -m build
-    }
+    echo "❌ Error: 'build' module not installed (install with 'pipx install build' or 'pip install build')." >&2
+    exit 1
   fi
 
   echo "==> Generated distributions:"
@@ -148,8 +145,8 @@ if [ "$TARGET_PYTHON" = "true" ]; then
       twine upload dist/*
       echo "🎉 Successfully published dino-browser==${SDK_VERSION} to PyPI!"
     else
-      echo "ℹ️  'twine' not found. To upload to PyPI manually, run:"
-      echo "   cd sdks/python && pip install twine && twine upload dist/*"
+      echo "❌ Error: 'twine' not found. Install 'twine' before running non-dry PyPI publish." >&2
+      exit 1
     fi
   fi
   cd "$PROJECT_ROOT"
