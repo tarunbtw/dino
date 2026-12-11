@@ -130,6 +130,9 @@ async function runCDPCheck(port, token, targetPath) {
     let acc = Buffer.alloc(0);
     let sawTargets = false;
     let evalValue = null;
+    let sawHistory = false;
+    let sawCookies = false;
+    let goNodeId = 0;
     const timer = setTimeout(() => {
       sock.destroy();
       reject(new Error('CDP WebSocket timeout'));
@@ -155,6 +158,9 @@ async function runCDPCheck(port, token, targetPath) {
           method: 'Runtime.evaluate',
           params: { expression: '1 + 41', returnByValue: true }
         })));
+        sock.write(encodeWSFrame(JSON.stringify({ id: 3, method: 'Page.getNavigationHistory' })));
+        sock.write(encodeWSFrame(JSON.stringify({ id: 4, method: 'Network.getCookies' })));
+        sock.write(encodeWSFrame(JSON.stringify({ id: 5, method: 'DOM.querySelector', params: { nodeId: 1, selector: '#go' } })));
       }
       if (upgraded && acc.length > 0) {
         const parsed = decodeWSFrames(acc);
@@ -168,7 +174,16 @@ async function runCDPCheck(port, token, targetPath) {
           if (msg.id === 2) {
             evalValue = msg.result?.result?.value;
           }
-          if (sawTargets && evalValue === 42) {
+          if (msg.id === 3 && Array.isArray(msg.result?.entries)) {
+            sawHistory = true;
+          }
+          if (msg.id === 4 && Array.isArray(msg.result?.cookies)) {
+            sawCookies = true;
+          }
+          if (msg.id === 5 && typeof msg.result?.nodeId === 'number') {
+            goNodeId = msg.result.nodeId;
+          }
+          if (sawTargets && evalValue === 42 && sawHistory && sawCookies && goNodeId >= 2) {
             clearTimeout(timer);
             sock.end();
             resolve();
@@ -347,6 +362,16 @@ try {
   const createdTabId = tabNewRes.tab?.id || tabNewRes.tabId;
   assert(createdTabId);
   assert.equal((await unixRequest(sockPath, 'POST', '/tabs/close', { tabId: createdTabId }, token)).status, 200);
+
+  // OAuth / window.open popup tracks openerTabId
+  const beforeTabs = JSON.parse((await unixRequest(sockPath, 'GET', '/tabs', undefined, token)).body.toString('utf8')).tabs;
+  const mainTabId = beforeTabs.find((t) => t.active)?.id || beforeTabs[0].id;
+  await unixRequest(sockPath, 'POST', '/eval', { expression: "Boolean(window.open('about:blank', 'oauth_pop'))", world: 'page' }, token);
+  const afterPopupTabs = JSON.parse((await unixRequest(sockPath, 'GET', '/tabs', undefined, token)).body.toString('utf8')).tabs;
+  const popupTab = afterPopupTabs.find((t) => t.openerTabId === mainTabId);
+  assert(popupTab, 'window.open popup must expose openerTabId in GET /tabs');
+  await unixRequest(sockPath, 'POST', '/tabs/close', { tabId: popupTab.id }, token);
+  await unixRequest(sockPath, 'POST', '/tabs/switch', { tabId: mainTabId }, token);
 
   // 2. Real CDP WebSocket discovery + handshake + Runtime.evaluate
   const listRes = await tcpRequest(port, 'GET', '/json/list', undefined, token);

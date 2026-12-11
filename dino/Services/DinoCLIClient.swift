@@ -160,6 +160,7 @@ enum DinoCLIClient {
             "dialog": dialog,
             "ext": ext, "extensions": ext,
             "tab": tabs, "tabs": tabs,
+            "window": session, "windows": session,
             "eval": evalSpec, "evaluate": evalSpec,
             "shot": shot, "screenshot": shot,
             "pdf": pdf,
@@ -327,6 +328,8 @@ enum DinoCLIClient {
                 try handleDialog(args: args, port: activePort, socketPath: activeSocket)
             case "tabs", "tab":
                 try handleTabs(args: args, port: activePort, socketPath: activeSocket)
+            case "windows", "window":
+                try handleWindows(args: args, port: activePort, socketPath: activeSocket)
             case "eval", "evaluate":
                 try handleEval(args: args, port: activePort, socketPath: activeSocket)
             case "shot", "screenshot":
@@ -564,6 +567,22 @@ enum DinoCLIClient {
               new [url]                Open a new tab (optionally navigating to URL)
               close [id|idx]           Close a tab by index or ID (default: active tab)
               focus <id|idx>           Switch active focus to a tab (alias: switch)
+            """)
+
+        case "windows", "window":
+            emitOutput("""
+            Usage: dino windows [subcommand] [args] [options]
+
+            Inspect and manage browser windows.
+
+            Subcommands:
+              (no args)                List open windows with IDs and tab counts
+              new                      Open a new browser window
+              focus <id|idx>           Focus a window by index or ID (alias: switch)
+              close [id|idx]           Close a window by index or ID (default: active)
+
+            Options:
+              -j, --json               Output raw JSON
             """)
 
         case "eval", "evaluate":

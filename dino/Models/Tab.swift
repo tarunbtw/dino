@@ -137,6 +137,14 @@ enum TabTier: String, Codable, Sendable {
     case cold  // Virtualized/suspended tab: webView unloaded, state preserved on disk/memory
 }
 
+@MainActor
+private final class TabContentMessageRouter: NSObject, WKScriptMessageHandler {
+    static let shared = TabContentMessageRouter()
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        (message.webView as? BrowserWebView)?.tab?.userContentController(userContentController, didReceive: message)
+    }
+}
+
 /// Represents an individual browser tab.
 /// Owns its WKWebView instance so switching tabs is instant and preserves scroll state.
 @MainActor
@@ -287,6 +295,7 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     @Published var lastNavigationStartTime: Date? = nil
     @Published var lastNavigationFinishTime: Date? = nil
     @Published var lastActionTime: Date? = nil
+    var openerTabId: UUID? = nil
     
     // MARK: - Automation Driver
     private var _driver: TabAutomationDriver?
@@ -504,7 +513,29 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         }
     }
 
+    private static let contentHandlerSpecs: [(name: String, world: WKContentWorld)] = [
+        ("dinoConsole", .page),
+        ("dinoNetwork", .page),
+        ("dinoNetwork", .defaultClient),
+        ("dinoInspect", .defaultClient),
+        ("dinoZapper", .defaultClient),
+        ("dinoFrameBridge", .defaultClient),
+        ("dinoLinkHover", .defaultClient),
+        ("dinoAutofill", .defaultClient),
+        ("dinoMedia", .defaultClient),
+    ]
+    private static let uccAttachments = NSMapTable<WKUserContentController, NSHashTable<Tab>>.weakToStrongObjects()
+
     func attachContentHandlers(to ucc: WKUserContentController) {
+        if let existing = Self.uccAttachments.object(forKey: ucc) {
+            existing.add(self)
+            return
+        }
+
+        let table = NSHashTable<Tab>.weakObjects()
+        table.add(self)
+        Self.uccAttachments.setObject(table, forKey: ucc)
+
         ContentBlockerService.shared.attach(to: ucc)
 
         let nonceScript = WKUserScript(
@@ -515,15 +546,9 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         )
         ucc.addUserScript(nonceScript)
 
-        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .page, name: "dinoConsole")
-        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .page, name: "dinoNetwork")
-        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoNetwork")
-        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoInspect")
-        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoZapper")
-        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoFrameBridge")
-        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoLinkHover")
-        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoAutofill")
-        ucc.add(WeakScriptMessageHandler(delegate: self), contentWorld: .defaultClient, name: "dinoMedia")
+        for spec in Self.contentHandlerSpecs {
+            ucc.add(TabContentMessageRouter.shared, contentWorld: spec.world, name: spec.name)
+        }
 
         let linkScript = WKUserScript(
             source: TabScripts.linkHoverAndAutofillScript,
@@ -543,16 +568,15 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     }
 
     func detachContentHandlers(from ucc: WKUserContentController) {
+        guard let table = Self.uccAttachments.object(forKey: ucc) else { return }
+        table.remove(self)
+        guard table.allObjects.isEmpty else { return }
+
+        Self.uccAttachments.removeObject(forKey: ucc)
         ContentBlockerService.shared.detach(from: ucc)
-        ucc.removeScriptMessageHandler(forName: "dinoConsole", contentWorld: .page)
-        ucc.removeScriptMessageHandler(forName: "dinoNetwork", contentWorld: .page)
-        ucc.removeScriptMessageHandler(forName: "dinoNetwork", contentWorld: .defaultClient)
-        ucc.removeScriptMessageHandler(forName: "dinoInspect", contentWorld: .defaultClient)
-        ucc.removeScriptMessageHandler(forName: "dinoZapper", contentWorld: .defaultClient)
-        ucc.removeScriptMessageHandler(forName: "dinoFrameBridge", contentWorld: .defaultClient)
-        ucc.removeScriptMessageHandler(forName: "dinoLinkHover", contentWorld: .defaultClient)
-        ucc.removeScriptMessageHandler(forName: "dinoAutofill", contentWorld: .defaultClient)
-        ucc.removeScriptMessageHandler(forName: "dinoMedia", contentWorld: .defaultClient)
+        for spec in Self.contentHandlerSpecs {
+            ucc.removeScriptMessageHandler(forName: spec.name, contentWorld: spec.world)
+        }
     }
 
     /// Tear down observers and script handlers when tab is explicitly closed

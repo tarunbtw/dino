@@ -165,7 +165,7 @@ extension DinoCLIClient {
             let isError = (e["isError"] as? Bool) ?? (status >= 400 || status == 0)
             let mark = isError ? "❌" : "✓"
             let body = e["body"] as? String
-            emitOutput("\(mark) [\(status)] \(method) \(url) (\(String(format: "%.1f", duration))ms)")
+            emitOutput("[\(idx)] \(mark) [\(status)] \(method) \(url) (\(String(format: "%.1f", duration))ms)")
             if showBody {
                 if let bf = bodyFilter, !bf.isEmpty {
                     if "\(idx)" == bf || url.contains(bf) {

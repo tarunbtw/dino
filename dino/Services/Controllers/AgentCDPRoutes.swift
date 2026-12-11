@@ -27,6 +27,9 @@ extension DinoCDPWebSocketSession {
                 "jsVersion": "1.0.0"
             ], sessionId: sessionId)
 
+        case "Browser.getBrowserContexts":
+            sendResult(id: id, result: ["browserContextIds": [] as [String]], sessionId: sessionId)
+
         case "Browser.close":
             sendResult(id: id, result: [:], sessionId: sessionId)
             if DinoHeadlessManager.isHeadless {
@@ -49,6 +52,14 @@ extension DinoCDPWebSocketSession {
         case "Target.getTargets":
             let infos = (store?.tabs ?? []).map { cdpTargetInfo(for: $0, serverPort: serverPort) }
             sendResult(id: id, result: ["targetInfos": infos], sessionId: sessionId)
+
+        case "Target.getTargetInfo":
+            let targetIdStr = params["targetId"] as? String
+            let matchedTab = targetIdStr.flatMap { tid in store?.tabs.first(where: { $0.id.uuidString == tid }) }
+                ?? resolveTargetTab(sessionId: sessionId)
+                ?? store?.activeTab
+            let info = cdpTargetInfo(for: matchedTab, serverPort: serverPort)
+            sendResult(id: id, result: ["targetInfo": info], sessionId: sessionId)
 
         case "Target.attachToTarget":
             let targetIdStr = params["targetId"] as? String ?? ""
@@ -183,6 +194,60 @@ extension DinoCDPWebSocketSession {
                 sendError(id: id, code: -32000, message: "Failed to serialize document", sessionId: sessionId)
             }
 
+        case "DOM.querySelector", "DOM.querySelectorAll":
+            guard let tab = resolveTargetTab(sessionId: sessionId) else {
+                sendError(id: id, code: -32000, message: "Target tab not found", sessionId: sessionId)
+                return
+            }
+            let selector = params["selector"] as? String ?? ""
+            let isAll = (method == "DOM.querySelectorAll")
+            let qScript = """
+            return (() => {
+                if (!selector) return isAll ? [] : 0;
+                const all = Array.from(document.querySelectorAll('*'));
+                const idOf = (el) => {
+                    const idx = all.indexOf(el);
+                    return idx >= 0 ? idx + 2 : 0;
+                };
+                if (isAll) {
+                    return Array.from(document.querySelectorAll(selector)).map(idOf).filter(n => n > 0);
+                }
+                const match = document.querySelector(selector);
+                return match ? idOf(match) : 0;
+            })();
+            """
+            if let val = try? await tab.webView.callAsyncJavaScript(qScript, arguments: ["selector": selector, "isAll": isAll], in: nil, contentWorld: .page) {
+                if isAll {
+                    sendResult(id: id, result: ["nodeIds": (val as? [Int]) ?? []], sessionId: sessionId)
+                } else {
+                    sendResult(id: id, result: ["nodeId": (val as? Int) ?? 0], sessionId: sessionId)
+                }
+            } else {
+                sendError(id: id, code: -32000, message: "DOM query failed for selector '\(selector)'", sessionId: sessionId)
+            }
+
+        case "DOM.getBoxModel":
+            guard let tab = resolveTargetTab(sessionId: sessionId) else {
+                sendError(id: id, code: -32000, message: "Target tab not found", sessionId: sessionId)
+                return
+            }
+            let nodeId = (params["nodeId"] as? Int) ?? 0
+            let boxScript = """
+            return (() => {
+                const all = Array.from(document.querySelectorAll('*'));
+                const el = (nodeId >= 2) ? all[nodeId - 2] : document.documentElement;
+                if (!el || !el.getBoundingClientRect) return null;
+                const r = el.getBoundingClientRect();
+                const quad = [r.left, r.top, r.right, r.top, r.right, r.bottom, r.left, r.bottom];
+                return { content: quad, padding: quad, border: quad, margin: quad, width: Math.round(r.width), height: Math.round(r.height) };
+            })();
+            """
+            if let model = try? await tab.webView.callAsyncJavaScript(boxScript, arguments: ["nodeId": nodeId], in: nil, contentWorld: .page) as? [String: Any] {
+                sendResult(id: id, result: ["model": model], sessionId: sessionId)
+            } else {
+                sendError(id: id, code: -32000, message: "Could not compute box model for node", sessionId: sessionId)
+            }
+
         // MARK: - Page Domain
         case "Page.navigate":
             guard let tab = resolveTargetTab(sessionId: sessionId) else {
@@ -266,6 +331,53 @@ extension DinoCDPWebSocketSession {
                 DinoCDPSessionManager.shared.notifyTargetDestroyed(tabId: idStr)
             }
             sendResult(id: id, result: [:], sessionId: sessionId)
+
+        case "Page.getNavigationHistory":
+            guard let tab = resolveTargetTab(sessionId: sessionId) else {
+                sendError(id: id, code: -32000, message: "Target tab not found", sessionId: sessionId)
+                return
+            }
+            let bf = tab.webView.backForwardList
+            var entries: [[String: Any]] = []
+            for (idx, item) in bf.backList.enumerated() {
+                entries.append(["id": idx + 1, "url": item.url.absoluteString, "title": item.title ?? "", "userTypedURL": item.initialURL.absoluteString])
+            }
+            let currentIndex = entries.count
+            if let cur = bf.currentItem {
+                entries.append(["id": entries.count + 1, "url": cur.url.absoluteString, "title": cur.title ?? "", "userTypedURL": cur.initialURL.absoluteString])
+            } else {
+                let urlStr = (tab.webView.url ?? tab.url)?.absoluteString ?? "about:blank"
+                entries.append(["id": entries.count + 1, "url": urlStr, "title": tab.title, "userTypedURL": urlStr])
+            }
+            for item in bf.forwardList {
+                entries.append(["id": entries.count + 1, "url": item.url.absoluteString, "title": item.title ?? "", "userTypedURL": item.initialURL.absoluteString])
+            }
+            sendResult(id: id, result: ["currentIndex": currentIndex, "entries": entries], sessionId: sessionId)
+
+        case "Page.addScriptToEvaluateOnNewDocument":
+            guard let tab = resolveTargetTab(sessionId: sessionId) else {
+                sendError(id: id, code: -32000, message: "Target tab not found", sessionId: sessionId)
+                return
+            }
+            let source = params["source"] as? String ?? ""
+            let scriptId = UUID().uuidString
+            if !source.isEmpty {
+                let userScript = WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+                tab.webView.configuration.userContentController.addUserScript(userScript)
+            }
+            sendResult(id: id, result: ["identifier": scriptId], sessionId: sessionId)
+
+        case "Page.printToPDF":
+            guard let tab = resolveTargetTab(sessionId: sessionId) else {
+                sendError(id: id, code: -32000, message: "Target tab not found", sessionId: sessionId)
+                return
+            }
+            do {
+                let pdfData = try await tab.generatePDF(configuration: WKPDFConfiguration())
+                sendResult(id: id, result: ["data": pdfData.base64EncodedString()], sessionId: sessionId)
+            } catch {
+                sendError(id: id, code: -32000, message: error.localizedDescription, sessionId: sessionId)
+            }
 
         // MARK: - Runtime Domain
         case "Runtime.evaluate":
@@ -397,9 +509,117 @@ extension DinoCDPWebSocketSession {
             _ = try? await tab.performAction(act)
             sendResult(id: id, result: [:], sessionId: sessionId)
 
+        // MARK: - Network, Storage & Emulation Domain
+        case "Network.getCookies", "Storage.getCookies":
+            guard let tab = resolveTargetTab(sessionId: sessionId) else {
+                sendError(id: id, code: -32000, message: "Target tab not found", sessionId: sessionId)
+                return
+            }
+            let urls = params["urls"] as? [String] ?? []
+            let hosts = Set(urls.compactMap { URL(string: $0)?.host?.lowercased() })
+            let allCookies = await tab.webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+            let mapped: [[String: Any]] = allCookies.filter { cookie in
+                guard !hosts.isEmpty else { return true }
+                let cd = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                return hosts.contains(where: { $0 == cd || $0.hasSuffix("." + cd) })
+            }.map { cookie in
+                [
+                    "name": cookie.name,
+                    "value": cookie.value,
+                    "domain": cookie.domain,
+                    "path": cookie.path,
+                    "expires": cookie.expiresDate?.timeIntervalSince1970 ?? -1,
+                    "size": cookie.name.count + cookie.value.count,
+                    "httpOnly": cookie.isHTTPOnly,
+                    "secure": cookie.isSecure,
+                    "session": cookie.isSessionOnly
+                ]
+            }
+            sendResult(id: id, result: ["cookies": mapped], sessionId: sessionId)
+
+        case "Network.setCookie", "Network.setCookies", "Storage.setCookies":
+            guard let tab = resolveTargetTab(sessionId: sessionId) else {
+                sendError(id: id, code: -32000, message: "Target tab not found", sessionId: sessionId)
+                return
+            }
+            let list: [[String: Any]] = (params["cookies"] as? [[String: Any]]) ?? [params]
+            let storeCookies = tab.webView.configuration.websiteDataStore.httpCookieStore
+            let fallbackDomain = tab.webView.url?.host ?? tab.url?.host ?? "localhost"
+            var anyFailed = false
+            for item in list {
+                guard let name = item["name"] as? String, let value = item["value"] as? String else {
+                    anyFailed = true
+                    continue
+                }
+                let domain = (item["domain"] as? String) ?? URL(string: item["url"] as? String ?? "")?.host ?? fallbackDomain
+                var props: [HTTPCookiePropertyKey: Any] = [
+                    .name: name,
+                    .value: value,
+                    .domain: domain,
+                    .path: (item["path"] as? String) ?? "/"
+                ]
+                if item["secure"] as? Bool == true { props[.secure] = "TRUE" }
+                if item["httpOnly"] as? Bool == true { props[HTTPCookiePropertyKey(rawValue: "HttpOnly")] = "TRUE" }
+                if let exp = (item["expires"] as? NSNumber)?.doubleValue, exp > 0 {
+                    props[.expires] = Date(timeIntervalSince1970: exp)
+                }
+                if let cookie = HTTPCookie(properties: props) {
+                    await storeCookies.setCookie(cookie)
+                } else {
+                    anyFailed = true
+                }
+            }
+            if method == "Network.setCookie" {
+                sendResult(id: id, result: ["success": !anyFailed], sessionId: sessionId)
+            } else {
+                sendResult(id: id, result: [:], sessionId: sessionId)
+            }
+
+        case "Network.deleteCookies", "Network.clearBrowserCookies", "Storage.clearCookies":
+            guard let tab = resolveTargetTab(sessionId: sessionId) else {
+                sendError(id: id, code: -32000, message: "Target tab not found", sessionId: sessionId)
+                return
+            }
+            let cookieStore = tab.webView.configuration.websiteDataStore.httpCookieStore
+            let cookies = await cookieStore.allCookies()
+            let filterName = params["name"] as? String
+            let filterDomain = (params["domain"] as? String)?.lowercased()
+            for cookie in cookies {
+                if let fn = filterName, cookie.name != fn { continue }
+                if let fd = filterDomain, !cookie.domain.lowercased().contains(fd) { continue }
+                await cookieStore.deleteCookie(cookie)
+            }
+            sendResult(id: id, result: [:], sessionId: sessionId)
+
+        case "Emulation.setUserAgentOverride":
+            guard let tab = resolveTargetTab(sessionId: sessionId) else {
+                sendError(id: id, code: -32000, message: "Target tab not found", sessionId: sessionId)
+                return
+            }
+            let ua = params["userAgent"] as? String
+            tab.webView.customUserAgent = (ua?.isEmpty == false) ? ua : nil
+            sendResult(id: id, result: [:], sessionId: sessionId)
+
         // MARK: - Session & Lifecycle Handshake Acks
-        case "Page.enable", "Page.disable", "Runtime.enable", "Runtime.disable",
+        case "Runtime.enable":
+            sendResult(id: id, result: [:], sessionId: sessionId)
+            if let tab = resolveTargetTab(sessionId: sessionId) {
+                let originUrl = (tab.webView.url ?? tab.url)?.absoluteString ?? ""
+                let originHost = (tab.webView.url ?? tab.url)?.host ?? ""
+                sendEvent(method: "Runtime.executionContextCreated", params: [
+                    "context": [
+                        "id": 1,
+                        "origin": originHost.isEmpty ? originUrl : originHost,
+                        "name": "",
+                        "uniqueId": tab.id.uuidString,
+                        "auxData": ["isDefault": true, "type": "default", "frameId": tab.id.uuidString]
+                    ]
+                ], sessionId: sessionId)
+            }
+
+        case "Page.enable", "Page.disable", "Page.setLifecycleEventsEnabled", "Runtime.disable",
              "Runtime.runIfWaitingForDebugger", "Network.enable", "Network.disable",
+             "Network.setExtraHTTPHeaders", "Fetch.enable", "Fetch.disable",
              "DOM.enable", "DOM.disable",
              "Log.enable", "Log.disable", "Security.enable",
              "Emulation.setDeviceMetricsOverride", "Emulation.clearDeviceMetricsOverride":

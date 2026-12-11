@@ -73,6 +73,8 @@ extension DinoCLIManager {
           tab new [url]       Open a new tab
           tab switch <id|idx> Switch active tab by index (1-based) or ID
           tab close [id|idx]  Close tab by index or ID (default: active)
+          windows             List open browser windows
+          window <subcmd>     Manage windows (new, focus <id|idx>, close [id|idx])
           eval <script>       Evaluate JavaScript and print result
           shot [file]         Capture screenshot (saves PNG or '-' for stdout)
           upload <ref> <file> Stage and upload files to file input

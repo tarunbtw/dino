@@ -90,6 +90,7 @@ extension DinoAgentServer {
                     "id": tab.id.uuidString,
                     "title": title,
                     "url": urlStr,
+                    "openerTabId": (tab.openerTabId?.uuidString as Any?) ?? NSNull(),
                     "isIncognito": tab.isIncognito,
                     "isGhost": tab.isGhost,
                     "active": isActive,

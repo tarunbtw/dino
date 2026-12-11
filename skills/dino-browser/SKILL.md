@@ -52,8 +52,9 @@ All commands run via `dino <command> [options]`. Global driver flags: `--tab <id
 | **Console** | `dino console [log\|warn\|error] [--clear]` | Inspect or clear page console entries (`--json`) | Minimal |
 | **Network** | `dino network [status] [--body [idx\|url]]` | Inspect in-flight & completed HTTP requests (`--clear`, `--json`) | Minimal |
 | **Downloads** | `dino downloads [list\|last\|dir\|wait\|delete <f>]` | Track, wait (`wait [--filename f] [--timeout ms]`), or delete files | Minimal |
-| **Tabs** | `dino tabs` | Lists open tabs in clean tabular format (`* [idx] uuid url - "title"`) | Minimal |
+| **Tabs** | `dino tabs` | Lists open tabs (`* [idx] uuid url - "title"`) and popup `openerTabId` in JSON | Minimal |
 | **Tab Actions**| `dino tab <new [url]\|switch <id\|idx>\|close [id\|idx]>` | Open (`-w`), switch, or close tabs | Minimal |
+| **Windows** | `dino windows` / `dino window <new\|focus\|close>` | List, open, focus, or close browser windows | Minimal |
 | **Extensions** | `dino ext [enable\|disable\|toggle <id>]` | List installed WebExtensions or toggle enabled state | Minimal |
 | **JavaScript** | `dino eval "<script>" [--world page]`| Evaluates JS (`isolated` world default, or `page`) | Minimal |
 | **Playbook** | `dino playbook <subcmd>` | `record <n>`, `stop`, `run <n> [--var k=v]`, `list`, `export`, `rm` | **0 LLM tokens** |
@@ -174,5 +175,5 @@ All endpoints require `Authorization: Bearer <token>` (or `X-Dino-Token`). Read 
 
 ## 6. CDP WebSocket & MCP Integration
 
-- **CDP Discovery & WebSocket**: `GET /json/version` and `GET /json/list` expose authenticated `webSocketDebuggerUrl` targets (`ws://127.0.0.1:<port>/devtools/page/<tabId>?token=...`).
+- **CDP Discovery & WebSocket**: `GET /json/version` and `GET /json/list` expose authenticated `webSocketDebuggerUrl` targets (`ws://127.0.0.1:<port>/devtools/page/<tabId>?token=...`). Supports `Browser`, `Target`, `Page` (navigate/reload/history/addScriptToEvaluateOnNewDocument/printToPDF/captureScreenshot), `DOM` (`getDocument`/`querySelector`/`querySelectorAll`/`getBoxModel`), `Runtime` (`enable`/`evaluate`/`callFunctionOn`), `Network` cookies/headers, `Emulation`, and `Input`.
 - **MCP Stdio Server**: Run `dino mcp` for Model Context Protocol clients, `dino mcp config` for JSON registration, or `dino mcp install` for automatic IDE client setup.

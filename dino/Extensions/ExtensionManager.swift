@@ -228,7 +228,8 @@ final class ExtensionManager: NSObject, ObservableObject {
     private static let unsupportedAPIs: Set<String> = [
         "debugger", "tabCapture", "desktopCapture", "cast",
         "enterprise.platformKeys", "enterprise.deviceAttributes",
-        "vpnProvider", "printing", "ttsEngine"
+        "vpnProvider", "printing", "ttsEngine",
+        "hid", "usb", "serial"
     ]
 
     /// Inspects manifest.json for Chromium-only APIs in `permissions` and `optional_permissions`.

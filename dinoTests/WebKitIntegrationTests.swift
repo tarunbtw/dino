@@ -276,6 +276,14 @@ final class WebKitIntegrationTests: XCTestCase {
 
         let afterClear = try await ExtensionShims.answer(["api": "storage.session.get", "args": []], from: ctx, manager: ExtensionManager.shared) as? [String: Any]
         XCTAssertEqual((afterClear?["value"] as? [String: Any])?.count, 1)
+
+        let compatSrc = tmp.appendingPathComponent("compat-check")
+        try FileManager.default.createDirectory(at: compatSrc, withIntermediateDirectories: true)
+        try """
+        {"manifest_version":3,"name":"HW","version":"1.0","permissions":["storage","hid","debugger"],"optional_permissions":["usb"]}
+        """.write(to: compatSrc.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        let warnings = ExtensionManager.compatibilityWarnings(in: compatSrc)
+        XCTAssertEqual(warnings, ["hid", "debugger", "usb"])
     }
 
     func testTabExactConfigurationAndActionQueueMutualExclusion() async {

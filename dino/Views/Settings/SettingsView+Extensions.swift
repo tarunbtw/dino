@@ -105,6 +105,15 @@ extension SettingsView {
                                                 .background(Theme.press, in: Capsule())
                                                 .foregroundStyle(Theme.muted)
                                         }
+                                        if !ext.compatibilityWarnings.isEmpty {
+                                            Label("Limited APIs", systemImage: "exclamationmark.triangle.fill")
+                                                .font(.system(size: 9, weight: .semibold))
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 2)
+                                                .background(Color.orange.opacity(0.16), in: Capsule())
+                                                .foregroundStyle(Color.orange)
+                                                .help("Chromium-only APIs not supported in WebKit: \(ext.compatibilityWarnings.joined(separator: ", "))")
+                                        }
                                     }
                                 }
 

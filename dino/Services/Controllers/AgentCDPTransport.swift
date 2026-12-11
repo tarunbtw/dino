@@ -29,15 +29,19 @@ func cdpTargetInfo(for tab: Tab?, serverPort: UInt16) -> [String: Any] {
     let tabId = tab.id.uuidString
     let title = (tab.webView.title?.isEmpty == false ? tab.webView.title : tab.title) ?? ""
     let urlStr = (tab.webView.url?.absoluteString ?? tab.url?.absoluteString) ?? "about:blank"
-    return [
+    var info: [String: Any] = [
         "targetId": tabId,
         "type": "page",
         "title": title,
         "url": urlStr,
         "attached": false,
-        "canAccessOpener": false,
+        "canAccessOpener": tab.openerTabId != nil,
         "browserContextId": "default"
     ]
+    if let opener = tab.openerTabId?.uuidString {
+        info["openerId"] = opener
+    }
+    return info
 }
 
 @MainActor

@@ -446,14 +446,14 @@ final class BrowserStore: ObservableObject {
             guard let self else { return }
             let isIncog = (tab?.wantsNextNewTabIncognito == true) || (tab?.isIncognito ?? false)
             tab?.wantsNextNewTabIncognito = false
+            let newCreated = self.newTab(url: targetURL, isIncognito: isIncog, select: true)
+            newCreated.openerTabId = tab?.id
+            DinoCDPSessionManager.shared.notifyTargetCreated(tab: newCreated, serverPort: DinoAgentServer.shared.port)
             if tab?.wantsNextNewTabInSplit == true {
                 tab?.wantsNextNewTabInSplit = false
-                let newCreated = self.newTab(url: targetURL, isIncognito: isIncog, select: true)
                 if let tab = tab {
                     self.splitTab(primaryId: tab.id, secondaryId: newCreated.id)
                 }
-            } else {
-                self.newTab(url: targetURL, isIncognito: isIncog, select: true)
             }
         }
 
@@ -463,6 +463,8 @@ final class BrowserStore: ObservableObject {
             let isIncog = (tab?.wantsNextNewTabIncognito == true) || (tab?.isIncognito ?? false)
             tab?.wantsNextNewTabIncognito = false
             let newCreated = self.newTab(url: targetURL, configuration: config, exactConfiguration: true, isIncognito: isIncog, select: true)
+            newCreated.openerTabId = tab?.id
+            DinoCDPSessionManager.shared.notifyTargetCreated(tab: newCreated, serverPort: DinoAgentServer.shared.port)
             if tab?.wantsNextNewTabInSplit == true {
                 tab?.wantsNextNewTabInSplit = false
                 if let tab = tab {

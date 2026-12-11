@@ -181,6 +181,77 @@ extension DinoCLIClient {
         return
     }
 
+    static func handleWindows(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
+        let sub = args.positionals.first?.lowercased()
+        let isJson = args.boolFlag(["--json", "-j"])
+
+        func resolveWindowId(_ raw: String) throws -> String {
+            if UUID(uuidString: raw) != nil { return raw }
+            let listResp = try request(method: "GET", path: "/windows", socketPath: socketPath, port: port)
+            let windows = (listResp.jsonObject?["windows"] as? [[String: Any]]) ?? []
+            if let idx = Int(raw), idx >= 1, idx <= windows.count, let wid = windows[idx - 1]["windowId"] as? String {
+                return wid
+            }
+            if let match = windows.first(where: { ($0["windowId"] as? String)?.lowercased().hasPrefix(raw.lowercased()) == true }),
+               let wid = match["windowId"] as? String {
+                return wid
+            }
+            return raw
+        }
+
+        if sub == "new" {
+            let resp = try request(method: "POST", path: "/windows/new", body: Data("{}".utf8), socketPath: socketPath, port: port)
+            let json = try validateActionResponse(resp, command: "window new")
+            emitOutput("Created window: \(json["windowId"] as? String ?? "")")
+            return
+        }
+
+        if sub == "focus" || sub == "switch" {
+            guard args.positionals.count > 1 else {
+                emitError("dino window \(sub ?? "focus"): window ID or index required (e.g. 'dino window focus 1')")
+                throw CLIExitError(code: 1)
+            }
+            let wid = try resolveWindowId(args.positionals[1])
+            let bData = try? JSONSerialization.data(withJSONObject: ["windowId": wid])
+            let resp = try request(method: "POST", path: "/windows/focus", body: bData, socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "window focus")
+            emitOutput("Focused window: \(wid)")
+            return
+        }
+
+        if sub == "close" {
+            let bData: Data?
+            if args.positionals.count > 1 {
+                let wid = try resolveWindowId(args.positionals[1])
+                bData = try? JSONSerialization.data(withJSONObject: ["windowId": wid])
+            } else {
+                bData = Data("{}".utf8)
+            }
+            let resp = try request(method: "POST", path: "/windows/close", body: bData, socketPath: socketPath, port: port)
+            let json = try validateActionResponse(resp, command: "window close")
+            emitOutput("Closed window: \(json["closedWindowId"] as? String ?? "")")
+            return
+        }
+
+        let resp = try request(method: "GET", path: "/windows", socketPath: socketPath, port: port)
+        let json = try validateActionResponse(resp, command: "windows")
+        if isJson {
+            emitOutput(resp.bodyString)
+            return
+        }
+        guard let windows = json["windows"] as? [[String: Any]], !windows.isEmpty else {
+            emitOutput("No open windows")
+            return
+        }
+        for (idx, w) in windows.enumerated() {
+            let marker = (w["active"] as? Bool) == true ? "*" : " "
+            let wid = w["windowId"] as? String ?? ""
+            let tabCount = w["tabCount"] as? Int ?? 0
+            let url = w["activeURL"] as? String ?? ""
+            emitOutput("\(marker) [\(idx + 1)] \(wid)  (\(tabCount) tab(s))  \(url)")
+        }
+    }
+
 
     static func handleSession(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         guard let subcmd = args.positionals.first?.lowercased() else {
