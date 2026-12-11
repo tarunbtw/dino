@@ -7,19 +7,11 @@
 
 import SwiftUI
 
-@main
 struct DinoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     nonisolated static var isUITesting: Bool { CommandLine.arguments.contains("--uitesting") }
 
     init() {
-        signal(SIGPIPE, SIG_IGN)
-        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
-
-        if DinoCLIManager.run() {
-            exit(0)
-        }
-
         if DinoHeadlessManager.isHeadless {
             NSApplication.shared.setActivationPolicy(.accessory)
         }
@@ -47,6 +39,11 @@ struct DinoApp: App {
                     AppWindowCoordinator.shared.requestNewWindow()
                 }
                 .keyboardShortcut("n", modifiers: .command)
+
+                Button("New Private Window") {
+                    AppWindowCoordinator.shared.requestNewWindow(isPrivate: true)
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
 
                 Button("Bring Things Over...") {
                     SettingsStore.shared.promptBringThingsOver()
@@ -96,13 +93,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        guard !DinoHeadlessManager.isHeadless else { return nil }
+        let menu = NSMenu()
+        let newWindowItem = NSMenuItem(title: "New Window", action: #selector(dockNewWindow(_:)), keyEquivalent: "")
+        newWindowItem.target = self
+        menu.addItem(newWindowItem)
+
+        let newPrivateItem = NSMenuItem(title: "New Private Window", action: #selector(dockNewPrivateWindow(_:)), keyEquivalent: "")
+        newPrivateItem.target = self
+        menu.addItem(newPrivateItem)
+        return menu
+    }
+
+    @objc private func dockNewWindow(_ sender: Any?) {
+        NSApp.activate(ignoringOtherApps: true)
+        _ = AppWindowCoordinator.shared.requestNewWindow()
+    }
+
+    @objc private func dockNewPrivateWindow(_ sender: Any?) {
+        NSApp.activate(ignoringOtherApps: true)
+        _ = AppWindowCoordinator.shared.requestNewWindow(isPrivate: true)
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if DinoHeadlessManager.isHeadless {
-            // A headless background worker was running, and the human user clicked the Dock icon or launched Dino!
-            // Ensure worker retains its background accessory status:
             NSApplication.shared.setActivationPolicy(.accessory)
-
-            // If a regular GUI app is already running, activate it:
             if let guiPid = DinoCLIManager.getRunningGUIPID(),
                let guiApp = NSRunningApplication(processIdentifier: guiPid) {
                 if #available(macOS 14.0, *) {
@@ -113,7 +129,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return true
             }
 
-            // Spawn the visible GUI browser instance for the human user:
             let appURL = DinoCLIManager.appBundleURL
             let config = NSWorkspace.OpenConfiguration()
             config.createsNewApplicationInstance = true
@@ -136,15 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 sender.activate(ignoringOtherApps: true)
                 return true
             }
-            if AppWindowCoordinator.shared.windowCount == 0 {
-                _ = AppWindowCoordinator.shared.requestNewWindow()
-            } else {
-                let appURL = DinoCLIManager.appBundleURL
-                let config = NSWorkspace.OpenConfiguration()
-                config.arguments = []
-                config.activates = true
-                NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, _ in }
-            }
+            _ = AppWindowCoordinator.shared.requestNewWindow()
         }
         sender.activate(ignoringOtherApps: true)
         return true

@@ -29,7 +29,7 @@ final class SettingsStore: ObservableObject {
 
     /// Automatically scans standard macOS library paths for existing browsers on-device.
     var detectedBrowserSources: [LocalBrowserSource] {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = DinoVersion.homeDirectoryURL
         let definitions: [(id: String, name: String, path: String)] = [
             ("chrome", "Google Chrome", "Library/Application Support/Google/Chrome/Default/Bookmarks"),
             ("arc", "Arc", "Library/Application Support/Arc/User Data/Default/Bookmarks"),
@@ -148,7 +148,7 @@ final class SettingsStore: ObservableObject {
     }
 
     private var backdropDirectoryURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        DinoVersion.homeDirectoryURL
             .appendingPathComponent(".dino/backdrop", isDirectory: true)
     }
 

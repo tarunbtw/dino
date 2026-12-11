@@ -395,7 +395,7 @@ extension DinoCLIClient {
         let cwd = FileManager.default.currentDirectoryPath
 
         for p in rawPaths {
-            let expanded = (p as NSString).expandingTildeInPath
+            let expanded = DinoVersion.expandingTilde(in: p)
             let fullPath = expanded.hasPrefix("/") ? expanded : (cwd as NSString).appendingPathComponent(expanded)
             guard FileManager.default.fileExists(atPath: fullPath) else {
                 emitError("dino upload: file not found at path '\(fullPath)'")

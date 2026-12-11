@@ -279,6 +279,7 @@ final class BrowserStore: ObservableObject {
 
     /// Suppresses per-tab disk writes during multi-tab startup restore or bulk import.
     let windowId: UUID
+    let isPrivateWindow: Bool
     private let managedByCoordinator: Bool
     @Published var windowCornerRadius: CGFloat? = nil
     var isBatchUpdating: Bool = false
@@ -309,10 +310,12 @@ final class BrowserStore: ObservableObject {
         headless: Bool? = nil,
         windowId: UUID = UUID(),
         restoredWindow: StoredWindowSession? = nil,
+        isPrivate: Bool = false,
         sharedSpaces: [Space]? = nil,
         managedByCoordinator: Bool = false
     ) {
         self.windowId = windowId
+        self.isPrivateWindow = isPrivate
         self.managedByCoordinator = managedByCoordinator
         let isHeadlessMode = headless ?? DinoHeadlessManager.isHeadless
 
@@ -398,6 +401,9 @@ final class BrowserStore: ObservableObject {
             }
             pruneEmptyGroups()
             isBatchUpdating = false
+        }
+        if isPrivateWindow && tabs.isEmpty {
+            _ = newTab(url: nil, isIncognito: true, select: true)
         }
         ExtensionManager.shared.start(with: self)
 
@@ -529,10 +535,11 @@ final class BrowserStore: ObservableObject {
     ) -> Tab {
         // Prevent opening duplicate empty blank tabs (non-ghost only):
         // If requesting a blank new tab (url == nil) and a blank tab already exists, select it instead of duplicating.
+        let effectiveIncognito = isIncognito || (isPrivateWindow && !isGhost)
         if url == nil && configuration == nil && !isGhost {
-            if let active = activeTab, active.isBlank && active.isIncognito == isIncognito && !active.isGhost {
+            if let active = activeTab, active.isBlank && active.isIncognito == effectiveIncognito && !active.isGhost {
                 return active
-            } else if let existingBlank = tabs.first(where: { $0.isBlank && $0.isIncognito == isIncognito && !$0.isGhost }) {
+            } else if let existingBlank = tabs.first(where: { $0.isBlank && $0.isIncognito == effectiveIncognito && !$0.isGhost }) {
                 if select {
                     selectTab(id: existingBlank.id)
                 }
@@ -550,7 +557,7 @@ final class BrowserStore: ObservableObject {
             }
         }
 
-        let tab = Tab(initialURL: url, configuration: configuration, exactConfiguration: exactConfiguration, isIncognito: isIncognito, isGhost: isGhost, lazy: lazy)
+        let tab = Tab(initialURL: url, configuration: configuration, exactConfiguration: exactConfiguration, isIncognito: effectiveIncognito, isGhost: isGhost, lazy: lazy)
         tab.spaceId = spaceId ?? activeSpaceId
         attachTab(tab, select: select, append: true)
         return tab

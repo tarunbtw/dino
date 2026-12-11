@@ -100,11 +100,11 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
 
     var standardDownloadsDirectory: URL {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first?.resolvingSymlinksInPath()
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
+            ?? DinoVersion.homeDirectoryURL.appendingPathComponent("Downloads")
     }
 
     var fallbackDirectory: URL {
-        let fallback = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".dino/downloads")
+        let fallback = DinoVersion.homeDirectoryURL.appendingPathComponent(".dino/downloads")
         try? FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)
         return fallback
     }
@@ -129,7 +129,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
 
     var downloadsDirectory: URL {
         if let custom = ProcessInfo.processInfo.environment["DINO_DOWNLOADS_PATH"], !custom.isEmpty {
-            let u = URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
+            let u = URL(fileURLWithPath: DinoVersion.expandingTilde(in: custom))
             try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
             return u
         }
@@ -146,7 +146,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
     }
 
     var displayPath: String {
-        downloadsDirectory.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        downloadsDirectory.path.replacingOccurrences(of: DinoVersion.homeDirectoryPath, with: "~")
     }
 
     /// Explicitly maps each WKDownload to its DownloadItem so state and progress never cross-talk.

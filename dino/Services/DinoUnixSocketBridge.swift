@@ -57,7 +57,7 @@ nonisolated final class DinoUnixSocketBridge: @unchecked Sendable {
     }
 
     static func resolvePath(_ raw: String) -> String {
-        let expanded = (raw as NSString).expandingTildeInPath
+        let expanded = DinoVersion.expandingTilde(in: raw)
         if expanded.hasPrefix("/") {
             return expanded
         }
@@ -68,7 +68,7 @@ nonisolated final class DinoUnixSocketBridge: @unchecked Sendable {
     /// Checks if a socket path is within approved directories (~/.dino or temporary directories) and not a sensitive OS file.
     static func isSafeSocketPath(_ raw: String) -> Bool {
         let expanded = resolvePath(raw)
-        let dinoDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".dino").resolvingSymlinksInPath().standardizedFileURL.path
+        let dinoDir = DinoVersion.homeDirectoryURL.appendingPathComponent(".dino").resolvingSymlinksInPath().standardizedFileURL.path
         let tmpDir = URL(fileURLWithPath: NSTemporaryDirectory()).resolvingSymlinksInPath().standardizedFileURL.path
         let canonicalURL = URL(fileURLWithPath: expanded).resolvingSymlinksInPath().standardizedFileURL
         let canonical = canonicalURL.path
@@ -83,7 +83,7 @@ nonisolated final class DinoUnixSocketBridge: @unchecked Sendable {
 
     /// Checks if the parent directory of a path lives inside ~/.dino or temp directories without following the leaf symlink.
     private static func isSafeParentDirectory(_ path: String) -> Bool {
-        let dinoDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".dino").resolvingSymlinksInPath().standardizedFileURL.path
+        let dinoDir = DinoVersion.homeDirectoryURL.appendingPathComponent(".dino").resolvingSymlinksInPath().standardizedFileURL.path
         let tmpDir = URL(fileURLWithPath: NSTemporaryDirectory()).resolvingSymlinksInPath().standardizedFileURL.path
         let parentCanonical = URL(fileURLWithPath: path).deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
         return parentCanonical == dinoDir ||

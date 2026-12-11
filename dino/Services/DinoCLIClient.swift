@@ -733,6 +733,7 @@ enum DinoCLIClient {
 
             Options:
               --session                Target sessionStorage instead of localStorage
+              --raw                    Include unredacted token/secret values
               --json, -j               Output raw JSON
               --tab <id|idx>           Target specific tab by index or ID (default: active tab)
             """)

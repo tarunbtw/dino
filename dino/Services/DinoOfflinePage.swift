@@ -32,7 +32,9 @@ enum DinoOfflinePage {
     }
 
     private static let treeImageBase64: String? = {
-        guard let url = Bundle.main.url(forResource: "OfflineTree", withExtension: "png"),
+        let bundle = DinoVersion.resolvedBundle ?? Bundle.main
+        guard let url = bundle.url(forResource: "OfflineTree", withExtension: "png")
+            ?? Bundle.main.url(forResource: "OfflineTree", withExtension: "png"),
               let data = try? Data(contentsOf: url) else {
             return nil
         }

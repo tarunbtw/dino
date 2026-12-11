@@ -23,22 +23,26 @@ extension DinoCLIClient {
         port: UInt16? = nil,
         allowAutoSpawn: Bool = false
     ) throws -> HTTPResponse {
+        let isStrictWorker = (port == 0 && socketPath == nil)
         // Respect explicit --port when --socket was omitted instead of silently routing to default GUI socket
-        if socketPath != nil || port == nil {
+        if !isStrictWorker && (socketPath != nil || port == nil) {
             let sock = socketPath ?? DinoUnixSocketBridge.defaultSocketPath
             if let resp = sendUnixSocketRequest(method: method, path: path, body: body, socketPath: sock, timeoutSeconds: timeoutSeconds) {
                 return resp
             }
         }
 
-        let p = port ?? DinoAgentServer.defaultPort
-        if let resp = sendHTTPRequest(method: method, path: path, body: body, port: p, timeoutSeconds: timeoutSeconds) {
-            return resp
+        if !isStrictWorker {
+            let p = port ?? DinoAgentServer.defaultPort
+            if let resp = sendHTTPRequest(method: method, path: path, body: body, port: p, timeoutSeconds: timeoutSeconds) {
+                return resp
+            }
         }
 
-        // Only creation/navigation commands auto-spawn a temporary worker when Dino is not running
-        if allowAutoSpawn && socketPath == nil && port == nil &&
-            DinoCLIManager.getRunningWorkers().isEmpty && DinoCLIManager.getRunningGUIPID() == nil {
+        // Auto-spawn a temporary worker when allowed and no target worker is active (or when --worker forced)
+        let shouldAutoSpawn = allowAutoSpawn && (isStrictWorker || (socketPath == nil && port == nil &&
+            DinoCLIManager.getRunningWorkers().isEmpty && DinoCLIManager.getRunningGUIPID() == nil))
+        if shouldAutoSpawn {
             if let desc = DinoCLIManager.spawnWorker(profile: "agent", noReap: false) {
                 if let resp = sendUnixSocketRequest(method: method, path: path, body: body, socketPath: desc.socketPath, timeoutSeconds: timeoutSeconds) {
                     return resp
@@ -49,7 +53,11 @@ extension DinoCLIClient {
             }
         }
 
-        emitError("dino: Dino is not running. Start it with 'dino start' or launch the Dino app.")
+        if isStrictWorker {
+            emitError("dino: No headless worker is running. Start one with 'dino start'.")
+        } else {
+            emitError("dino: Dino is not running. Start it with 'dino start' or launch the Dino app.")
+        }
         throw CLIExitError(code: 1)
     }
 

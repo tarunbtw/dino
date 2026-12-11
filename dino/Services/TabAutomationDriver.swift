@@ -398,7 +398,7 @@ final class TabAutomationDriver {
             }
             var validatedURLs: [URL] = []
             for path in paths {
-                let expanded = (path as NSString).expandingTildeInPath
+                let expanded = DinoVersion.expandingTilde(in: path)
                 if DinoAgentServer.isSensitivePath(expanded) {
                     return DinoActionResult(success: false, message: "Access to sensitive file or directory is blocked by Dino security policy: \(path)", elementId: action.target, code: "ACCESS_DENIED", lastDialog: tab.lastDialog, hasPendingDialog: tab.pendingDialog != nil)
                 }

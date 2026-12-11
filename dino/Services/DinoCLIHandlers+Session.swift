@@ -194,7 +194,7 @@ extension DinoCLIClient {
             tabQuery = "?tabId=\(tid)"
         }
 
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = DinoVersion.homeDirectoryPath
         let sessionsDir = "\(home)/.dino/sessions"
         try? FileManager.default.createDirectory(atPath: sessionsDir, withIntermediateDirectories: true, attributes: [
             .posixPermissions: 0o700
@@ -205,7 +205,7 @@ extension DinoCLIClient {
                 return "\(sessionsDir)/default.json"
             }
             if t.contains("/") || t.hasSuffix(".json") {
-                return (t as NSString).expandingTildeInPath
+                return DinoVersion.expandingTilde(in: t)
             }
             return "\(sessionsDir)/\(t).json"
         }

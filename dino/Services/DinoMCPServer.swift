@@ -61,7 +61,7 @@ nonisolated final class DinoMCPServer {
 
     /// Automatically registers Dino MCP server in Claude Desktop, Cursor, and/or Windsurf configuration files.
     static func install(target: String? = nil) {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = DinoVersion.homeDirectoryURL
         let claudeConfigURL = home.appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json")
         let cursorConfigURL = home.appendingPathComponent(".cursor/mcp.json")
         let windsurfConfigURL = home.appendingPathComponent(".codeium/windsurf/mcp_config.json")

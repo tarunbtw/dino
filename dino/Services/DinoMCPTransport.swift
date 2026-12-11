@@ -20,7 +20,7 @@ nonisolated extension DinoMCPServer {
         if let envToken = ProcessInfo.processInfo.environment["DINO_TOKEN"], !envToken.isEmpty {
             return envToken.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = DinoVersion.homeDirectoryURL
         let tokenFile = home.appendingPathComponent(".dino/agent-token")
         if let token = try? String(contentsOf: tokenFile, encoding: .utf8) {
             let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)

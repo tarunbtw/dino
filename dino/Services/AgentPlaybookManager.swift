@@ -22,7 +22,7 @@ final class AgentPlaybookManager: ObservableObject {
     private let playbooksDir: URL
 
     private init() {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = DinoVersion.homeDirectoryURL
         self.playbooksDir = home.appendingPathComponent(".dino/playbooks", isDirectory: true)
         try? FileManager.default.createDirectory(at: playbooksDir, withIntermediateDirectories: true)
         refreshSavedList()

@@ -8,7 +8,7 @@ import AppKit
 
 extension DinoCLIManager {
     nonisolated static var dinoDirectory: String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = DinoVersion.homeDirectoryPath
         return "\(home)/.dino"
     }
 
@@ -32,7 +32,7 @@ extension DinoCLIManager {
         return "\(dinoDirectory)/dino.log"
     }
 
-    /// Resolves the canonical .app bundle URL regardless of symlink execution paths.
+    /// Resolves the canonical .app bundle URL regardless of symlink or nested DinoWorker helper paths.
     nonisolated static var appBundleURL: URL {
         if let bundle = DinoVersion.resolvedBundle, bundle.bundleURL.pathExtension == "app" {
             return bundle.bundleURL
@@ -42,6 +42,19 @@ extension DinoCLIManager {
             return fallback
         }
         return Bundle.main.bundleURL
+    }
+
+    /// Prefers the LSUIElement DinoWorker helper bundle so headless workers never show a Dock icon.
+    nonisolated static var workerExecutableURL: URL {
+        let helperExec = appBundleURL.appendingPathComponent("Contents/Helpers/DinoWorker.app/Contents/MacOS/DinoWorker")
+        if FileManager.default.isExecutableFile(atPath: helperExec.path) {
+            return helperExec
+        }
+        let bundleExec = appBundleURL.appendingPathComponent("Contents/MacOS/Dino")
+        if FileManager.default.fileExists(atPath: bundleExec.path) {
+            return bundleExec
+        }
+        return Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
     }
 
     nonisolated static func ensureDinoDirectory() {
@@ -239,12 +252,15 @@ extension DinoCLIManager {
             )
         }
 
-        if preferWorker, let lastWorker = workers.last {
-            return TargetEndpoint(
-                socketPath: lastWorker.socketPath,
-                port: lastWorker.port,
-                targetType: "worker"
-            )
+        if preferWorker {
+            if let lastWorker = workers.last {
+                return TargetEndpoint(
+                    socketPath: lastWorker.socketPath,
+                    port: lastWorker.port,
+                    targetType: "worker"
+                )
+            }
+            return TargetEndpoint(socketPath: nil, port: 0, targetType: "worker")
         }
 
         // Default heuristic: If an isolated headless worker is active, route automation commands to worker!
@@ -285,12 +301,8 @@ extension DinoCLIManager {
     ) -> DinoWorkerDescriptor? {
         ensureDinoDirectory()
         let selectedProfile = profile ?? "agent"
-        let bundleExec = appBundleURL.appendingPathComponent("Contents/MacOS/Dino")
-        let execURL = FileManager.default.fileExists(atPath: bundleExec.path)
-            ? bundleExec
-            : (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
         let proc = Process()
-        proc.executableURL = execURL
+        proc.executableURL = workerExecutableURL
 
         var childArgs = ["headless", "--daemon-child", "--profile", selectedProfile]
         if let p = port {
@@ -618,12 +630,9 @@ extension DinoCLIManager {
         guard let url = URL(string: "http://127.0.0.1:\(port)/status") else { return nil }
         var request = URLRequest(url: url)
         request.timeoutInterval = 0.6
-        let token = ProcessInfo.processInfo.environment["DINO_TOKEN"]
-            ?? ProcessInfo.processInfo.environment["DINO_TOKEN"]
-            ?? (try? String(contentsOf: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".dino/agent-token"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
-            ?? (try? String(contentsOf: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".dino/agent-token"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let t = token, !t.isEmpty {
-            request.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
+        let token = DinoAgentServer.loadOrCreateAgentToken()
+        if !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 
         let semaphore = DispatchSemaphore(value: 0)

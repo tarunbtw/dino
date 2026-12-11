@@ -26,6 +26,7 @@ final class AppWindowCoordinator: ObservableObject {
     private var windowIdByObject: [ObjectIdentifier: UUID] = [:]
 
     private var pendingRestoredWindows: [UUID: StoredWindowSession] = [:]
+    private var pendingPrivateWindows: Set<UUID> = []
     private var sharedSpaces: [Space] = Space.defaultSpaces
     private var extraLaunchWindowIDs: [UUID] = []
     private var hasBootstrappedSession: Bool = false
@@ -76,8 +77,11 @@ final class AppWindowCoordinator: ObservableObject {
 
     /// Opens a brand-new GUI browser window via SwiftUI `openWindow`.
     @discardableResult
-    func requestNewWindow() -> UUID {
+    func requestNewWindow(isPrivate: Bool = false) -> UUID {
         let id = createWindowID()
+        if isPrivate {
+            pendingPrivateWindows.insert(id)
+        }
         if let onOpenWindowRequested {
             onOpenWindowRequested(id)
         }
@@ -135,10 +139,12 @@ final class AppWindowCoordinator: ObservableObject {
         }
 
         let restored = pendingRestoredWindows.removeValue(forKey: windowId)
+        let isPrivate = pendingPrivateWindows.remove(windowId) != nil
         let spacesSnapshot = activeStore?.spaces ?? sharedSpaces
         let created = BrowserStore(
             windowId: windowId,
             restoredWindow: restored,
+            isPrivate: isPrivate,
             sharedSpaces: spacesSnapshot,
             managedByCoordinator: true
         )
@@ -227,7 +233,7 @@ final class AppWindowCoordinator: ObservableObject {
         var primarySpaces: [Space] = sharedSpaces
 
         for id in orderedIds {
-            guard let store = stores[id], !store.isBatchUpdating else { continue }
+            guard let store = stores[id], !store.isBatchUpdating, !store.isPrivateWindow else { continue }
             let persistentTabs = store.tabs.filter { !$0.isGhost && !$0.isIncognito }
             let records: [StoredTabRecord] = persistentTabs.compactMap { tab in
                 guard let url = tab.url, url.scheme == "http" || url.scheme == "https" else { return nil }

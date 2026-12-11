@@ -713,5 +713,15 @@ final class CoreUnitTests: XCTestCase {
         XCTAssertFalse(DinoUnixSocketBridge.isSafeSocketPath("~/.dino/agent-token"))
         XCTAssertFalse(DinoUnixSocketBridge.isSafeSocketPath("~/.dino/sessions/default.json"))
         XCTAssertFalse(DinoUnixSocketBridge.isSafeSocketPath("/etc/passwd"))
+
+        // 6. HOME env override & strict --worker routing
+        let origHome = getenv("HOME").map { String(cString: $0) }
+        setenv("HOME", "/tmp/dino-home-test", 1)
+        XCTAssertEqual(DinoVersion.homeDirectoryPath, "/tmp/dino-home-test")
+        XCTAssertEqual(DinoVersion.expandingTilde(in: "~/.dino/dino.sock"), "/tmp/dino-home-test/.dino/dino.sock")
+        if let origHome { setenv("HOME", origHome, 1) } else { unsetenv("HOME") }
+
+        let workerEndpoint = DinoCLIManager.resolveTargetEndpoint(preferWorker: true)
+        XCTAssertEqual(workerEndpoint.targetType, "worker")
     }
 }

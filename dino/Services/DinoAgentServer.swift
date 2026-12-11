@@ -109,7 +109,7 @@ final class DinoAgentServer: ObservableObject {
 
     /// Checks if a file path points to sensitive OS or user credentials (SSH keys, Dino tokens, Keychains, system passwd, cloud secrets).
     nonisolated static func isSensitivePath(_ path: String) -> Bool {
-        let expanded = (path as NSString).expandingTildeInPath
+        let expanded = DinoVersion.expandingTilde(in: path)
         let rawLower = expanded.lowercased()
         let canonicalURL = URL(fileURLWithPath: expanded).resolvingSymlinksInPath().standardized
         let canonicalLower = canonicalURL.path.lowercased()
@@ -272,7 +272,7 @@ final class DinoAgentServer: ObservableObject {
             return envToken.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let fileManager = FileManager.default
-        let homeDir = fileManager.homeDirectoryForCurrentUser
+        let homeDir = DinoVersion.homeDirectoryURL
         let dinoDir = homeDir.appendingPathComponent(".dino", isDirectory: true)
         let tokenFile = dinoDir.appendingPathComponent("agent-token")
 

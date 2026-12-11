@@ -97,6 +97,7 @@
 				8DA21327307A734C0088406C /* Frameworks */,
 				8DA21328307A734C0088406C /* Resources */,
 				8DA21399307A734C0088406C /* Copy Web Resources */,
+				8DA2139A307A734C0088406C /* Embed Headless Helper */,
 			);
 			buildRules = (
 			);
@@ -228,6 +229,18 @@
 				"if [ -d \"${SRCROOT}/dino/Resources/Fonts\" ]; then cp -R \"${SRCROOT}/dino/Resources/Fonts/\"* \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/Fonts/\"; fi",
 				"",
 			);
+		};
+		8DA2139A307A734C0088406C /* Embed Headless Helper */ = {
+			isa = PBXShellScriptBuildPhase;
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
+			);
+			name = "Embed Headless Helper";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/DinoWorker.app/Contents/Info.plist",
+			);
+			shellPath = /bin/sh;
+			shellScript = "HELPER_APP=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/DinoWorker.app\"\nrm -rf \"${HELPER_APP}\"\nmkdir -p \"${HELPER_APP}/Contents/MacOS\"\ncp -c \"${TARGET_BUILD_DIR}/${EXECUTABLE_PATH}\" \"${HELPER_APP}/Contents/MacOS/DinoWorker\" 2>/dev/null || cp \"${TARGET_BUILD_DIR}/${EXECUTABLE_PATH}\" \"${HELPER_APP}/Contents/MacOS/DinoWorker\"\nchmod 755 \"${HELPER_APP}/Contents/MacOS/DinoWorker\"\ncat > \"${HELPER_APP}/Contents/Info.plist\" <<EOF\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>CFBundleDevelopmentRegion</key>\n\t<string>en</string>\n\t<key>CFBundleDisplayName</key>\n\t<string>Dino Worker</string>\n\t<key>CFBundleExecutable</key>\n\t<string>DinoWorker</string>\n\t<key>CFBundleIdentifier</key>\n\t<string>tarun.dino.worker</string>\n\t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n\t<key>CFBundleName</key>\n\t<string>Dino Worker</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>${MARKETING_VERSION}</string>\n\t<key>CFBundleVersion</key>\n\t<string>${CURRENT_PROJECT_VERSION}</string>\n\t<key>LSUIElement</key>\n\t<true/>\n</dict>\n</plist>\nEOF\ncodesign --force --sign - --entitlements \"${SRCROOT}/dino/dino.entitlements\" \"${HELPER_APP}\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

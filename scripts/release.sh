@@ -266,7 +266,10 @@ cp "$STAGING_DIR/Dino.app/Contents/MacOS/Dino" "$STAGING_DIR/Dino.app/Contents/M
 # Strip quarantine and AppleDouble metadata
 xattr -cr "$STAGING_DIR/Dino.app" 2>/dev/null || true
 
-# Codesign bundle with entitlements and verify code signature integrity
+# Codesign nested worker helper then bundle with entitlements and verify code signature integrity
+if [ -d "$STAGING_DIR/Dino.app/Contents/Helpers/DinoWorker.app" ]; then
+  codesign --force --sign - --entitlements dino/dino.entitlements "$STAGING_DIR/Dino.app/Contents/Helpers/DinoWorker.app"
+fi
 codesign --force --deep --sign - --entitlements dino/dino.entitlements "$STAGING_DIR/Dino.app"
 codesign --verify --deep --strict "$STAGING_DIR/Dino.app"
 echo "==> Code signature verified successfully."

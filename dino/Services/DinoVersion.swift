@@ -28,16 +28,49 @@ public nonisolated enum DinoVersion {
         return Int(build) ?? 1
     }
 
-    /// Resolves the bundle even when the CLI is executed via symlink (e.g. /opt/homebrew/bin/dino -> /Applications/Dino.app/Contents/MacOS/dino).
+    /// Returns the active home directory URL, honoring `$HOME` overrides for isolated CLI/agent runs.
+    public static var homeDirectoryURL: URL {
+        if let envHome = ProcessInfo.processInfo.environment["HOME"], !envHome.isEmpty {
+            return URL(fileURLWithPath: (envHome as NSString).standardizingPath, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+    }
+
+    public static var homeDirectoryPath: String {
+        homeDirectoryURL.path
+    }
+
+    /// Expands a leading `~` or `~/` using `homeDirectoryPath` so `$HOME` overrides work consistently.
+    public static func expandingTilde(in raw: String) -> String {
+        if raw == "~" { return homeDirectoryPath }
+        if raw.hasPrefix("~/") {
+            return (homeDirectoryPath as NSString).appendingPathComponent(String(raw.dropFirst(2)))
+        }
+        return (raw as NSString).expandingTildeInPath
+    }
+
+    /// Resolves the canonical enclosing Dino.app bundle even when invoked via symlink or nested DinoWorker helper.
     public static var resolvedBundle: Bundle? {
+        func unwrapWorkerBundle(_ url: URL) -> URL {
+            if url.lastPathComponent == "DinoWorker.app" {
+                return url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            }
+            return url
+        }
+
         if let dict = Bundle.main.infoDictionary, dict["CFBundleShortVersionString"] != nil {
+            let mainURL = unwrapWorkerBundle(Bundle.main.bundleURL)
+            if mainURL != Bundle.main.bundleURL, let parent = Bundle(url: mainURL) {
+                return parent
+            }
             return Bundle.main
         }
         // Try resolving real executable path and its enclosing .app bundle
         guard !CommandLine.arguments.isEmpty else { return Bundle.main }
         let execURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
         // Dino.app/Contents/MacOS/dino -> 3 levels up is Dino.app
-        let appBundleURL = execURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let rawBundleURL = execURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let appBundleURL = unwrapWorkerBundle(rawBundleURL)
         if FileManager.default.fileExists(atPath: appBundleURL.appendingPathComponent("Contents/Info.plist").path) {
             return Bundle(url: appBundleURL)
         }

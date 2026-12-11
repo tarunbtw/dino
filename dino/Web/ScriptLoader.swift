@@ -48,8 +48,12 @@ nonisolated enum ScriptLoader {
             return cached
         }
 
-        // 1. Primary: Locate via standard Bundle.main resource search
-        if let url = Bundle.main.url(forResource: name, withExtension: "js", subdirectory: "Scripts")
+        // 1. Primary: Locate via resolved Dino app bundle (works inside main app or nested DinoWorker helper)
+        let resolvedBundle = DinoVersion.resolvedBundle ?? Bundle.main
+        if let url = resolvedBundle.url(forResource: name, withExtension: "js", subdirectory: "Scripts")
+            ?? resolvedBundle.url(forResource: name, withExtension: "js")
+            ?? resolvedBundle.url(forResource: name, withExtension: "js", subdirectory: "Resources/Scripts")
+            ?? Bundle.main.url(forResource: name, withExtension: "js", subdirectory: "Scripts")
             ?? Bundle.main.url(forResource: name, withExtension: "js")
             ?? Bundle.main.url(forResource: name, withExtension: "js", subdirectory: "Resources/Scripts"),
            let content = try? String(contentsOf: url, encoding: .utf8), !content.isEmpty {
@@ -61,7 +65,11 @@ nonisolated enum ScriptLoader {
         let fileManager = FileManager.default
         var searchRoots: [URL] = []
 
-        if let res = Bundle.main.resourceURL {
+        if let res = resolvedBundle.resourceURL {
+            searchRoots.append(res)
+        }
+        searchRoots.append(resolvedBundle.bundleURL.appendingPathComponent("Contents/Resources"))
+        if let res = Bundle.main.resourceURL, res != resolvedBundle.resourceURL {
             searchRoots.append(res)
         }
         searchRoots.append(Bundle.main.bundleURL.appendingPathComponent("Contents/Resources"))

@@ -240,9 +240,9 @@ extension DinoCLIClient {
 
         let destinationPath: String
         if let custom = outTarget, !custom.isEmpty {
-            destinationPath = (custom as NSString).expandingTildeInPath
+            destinationPath = DinoVersion.expandingTilde(in: custom)
         } else {
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            let home = DinoVersion.homeDirectoryPath
             let shotDir = "\(home)/.dino/screenshots"
             try? FileManager.default.createDirectory(atPath: shotDir, withIntermediateDirectories: true, attributes: [
                 .posixPermissions: 0o700
@@ -302,9 +302,9 @@ extension DinoCLIClient {
 
         let destinationPath: String
         if let custom = outTarget, !custom.isEmpty {
-            destinationPath = (custom as NSString).expandingTildeInPath
+            destinationPath = DinoVersion.expandingTilde(in: custom)
         } else {
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            let home = DinoVersion.homeDirectoryPath
             let pdfDir = "\(home)/.dino/pdfs"
             try? FileManager.default.createDirectory(atPath: pdfDir, withIntermediateDirectories: true, attributes: [
                 .posixPermissions: 0o700
