@@ -190,9 +190,45 @@ final class SettingsStore: ObservableObject {
     @AppStorage("dino.searchSuggestions", store: SettingsStore.backingDefaults) var searchSuggestions: Bool = false {
         didSet { objectWillChange.send() }
     }
+    @AppStorage("dino.monoWindowControls", store: SettingsStore.backingDefaults) var useMonoWindowControls: Bool = true {
+        didSet { objectWillChange.send() }
+    }
+    @AppStorage("dino.grayInactiveWindows", store: SettingsStore.backingDefaults) var grayOutInactiveWindows: Bool = true {
+        didSet { objectWillChange.send() }
+    }
 
     // MARK: - Tab Layout & Sidebar Preferences
+    enum SidebarLayoutMode: String, CaseIterable, Identifiable {
+        case expanded
+        case collapsed
+        case compact
+        var id: String { rawValue }
+    }
+
+    @AppStorage("dino.sidebarLayoutMode", store: SettingsStore.backingDefaults) var sidebarLayoutModeRaw: String = "expanded" {
+        didSet {
+            let collapsed = (sidebarLayoutMode != .expanded)
+            if isSidebarCollapsed != collapsed {
+                isSidebarCollapsed = collapsed
+            }
+            objectWillChange.send()
+        }
+    }
+
+    var sidebarLayoutMode: SidebarLayoutMode {
+        get { SidebarLayoutMode(rawValue: sidebarLayoutModeRaw) ?? (isSidebarCollapsed ? .collapsed : .expanded) }
+        set { sidebarLayoutModeRaw = newValue.rawValue }
+    }
+
     @AppStorage("dino.isSidebarCollapsed", store: SettingsStore.backingDefaults) var isSidebarCollapsed: Bool = false {
+        didSet { objectWillChange.send() }
+    }
+
+    @AppStorage("dino.sidebarOnRight", store: SettingsStore.backingDefaults) var sidebarOnRight: Bool = false {
+        didSet { objectWillChange.send() }
+    }
+
+    @AppStorage("dino.showNewTabTop", store: SettingsStore.backingDefaults) var showNewTabAtTop: Bool = true {
         didSet { objectWillChange.send() }
     }
 
@@ -201,8 +237,24 @@ final class SettingsStore: ObservableObject {
     }
 
     func toggleSidebarCollapsed() {
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
-            isSidebarCollapsed.toggle()
+        withAnimation(Theme.Motion.compactSpring) {
+            sidebarLayoutMode = (sidebarLayoutMode == .expanded) ? .collapsed : .expanded
+        }
+    }
+
+    func toggleCompactMode() {
+        withAnimation(Theme.Motion.compactSpring) {
+            sidebarLayoutMode = (sidebarLayoutMode == .compact) ? .expanded : .compact
+        }
+    }
+
+    func cycleSidebarMode() {
+        withAnimation(Theme.Motion.compactSpring) {
+            switch sidebarLayoutMode {
+            case .expanded: sidebarLayoutMode = .collapsed
+            case .collapsed: sidebarLayoutMode = .compact
+            case .compact: sidebarLayoutMode = .expanded
+            }
         }
     }
 
@@ -239,11 +291,15 @@ final class SettingsStore: ObservableObject {
     }
 
     var currentAppearance: NSAppearance? {
-        NSAppearance(named: .darkAqua)
+        switch theme {
+        case "light": return NSAppearance(named: .aqua)
+        case "system": return nil
+        default: return NSAppearance(named: .darkAqua)
+        }
     }
 
     func applyTheme() {
-        let appAppearance = NSAppearance(named: .darkAqua)
+        let appAppearance = currentAppearance
         NSApp.appearance = appAppearance
         for window in NSApp.windows {
             window.appearance = appAppearance
@@ -253,7 +309,11 @@ final class SettingsStore: ObservableObject {
 
     // MARK: - Color & Theme Resolvers
     var colorScheme: ColorScheme? {
-        .dark
+        switch theme {
+        case "light": return .light
+        case "system": return nil
+        default: return .dark
+        }
     }
 
     var accentColor: Color {

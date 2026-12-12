@@ -2,118 +2,174 @@
 //  NewSpaceSheetView.swift
 //  dino
 //
-//  Created by tarun on 11/10/26.
+//  Zen-styled workspace creation dialog with SF symbol picker, gradient tint preview, and cookie isolation choice.
 //
 
 import SwiftUI
 
-/// Firn-inspired modal card for creating a new contextual space.
 struct NewSpaceSheetView: View {
     @ObservedObject var store: BrowserStore
     @Binding var isPresented: Bool
 
     @State private var name: String = ""
+    @State private var selectedIcon: String = "sparkles"
     @State private var selectedColorHex: String = Theme.spaceColors[0].hex
+    @State private var selectedSecondaryHex: String? = nil
     @State private var sharesSignIns: Bool = false
     @FocusState private var isNameFocused: Bool
+
+    private static let iconOptions: [String] = [
+        "sparkles", "folder.fill", "globe", "briefcase.fill",
+        "terminal.fill", "book.fill", "gamecontroller.fill", "bolt.fill"
+    ]
 
     private var activeSpace: Space {
         store.activeSpace
     }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        let accent = Theme.spaceColor(selectedColorHex)
+
         ZStack {
-            // Dimmed page backdrop
-            Theme.commandDim
+            Color.black.opacity(0.32)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture {
                     isPresented = false
                 }
-                .transition(.opacity)
 
-            // Centered Modal Card
-            let shape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
-            VStack(alignment: .leading, spacing: Theme.sectionSpacing) {
+            VStack(alignment: .leading, spacing: 18) {
                 // Header
                 HStack(spacing: 10) {
-                    BlobatarAvatar(
-                        seed: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "New Space" : name,
-                        colorHex: selectedColorHex,
-                        size: 30
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(accent.opacity(0.20))
+                            .frame(width: 32, height: 32)
+                        Image(systemName: selectedIcon)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("New Workspace")
+                            .font(Theme.font(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                        Text("Isolated tabs, gradient backdrop & cookies")
+                            .font(Theme.font(size: 11.5))
+                            .foregroundStyle(Theme.muted)
+                    }
+
+                    Spacer()
+                }
+
+                // Name Input
+                TextField("Workspace name (e.g. Research, Work)", text: $name)
+                    .textFieldStyle(.plain)
+                    .font(Theme.font(size: 14, weight: .medium))
+                    .foregroundStyle(Theme.ink)
+                    .focused($isNameFocused)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(Theme.chromeFill)
                     )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(accent.opacity(0.5), lineWidth: 1)
+                    )
+                    .onSubmit { finish() }
 
-                    Text("New space")
-                        .font(Theme.panelTitleFont)
-                        .foregroundStyle(Theme.ink)
-                }
-
-                // Name Section
+                // Icon Picker
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Name")
-                        .font(Theme.labelFont)
+                    Text("Icon")
+                        .font(Theme.font(size: 11.5, weight: .semibold))
                         .foregroundStyle(Theme.muted)
 
-                    TextField("New Space", text: $name)
-                        .textFieldStyle(.plain)
-                        .font(Theme.tabFont)
-                        .foregroundStyle(Theme.ink)
-                        .focused($isNameFocused)
-                        .onSubmit(finish)
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                        .background(
-                            RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous)
-                                .fill(Theme.surfaceHover)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous)
-                                .strokeBorder(isNameFocused ? Theme.accent.opacity(0.65) : Theme.border, lineWidth: isNameFocused ? 1.5 : 1)
-                        )
+                    HStack(spacing: 6) {
+                        ForEach(Self.iconOptions, id: \.self) { symbol in
+                            let isSelected = selectedIcon == symbol
+                            Button {
+                                withAnimation(Theme.Motion.hover) {
+                                    selectedIcon = symbol
+                                }
+                            } label: {
+                                Image(systemName: symbol)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(isSelected ? accent : Theme.muted)
+                                    .frame(width: 34, height: 30)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(isSelected ? accent.opacity(0.18) : Theme.chromeFill)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .strokeBorder(isSelected ? accent.opacity(0.75) : Theme.border, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(ZenPressableButtonStyle())
+                        }
+                    }
                 }
 
-                // Color Section
+                // Atmosphere Accent Swatches
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Color")
-                        .font(Theme.labelFont)
-                        .foregroundStyle(Theme.muted)
+                    HStack {
+                        Text("Theme Color")
+                            .font(Theme.font(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Theme.muted)
+                        Spacer()
+                        Button(selectedSecondaryHex == nil ? "+ Dual-Tone Glow" : "Dual-Tone On") {
+                            withAnimation(Theme.Motion.hover) {
+                                if selectedSecondaryHex == nil {
+                                    selectedSecondaryHex = complementaryHex(for: selectedColorHex)
+                                } else {
+                                    selectedSecondaryHex = nil
+                                }
+                            }
+                        }
+                        .font(Theme.font(size: 11, weight: .medium))
+                        .foregroundStyle(selectedSecondaryHex == nil ? Theme.muted : accent)
+                        .buttonStyle(ZenPressableButtonStyle())
+                    }
 
-                    HStack(spacing: 8) {
+                    HStack(spacing: 9) {
                         ForEach(Theme.spaceColors, id: \.name) { item in
                             let isSelected = selectedColorHex.caseInsensitiveCompare(item.hex) == .orderedSame
-                            Button(action: {
-                                selectedColorHex = item.hex
-                            }) {
-                                ZStack {
-                                    Circle()
-                                        .fill(Theme.spaceColor(item.hex))
-                                        .frame(width: 20, height: 20)
-
-                                    if isSelected {
-                                        Circle()
-                                            .strokeBorder(Theme.spaceColor(item.hex), lineWidth: 2)
-                                            .frame(width: 28, height: 28)
+                            Button {
+                                withAnimation(Theme.Motion.hover) {
+                                    selectedColorHex = item.hex
+                                    if selectedSecondaryHex != nil {
+                                        selectedSecondaryHex = complementaryHex(for: item.hex)
                                     }
                                 }
-                                .frame(width: 28, height: 28)
-                                .contentShape(Circle())
+                            } label: {
+                                Circle()
+                                    .fill(Theme.spaceColor(item.hex))
+                                    .frame(width: 22, height: 22)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(Color.white.opacity(isSelected ? 0.92 : 0), lineWidth: 2)
+                                    )
+                                    .scaleEffect(isSelected ? 1.12 : 1.0)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(ZenPressableButtonStyle())
                             .help(item.name.capitalized)
                         }
                     }
                 }
 
-                // Sign-ins Section
+                // Container / Sign-Ins Isolation
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Sign-ins")
-                        .font(Theme.labelFont)
+                    Text("Sign-Ins & Cookies")
+                        .font(Theme.font(size: 11.5, weight: .semibold))
                         .foregroundStyle(Theme.muted)
 
                     choiceRow(
                         isSelected: !sharesSignIns,
-                        title: "Keep separate",
-                        caption: "Isolated logins and cookies"
+                        title: "Separate session container",
+                        caption: "Clean cookies & accounts isolated to this workspace"
                     ) {
                         sharesSignIns = false
                     }
@@ -121,63 +177,61 @@ struct NewSpaceSheetView: View {
                     choiceRow(
                         isSelected: sharesSignIns,
                         title: "Share with “\(activeSpace.name)”",
-                        caption: "Reuse logins and cookies"
+                        caption: "Reuse active logins and session storage"
                     ) {
                         sharesSignIns = true
                     }
                 }
 
-                // Buttons
+                // Actions
                 HStack(spacing: 8) {
                     Spacer()
 
                     Button("Cancel") {
                         isPresented = false
                     }
-                    .font(.system(size: 13, weight: .medium))
+                    .font(Theme.font(size: 12.5, weight: .medium))
                     .foregroundStyle(Theme.ink)
                     .padding(.horizontal, 14)
-                    .frame(height: 28)
+                    .frame(height: 30)
                     .background(
-                        RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous)
-                            .fill(Theme.hover)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Theme.chromeFill)
                     )
-                    .buttonStyle(.plain)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Theme.border, lineWidth: 1)
+                    )
+                    .buttonStyle(ZenPressableButtonStyle())
 
-                    Button("Create Space") {
+                    Button("Create Workspace") {
                         finish()
                     }
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Theme.page)
+                    .font(Theme.font(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white)
                     .padding(.horizontal, 14)
-                    .frame(height: 28)
+                    .frame(height: 30)
                     .background(
-                        RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous)
-                            .fill(Theme.ink)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(accent)
                     )
-                    .buttonStyle(.plain)
+                    .buttonStyle(ZenPressableButtonStyle())
                     .keyboardShortcut(.defaultAction)
                 }
-                .padding(.top, 4)
             }
-            .padding(24)
-            .frame(width: 380)
-            .background(
-                shape
-                    .fill(Theme.page)
-            )
-            .overlay(
-                shape
-                    .strokeBorder(Theme.spaceColor(selectedColorHex).opacity(0.35), lineWidth: 1)
-            )
+            .padding(22)
+            .frame(width: 392)
+            .background {
+                CommandBarGlass(shape: shape, color: accent)
+            }
             .clipShape(shape)
-            .shadow(color: Theme.shadowPeek, radius: 24, y: 8)
-            .shadow(color: Theme.shadowPeek.opacity(0.5), radius: 3, y: 1)
+            .shadow(color: Theme.shadowPeek, radius: 26, y: 10)
             .transition(.opacity.combined(with: .scale(scale: 0.97)))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             selectedColorHex = nextAvailableColor()
+            selectedSecondaryHex = complementaryHex(for: selectedColorHex)
             isNameFocused = true
         }
         .onExitCommand {
@@ -189,10 +243,10 @@ struct NewSpaceSheetView: View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Circle()
-                    .strokeBorder(isSelected ? Theme.ink : Theme.faint, lineWidth: 1.5)
+                    .strokeBorder(isSelected ? Theme.spaceColor(selectedColorHex) : Theme.faint, lineWidth: 1.5)
                     .overlay(
                         Circle()
-                            .fill(isSelected ? Theme.ink : .clear)
+                            .fill(isSelected ? Theme.spaceColor(selectedColorHex) : .clear)
                             .padding(3.5)
                     )
                     .frame(width: 14, height: 14)
@@ -200,33 +254,38 @@ struct NewSpaceSheetView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(Theme.tabFont)
+                        .font(Theme.font(size: 12.5, weight: .medium))
                         .foregroundStyle(Theme.ink)
                     Text(caption)
-                        .font(Theme.hintFont)
+                        .font(Theme.font(size: 11))
                         .foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .padding(.horizontal, 9)
             .background(
-                RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous)
-                    .fill(isSelected ? Theme.hover.opacity(0.6) : Color.clear)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? Theme.chromeHover : Theme.chromeFill.opacity(0.45))
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ZenPressableButtonStyle())
     }
 
     private func finish() {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = clean.isEmpty ? "New Space" : clean
+        let stops: [String]? = selectedSecondaryHex.map { [selectedColorHex, $0] }
         store.createSpace(
             name: finalName,
+            icon: selectedIcon,
             colorHex: selectedColorHex,
-            sharesWithId: sharesSignIns ? activeSpace.id : nil
+            sharesWithId: sharesSignIns ? activeSpace.id : nil,
+            gradientColors: stops,
+            gradientOpacity: 0.36,
+            grainIntensity: 0.06
         )
         isPresented = false
     }
@@ -240,5 +299,12 @@ struct NewSpaceSheetView: View {
         }
         return Theme.spaceColors[0].hex
     }
-}
 
+    private func complementaryHex(for hex: String) -> String {
+        let palette = Theme.spaceColors.map(\.hex)
+        guard let idx = palette.firstIndex(where: { $0.caseInsensitiveCompare(hex) == .orderedSame }) else {
+            return palette.last ?? hex
+        }
+        return palette[(idx + 2) % palette.count]
+    }
+}

@@ -107,6 +107,17 @@ extension BrowserStore {
         splitPairs[idx].ratio = min(0.8, max(0.2, ratio.isFinite ? ratio : 0.5))
     }
 
+    /// Toggles between side-by-side horizontal and stacked vertical split panes.
+    func toggleSplitOrientation(splitPairId: UUID? = nil) {
+        let targetId = splitPairId ?? activeSplitPair?.id
+        guard let targetId = targetId,
+              let idx = splitPairs.firstIndex(where: { $0.id == targetId }) else { return }
+        withAnimation(Theme.Motion.compactSpring) {
+            splitPairs[idx].toggleOrientation()
+        }
+        persistSession()
+    }
+
     /// Returns the split pair containing this tab, if any.
     func split(of tab: Tab) -> SplitPair? {
         splitPairs.first { $0.contains(tab.id) }

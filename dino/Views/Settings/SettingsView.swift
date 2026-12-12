@@ -2,15 +2,13 @@
 //  SettingsView.swift
 //  dino
 //
-//  Created by tarun on 11/10/26.
+//  Zen-styled two-column in-browser settings window (dino://settings)
+//  with vibrant left navigation rail, live section filtering, and crisp cards.
 //
 
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
 
-/// Native developer-style Settings page (dino://settings).
-/// Focuses on browser configuration: Bookmarks, General preferences, and WebExtensions.
 struct SettingsView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var settings: SettingsStore
@@ -19,6 +17,7 @@ struct SettingsView: View {
         get { Section(rawValue: settings.activeSection) ?? .general }
         nonmutating set { settings.activeSection = newValue.rawValue }
     }
+
     @ObservedObject var updater = Updater.shared
     @ObservedObject var extensionManager = ExtensionManager.shared
     @ObservedObject var historyStore = HistoryStore.shared
@@ -28,11 +27,14 @@ struct SettingsView: View {
     @State var webStoreInput: String = ""
     @State var extensionErrorMessage: String? = nil
     @State var isInstallingExtension: Bool = false
+
+    @State private var sectionFilter: String = ""
+
     let searchEngines: [(id: String, label: String)] = [
         ("duckduckgo", "DuckDuckGo (Privacy)"),
         ("google", "Google"),
-        ("kagi", "Kagi"),
-        ("bing", "Bing")
+        ("bing", "Bing"),
+        ("kagi", "Kagi")
     ]
 
     enum Section: String, CaseIterable, Identifiable {
@@ -59,22 +61,52 @@ struct SettingsView: View {
             case .extensions: return "puzzlepiece.extension"
             }
         }
+
+        var searchKeywords: String {
+            switch self {
+            case .general:
+                return "general appearance dark light system theme sidebar compact collapsed expanded layout traffic lights backdrop search engine updates arc import"
+            case .spaces:
+                return "spaces workspaces containers cookies icon gradient colors grain opacity atmosphere"
+            case .passwords:
+                return "passwords autofill keychain credentials vault"
+            case .agent:
+                return "agent mcp cdp socket cli automation skill headless developer"
+            case .history:
+                return "history visits clear recent pages"
+            case .bookmarks:
+                return "bookmarks pins favorites links"
+            case .downloads:
+                return "downloads folder quarantine files"
+            case .extensions:
+                return "extensions chrome web store mv3 crx popup"
+            }
+        }
+    }
+
+    private var filteredSections: [Section] {
+        let query = sectionFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return Section.allCases }
+        return Section.allCases.filter {
+            $0.rawValue.lowercased().contains(query) || $0.searchKeywords.contains(query)
+        }
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            // Left Navigation Rail
             sidebarRail
-                .frame(width: 190)
-                .background(Theme.frameWash)
+                .frame(width: 212)
+                .background {
+                    ZenVisualEffectView(material: .sidebar, blendingMode: .withinWindow)
+                        .overlay(Theme.chromeFill.opacity(0.35))
+                }
 
             Rectangle()
                 .fill(Theme.border)
                 .frame(width: 1)
 
-            // Right Main Content
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 28) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
                     switch selectedSection {
                     case .general:
                         generalSection
@@ -94,66 +126,131 @@ struct SettingsView: View {
                         extensionsSection
                     }
                 }
-                .padding(32)
-                .frame(maxWidth: 680, alignment: .leading)
+                .padding(.horizontal, 36)
+                .padding(.vertical, 32)
+                .frame(maxWidth: 720, alignment: .leading)
             }
-            .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.page.ignoresSafeArea())
+            .background(Theme.page)
         }
-        .background(Theme.page)
-        .tint(Theme.accent)
-        .preferredColorScheme(.dark)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: sectionFilter) { _, newValue in
+            let q = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !q.isEmpty, !filteredSections.contains(selectedSection), let first = filteredSections.first {
+                selectedSection = first
+            }
+        }
     }
 
-    // MARK: - Sidebar Rail
     private var sidebarRail: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
             Text("Settings")
-                .font(Theme.panelTitleFont)
+                .font(Theme.font(size: 18, weight: .semibold))
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 16)
-                .padding(.top, 24)
+                .padding(.top, 22)
                 .padding(.bottom, 12)
 
-            ForEach(Section.allCases) { section in
-                Button(action: { selectedSection = section }) {
-                    HStack(spacing: 10) {
-                        Image(systemName: section.icon)
-                            .font(.system(size: 13, weight: .medium))
-                            .frame(width: 18)
-                            .foregroundStyle(selectedSection == section ? Theme.accent : Theme.muted)
-                        Text(section.rawValue)
-                            .font(Theme.font(size: 13, weight: selectedSection == section ? .medium : .regular))
-                        Spacer()
+            // Search Settings Field
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+
+                TextField("Search settings…", text: $sectionFilter)
+                    .textFieldStyle(.plain)
+                    .font(Theme.font(size: 12))
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityIdentifier("dino.settings.search")
+
+                if !sectionFilter.isEmpty {
+                    Button {
+                        sectionFilter = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.muted)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .foregroundStyle(selectedSection == section ? Theme.ink : Theme.muted)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(selectedSection == section ? Theme.surfaceHover : Color.clear)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(selectedSection == section ? Theme.border : Color.clear, lineWidth: 1)
-                    )
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 10)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Theme.chromeFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Theme.border, lineWidth: 1)
+            )
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 3) {
+                    if filteredSections.isEmpty {
+                        Text("No matching sections")
+                            .font(Theme.font(size: 11.5))
+                            .foregroundStyle(Theme.muted)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        ForEach(filteredSections) { section in
+                            let isSelected = selectedSection == section
+                            Button {
+                                withAnimation(Theme.Motion.hover) {
+                                    selectedSection = section
+                                }
+                            } label: {
+                                HStack(spacing: 9) {
+                                    Image(systemName: section.icon)
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundStyle(isSelected ? Theme.accent : Theme.muted)
+                                        .frame(width: 18)
+
+                                    Text(section.rawValue)
+                                        .font(Theme.font(size: 13, weight: isSelected ? .semibold : .regular))
+
+                                    Spacer()
+                                }
+                                .foregroundStyle(isSelected ? Theme.ink : Theme.muted)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(isSelected ? Theme.accent.opacity(0.16) : Color.clear)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(isSelected ? Theme.accent.opacity(0.32) : Color.clear, lineWidth: 1)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(ZenPressableButtonStyle())
+                            .padding(.horizontal, 10)
+                            .accessibilityIdentifier("dino.settings.section.\(section.rawValue.lowercased())")
+                        }
+                    }
+                }
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            Text("dino://settings")
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(Theme.muted)
-                .padding(16)
+            HStack {
+                Text("dino://settings")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Theme.muted)
+                Spacer()
+                Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.71")")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Theme.faint)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
     }
-
-    // MARK: - Bookmarks Section
 
     func card<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {

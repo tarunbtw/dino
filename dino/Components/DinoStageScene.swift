@@ -2,7 +2,8 @@
 //  DinoStageScene.swift
 //  dino
 //
-//  Atmospheric stage backdrop supporting custom static images, animated GIFs, and default lake backdrop.
+//  Calm Zen-aligned stage backdrop supporting custom static images, animated GIFs,
+//  or atmospheric Space-tinted surface on blank tabs.
 //
 
 import SwiftUI
@@ -10,12 +11,26 @@ import AppKit
 
 struct DinoStageScene: View {
     @ObservedObject private var settings = SettingsStore.shared
+    var spaceColorHex: String = "#8AB4F8"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         GeometryReader { proxy in
+            let spaceTint = Theme.spaceColor(spaceColorHex)
             ZStack {
                 Theme.page
+
+                // Subtle atmospheric wash harmonizing blank stage with Space accent
+                RadialGradient(
+                    colors: [
+                        spaceTint.opacity(colorScheme == .dark ? 0.10 : 0.08),
+                        Color.clear
+                    ],
+                    center: .top,
+                    startRadius: 20,
+                    endRadius: max(proxy.size.width, proxy.size.height) * 0.72
+                )
 
                 if let image = settings.cachedBackdropImage {
                     let imgSize = image.size.width > 0 && image.size.height > 0 ? image.size : proxy.size
@@ -27,8 +42,8 @@ struct DinoStageScene: View {
 
                     LinearGradient(
                         stops: [
-                            .init(color: Color.black.opacity(0.18), location: 0.0),
-                            .init(color: Color.black.opacity(0.28), location: 1.0)
+                            .init(color: Color.black.opacity(0.16), location: 0.0),
+                            .init(color: Color.black.opacity(0.26), location: 1.0)
                         ],
                         startPoint: .top,
                         endPoint: .bottom

@@ -205,6 +205,7 @@ struct CommandPaletteView: View {
     var body: some View {
         let items = filteredItems
         let cardShape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
+        let spaceAccent = Theme.spaceColor(store.activeSpace.colorHex)
 
         ZStack {
             Theme.commandDim
@@ -269,19 +270,19 @@ struct CommandPaletteView: View {
                                         HStack(spacing: 10) {
                                             Image(systemName: item.icon)
                                                 .font(.system(size: 12.5, weight: .medium))
-                                                .foregroundStyle(isSelected ? Theme.accent : Theme.muted)
+                                                .foregroundStyle(isSelected ? Color.white : Theme.muted)
                                                 .frame(width: 20)
 
                                             VStack(alignment: .leading, spacing: 1) {
                                                 Text(item.title)
                                                     .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                                                    .foregroundStyle(Theme.ink)
+                                                    .foregroundStyle(isSelected ? Color.white : Theme.ink)
                                                     .lineLimit(1)
 
                                                 if let sub = item.subtitle {
                                                     Text(sub)
                                                         .font(.system(size: 11))
-                                                        .foregroundStyle(Theme.muted)
+                                                        .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Theme.muted)
                                                         .lineLimit(1)
                                                 }
                                             }
@@ -291,21 +292,21 @@ struct CommandPaletteView: View {
                                             if let sc = item.shortcut {
                                                 Text(sc)
                                                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                                    .foregroundStyle(Theme.muted)
+                                                    .foregroundStyle(isSelected ? Color.white : Theme.muted)
                                                     .padding(.horizontal, 6)
                                                     .padding(.vertical, 2)
-                                                    .background(Theme.surfaceActive, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                                    .background(isSelected ? Color.white.opacity(0.20) : Theme.chromeFill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                                             } else {
                                                 Text(item.category.rawValue)
                                                     .font(.system(size: 10.5))
-                                                    .foregroundStyle(Theme.faint)
+                                                    .foregroundStyle(isSelected ? Color.white.opacity(0.75) : Theme.faint)
                                             }
                                         }
                                         .padding(.horizontal, 10)
                                         .frame(height: item.subtitle == nil ? 34 : 42)
                                         .background(
                                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .fill(isSelected ? Theme.surfaceHover : Color.clear)
+                                                .fill(isSelected ? spaceAccent.opacity(0.68) : Color.clear)
                                         )
                                         .contentShape(Rectangle())
                                     }
@@ -342,12 +343,12 @@ struct CommandPaletteView: View {
                     }
                 }
             }
-            .frame(width: 520)
-            .background(cardShape.fill(Theme.surface))
-            .overlay(cardShape.strokeBorder(Theme.borderHover, lineWidth: 1))
+            .frame(width: 540)
+            .background {
+                CommandBarGlass(shape: cardShape, color: spaceAccent)
+            }
             .clipShape(cardShape)
-            .shadow(color: Theme.shadowPeek, radius: 24, y: 10)
-            .shadow(color: Theme.shadowSoft, radius: 4, y: 2)
+            .shadow(color: Theme.shadowPeek, radius: 28, y: 12)
         }
         .background {
             ArrowCatcher(

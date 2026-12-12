@@ -41,7 +41,9 @@ struct AutopilotRailView: View {
             bottomComposerBar
         }
         .frame(width: 372, height: 468)
-        .background(shape.fill(Theme.surface))
+        .background {
+            CommandBarGlass(shape: shape, color: Theme.accent)
+        }
         .clipShape(shape)
         .overlay(shape.strokeBorder(Theme.borderHover, lineWidth: 1))
         .shadow(color: Theme.shadowPeek, radius: 24, y: 10)
@@ -547,10 +549,10 @@ struct AutopilotRailView: View {
 
                         Image(systemName: "stop.fill")
                             .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(Theme.frame)
+                            .foregroundStyle(.white)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ZenPressableButtonStyle())
                 .help("Stop")
             } else {
                 let canSend = !instructionInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -564,10 +566,10 @@ struct AutopilotRailView: View {
 
                         Image(systemName: "arrow.up")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(canSend ? Theme.frame : Theme.muted)
+                            .foregroundStyle(canSend ? .white : Theme.muted)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ZenPressableButtonStyle())
                 .disabled(!canSend)
                 .help("Send")
             }

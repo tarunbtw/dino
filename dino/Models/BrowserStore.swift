@@ -16,6 +16,9 @@ struct Space: Identifiable, Codable, Equatable {
     var icon: String // SF Symbol: e.g. "person.fill", "briefcase.fill", "sparkles", "globe"
     var colorHex: String
     var sharesWithId: UUID? = nil
+    var gradientColors: [String]? = nil
+    var gradientOpacity: Double? = nil
+    var grainIntensity: Double? = nil
 
     static let defaultFirstID = UUID(uuidString: "00000000-0000-0000-0000-000000000001") ?? UUID()
     static let defaultSecondID = UUID(uuidString: "00000000-0000-0000-0000-000000000002") ?? UUID()
@@ -282,6 +285,7 @@ final class BrowserStore: ObservableObject {
     let isPrivateWindow: Bool
     private let managedByCoordinator: Bool
     @Published var windowCornerRadius: CGFloat? = nil
+    @Published var isWindowMain: Bool = true
     var isBatchUpdating: Bool = false
     nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
 

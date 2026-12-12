@@ -2,198 +2,247 @@
 //  DownloadsButton.swift
 //  dino
 //
-//  Created by tarun on 10/11/26.
+//  Zen-style compact downloads trigger with circular accent progress ring and translucent popover stack.
 //
 
 import SwiftUI
 import AppKit
 
-/// Frosted Downloads button with circular progress ring and popover file inspector.
 struct DownloadsButton: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var downloadManager = DownloadManager.shared
-
-    @State private var isShowingPopover = false
     @State private var isHovering = false
+    @State private var isShowingPopover = false
 
     private var activeDownloads: [DownloadItem] {
         downloadManager.downloads.filter { $0.state == .downloading }
     }
 
-    private var overallProgress: Double {
-        let active = activeDownloads
-        guard !active.isEmpty else { return 0 }
-        let total = active.reduce(0.0) { $0 + $1.progress }
-        return total / Double(active.count)
+    private var activeProgress: Double {
+        guard !activeDownloads.isEmpty else { return 0 }
+        let total = activeDownloads.reduce(0.0) { $0 + $1.progress }
+        return max(0.05, min(1.0, total / Double(activeDownloads.count)))
     }
 
     var body: some View {
-        let hasDownloads = !downloadManager.downloads.isEmpty
-        let isDownloading = !activeDownloads.isEmpty
+        let hasActive = !activeDownloads.isEmpty
 
-        Group {
-            if hasDownloads {
-                Button {
-                    isShowingPopover.toggle()
-                } label: {
-                    ZStack {
-                        // Background
-                        Circle()
-                            .fill(isHovering ? Theme.surfaceHover : Theme.surface)
-                            .frame(width: 30, height: 30)
-                            .overlay {
-                                Circle()
-                                    .strokeBorder(isHovering ? Theme.borderHover : Theme.border, lineWidth: 1)
-                            }
-
-                        // Circular Progress Ring when downloading
-                        if isDownloading {
-                            Circle()
-                                .stroke(Theme.border, lineWidth: 2)
-                                .frame(width: 24, height: 24)
-
-                            Circle()
-                                .trim(from: 0, to: CGFloat(max(0.05, overallProgress)))
-                                .stroke(
-                                    Theme.accent,
-                                    style: StrokeStyle(lineWidth: 2, lineCap: .round)
-                                )
-                                .rotationEffect(.degrees(-90))
-                                .frame(width: 24, height: 24)
-                        }
-
-                        // Arrow Icon
-                        Image(systemName: "arrow.down.to.line")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(isHovering || isDownloading ? Theme.ink : Theme.muted)
-                    }
-                    .frame(width: 30, height: 30)
-                    .contentShape(Circle())
+        Button {
+            isShowingPopover.toggle()
+        } label: {
+            ZStack {
+                if hasActive {
+                    Circle()
+                        .stroke(Theme.chromeHover, lineWidth: 2)
+                        .frame(width: 22, height: 22)
+                    Circle()
+                        .trim(from: 0, to: activeProgress)
+                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 22, height: 22)
+                        .animation(Theme.Motion.compactSpring, value: activeProgress)
                 }
-                .buttonStyle(.plain)
-                .onHover { isHovering = $0 }
-                .help("Downloads")
-                .popover(isPresented: $isShowingPopover, arrowEdge: .top) {
-                    DownloadsPopoverPanel(store: store, downloadManager: downloadManager)
-                }
-                .transition(.opacity)
+
+                Image(systemName: hasActive ? "arrow.down" : "arrow.down.circle")
+                    .font(.system(size: hasActive ? 10 : 12.5, weight: .medium))
+                    .foregroundStyle(hasActive ? Theme.accent : (isHovering || isShowingPopover ? Theme.ink : Theme.muted))
             }
+            .frame(width: 28, height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous)
+                    .fill(isHovering || isShowingPopover ? Theme.chromeHover : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous))
+        }
+        .buttonStyle(ZenPressableButtonStyle())
+        .onHover { hovering in
+            withAnimation(Theme.Motion.hover) {
+                isHovering = hovering
+            }
+        }
+        .help("Downloads")
+        .popover(isPresented: $isShowingPopover, arrowEdge: .bottom) {
+            DownloadsPopoverPanel(store: store, downloadManager: downloadManager)
         }
     }
 }
 
-/// Glass popover panel displaying recently downloaded files with open, reveal, and clear controls.
 private struct DownloadsPopoverPanel: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var downloadManager: DownloadManager
 
     var body: some View {
-        let downloads = downloadManager.downloads.prefix(15)
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let recentDownloads = Array(downloadManager.downloads.prefix(12))
 
         VStack(alignment: .leading, spacing: 0) {
-            // Header
-            HStack {
+            HStack(spacing: 8) {
                 Text("Downloads")
-                    .font(Theme.font(size: 13, weight: .semibold))
+                    .font(Theme.font(size: 12.5, weight: .semibold))
                     .foregroundStyle(Theme.ink)
+
+                if !recentDownloads.isEmpty {
+                    Text("\(recentDownloads.count)")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Theme.chromeFill))
+                }
 
                 Spacer()
 
-                Button("Clear List") {
-                    downloadManager.clearCompleted()
+                if downloadManager.downloads.contains(where: { $0.state != .downloading }) {
+                    Button("Clear") {
+                        downloadManager.clearCompleted()
+                    }
+                    .font(Theme.font(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .buttonStyle(ZenPressableButtonStyle())
                 }
-                .font(Theme.font(size: 11))
-                .foregroundStyle(Theme.faint)
-                .buttonStyle(.plain)
+
+                Button {
+                    downloadManager.openDownloadsFolder()
+                } label: {
+                    Image(systemName: "folder")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(ZenPressableButtonStyle())
+                .help("Open Downloads Folder")
             }
             .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
+            .padding(.vertical, 10)
 
             Rectangle()
-                .fill(Theme.activeTabHairline)
-                .frame(height: 0.5)
+                .fill(Theme.border)
+                .frame(height: 1)
 
-            // Downloads List
-            if downloads.isEmpty {
+            if recentDownloads.isEmpty {
                 VStack(spacing: 6) {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 24))
+                    Image(systemName: "arrow.down.circle.dotted")
+                        .font(.system(size: 22))
                         .foregroundStyle(Theme.faint)
                     Text("No recent downloads")
-                        .font(Theme.font(size: 12))
-                        .foregroundStyle(Theme.faint)
+                        .font(Theme.font(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.muted)
                 }
-                .frame(maxWidth: .infinity, minHeight: 100)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 28)
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 4) {
-                        ForEach(Array(downloads), id: \.id) { item in
-                            DownloadRow(item: item)
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(recentDownloads) { item in
+                            DownloadPopoverRow(item: item)
                         }
                     }
-                    .padding(8)
+                    .padding(10)
                 }
                 .frame(maxHeight: 280)
             }
         }
-        .frame(width: 300)
+        .frame(width: 296)
         .background {
-            shape.fill(Theme.page)
+            CommandBarGlass(
+                shape: RoundedRectangle(cornerRadius: 12, style: .continuous),
+                color: Theme.spaceColor(store.activeSpace.colorHex)
+            )
         }
-        .clipShape(shape)
     }
 }
 
-private struct DownloadRow: View {
+private struct DownloadPopoverRow: View {
     @ObservedObject var item: DownloadItem
     @State private var isHovering = false
 
+    private var statusSubtitle: String {
+        switch item.state {
+        case .downloading:
+            let pct = Int(round(item.progress * 100))
+            return item.formattedSize.isEmpty ? "\(pct)%" : "\(pct)% · \(item.formattedSize)"
+        case .completed:
+            return item.formattedSize.isEmpty ? "Completed" : item.formattedSize
+        case .failed:
+            return item.errorMessage ?? "Failed"
+        case .cancelled:
+            return "Cancelled"
+        }
+    }
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
 
-        HStack(spacing: 8) {
-            // File Icon
-            Image(systemName: item.iconName)
-                .font(.system(size: 16))
-                .foregroundStyle(Theme.ink)
-                .frame(width: 24, height: 24)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 9) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(item.state == .failed ? Color.red.opacity(0.14) : Theme.chromeFill)
+                        .frame(width: 30, height: 30)
 
-            // Name and Details
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.suggestedFilename)
-                    .font(Theme.font(size: 12, weight: .medium))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    Image(systemName: item.iconName)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(item.state == .downloading ? Theme.accent : Theme.ink)
+                }
 
-                Text(item.formattedSize)
-                    .font(Theme.font(size: 10.5))
-                    .foregroundStyle(Theme.faint)
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(item.suggestedFilename)
+                        .font(Theme.font(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Text(statusSubtitle)
+                        .font(Theme.font(size: 10.5))
+                        .foregroundStyle(item.state == .failed ? .red : Theme.muted)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if item.state == .downloading {
+                    Button {
+                        item.cancel()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(Theme.muted)
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(Theme.chromeHover))
+                    }
+                    .buttonStyle(ZenPressableButtonStyle())
+                    .help("Cancel Download")
+                } else if let dest = item.destinationURL {
+                    Button {
+                        NSWorkspace.shared.activateFileViewerSelecting([dest])
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(isHovering ? Theme.ink : Theme.muted)
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(isHovering ? Theme.chromeHover : Color.clear))
+                    }
+                    .buttonStyle(ZenPressableButtonStyle())
+                    .help("Show in Finder")
+                }
             }
 
-            Spacer(minLength: 4)
-
-            // Reveal in Finder Button
-            if let dest = item.destinationURL {
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([dest])
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
-                        .foregroundStyle(isHovering ? Theme.ink : Theme.faint)
-                        .frame(width: 20, height: 20)
-                }
-                .buttonStyle(.plain)
-                .help("Show in Finder")
+            if item.state == .downloading {
+                ProgressView(value: max(0.02, item.progress))
+                    .progressViewStyle(.linear)
+                    .tint(Theme.accent)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(isHovering ? Theme.hover : Color.clear, in: shape)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .frame(minHeight: 50)
+        .background(isHovering ? Theme.chromeHover : Theme.chromeFill.opacity(0.65), in: shape)
+        .overlay(shape.strokeBorder(isHovering ? Theme.borderHover : Theme.border.opacity(0.6), lineWidth: 1))
         .contentShape(shape)
-        .onHover { isHovering = $0 }
+        .onHover { hovering in
+            withAnimation(Theme.Motion.hover) {
+                isHovering = hovering
+            }
+        }
         .onTapGesture(count: 2) {
             if let dest = item.destinationURL {
                 NSWorkspace.shared.open(dest)
