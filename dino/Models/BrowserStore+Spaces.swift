@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import Combine
 
 extension BrowserStore {
     // MARK: - Pinned Tabs & Spaces (Contextual Workspaces)
@@ -59,15 +60,40 @@ extension BrowserStore {
         switchSpace(id: spaces[index].id)
     }
 
-    /// Creates a new workspace with name, icon, and color.
-    func createSpace(name: String, icon: String = "folder.fill", colorHex: String = "#8AB4F8", sharesWithId: UUID? = nil) {
+    /// Creates a new workspace with name, icon, color, and optional Zen atmosphere gradient.
+    func createSpace(
+        name: String,
+        icon: String = "folder.fill",
+        colorHex: String = "#8AB4F8",
+        sharesWithId: UUID? = nil,
+        gradientColors: [String]? = nil,
+        gradientOpacity: Double? = nil,
+        grainIntensity: Double? = nil
+    ) {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = cleanName.isEmpty ? "New Space" : cleanName
-        let newSpace = Space(id: UUID(), name: finalName, icon: icon, colorHex: colorHex, sharesWithId: sharesWithId)
+        let newSpace = Space(
+            id: UUID(),
+            name: finalName,
+            icon: icon,
+            colorHex: colorHex,
+            sharesWithId: sharesWithId,
+            gradientColors: gradientColors,
+            gradientOpacity: gradientOpacity,
+            grainIntensity: grainIntensity
+        )
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             spaces.append(newSpace)
         }
         switchSpace(id: newSpace.id)
+    }
+
+    /// Mutates a workspace in place and persists session state.
+    func updateSpace(id: UUID, _ mutate: (inout Space) -> Void) {
+        guard let idx = spaces.firstIndex(where: { $0.id == id }) else { return }
+        mutate(&spaces[idx])
+        objectWillChange.send()
+        persistSession()
     }
 
     /// Removes a workspace and reparents its tabs to the first space.

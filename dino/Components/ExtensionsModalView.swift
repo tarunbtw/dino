@@ -142,16 +142,11 @@ struct ExtensionsModalView: View {
                 }
                 .frame(width: min(560, max(0, proxy.size.width - 64)))
                 .background {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Theme.page)
+                    let cardShape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
+                    CommandBarGlass(shape: cardShape, color: Theme.spaceColor(store.activeSpace.colorHex))
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Theme.activeTabHairline, lineWidth: 0.5)
-                }
+                .clipShape(RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous))
                 .shadow(color: Color.black.opacity(0.35), radius: 24, y: 8)
-                .shadow(color: Color.black.opacity(0.20), radius: 3, y: 1)
                 .padding(.top, max(48, proxy.size.height * 0.22))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

@@ -84,9 +84,10 @@ struct WindowSetup: NSViewRepresentable {
             window.styleMask.insert(.fullSizeContentView)
             window.isMovable = true
             window.isMovableByWindowBackground = false
-            window.isOpaque = true
-            window.appearance = NSAppearance(named: .darkAqua)
-            window.backgroundColor = NSColor(hex: 0x1F1F1F)
+            window.isOpaque = false
+            window.appearance = SettingsStore.shared.currentAppearance
+            window.backgroundColor = .clear
+            store.isWindowMain = window.isMainWindow || window.isKeyWindow
 
             hideRealLights()
             readMenuBarHeight()
@@ -144,7 +145,33 @@ struct WindowSetup: NSViewRepresentable {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     AppWindowCoordinator.shared.didBecomeKey(self.store.windowId)
+                    self.store.isWindowMain = true
                     self.readCornerRadius()
+                }
+            })
+
+            observers.append(NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeMainNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.store.isWindowMain = true
+                }
+            })
+
+            observers.append(NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignMainNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.store.isWindowMain = false
+                }
+            })
+
+            observers.append(NotificationCenter.default.addObserver(
+                forName: .dinoThemeDidChange, object: nil, queue: .main
+            ) { [weak self] note in
+                let newAppearance = note.object as? NSAppearance
+                MainActor.assumeIsolated {
+                    self?.window?.appearance = newAppearance
                 }
             })
         }

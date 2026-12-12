@@ -208,6 +208,22 @@ struct DevDrawerView: View {
                     }
                 }
 
+            // Localhost Dev indicator badge (Zen developer cue)
+            if let host = tab.url?.host?.lowercased(), ["localhost", "127.0.0.1", "::1"].contains(host) {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Color.orange)
+                        .frame(width: 5, height: 5)
+                    Text("LOCALHOST")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color.orange)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color.orange.opacity(0.14), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.orange.opacity(0.32), lineWidth: 1))
+            }
+
             HStack(spacing: 4) {
                 Image(systemName: "safari")
                     .font(.system(size: 10))
@@ -229,7 +245,7 @@ struct DevDrawerView: View {
                     .background(isHoveringClose ? Theme.surfaceHover : Color.clear, in: Circle())
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ZenPressableButtonStyle())
             .onHover { isHoveringClose = $0 }
             .help("Close Developer Tools (⌘⌥I)")
         }

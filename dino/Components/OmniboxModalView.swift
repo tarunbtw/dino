@@ -233,6 +233,10 @@ struct OmniboxModalView: View {
 
     var body: some View {
         let rows = items
+        let spaceAccent = Theme.spaceColor(store.activeSpace.colorHex)
+        let cardShape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
+        let searchModeActive = !isEmbeddedStage && text.isEmpty && !store.isEditingCurrentURL
+
         GeometryReader { proxy in
             ZStack(alignment: .top) {
                 if isEmbeddedStage {
@@ -259,17 +263,17 @@ struct OmniboxModalView: View {
                     }
                 }
 
-                // Centered modal card
+                // Centered Floating Acrylic Omnibox (`zen-omnibox.css`)
                 VStack(spacing: 0) {
                     // Search Field
                     HStack(spacing: 12) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(Theme.muted)
+                            .foregroundStyle(isFieldFocused ? spaceAccent : Theme.muted)
 
                         TextField("Search or enter address", text: $text)
                             .textFieldStyle(.plain)
-                            .font(Theme.font(size: 15.5))
+                            .font(Theme.font(size: 17, weight: .medium))
                             .foregroundStyle(Theme.ink)
                             .focused($isFieldFocused)
                             .accessibilityIdentifier("dino.omnibox.input")
@@ -292,48 +296,67 @@ struct OmniboxModalView: View {
                                     }
                                 }
                             }
+
+                        if !text.isEmpty {
+                            Button { text = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Theme.faint)
+                            }
+                            .buttonStyle(ZenPressableButtonStyle())
+                        }
                     }
                     .padding(.horizontal, 16)
-                    .frame(height: 50)
+                    .frame(height: 54)
 
                     if !rows.isEmpty {
                         Rectangle()
-                            .fill(Theme.activeTabHairline)
+                            .fill(Theme.border)
                             .frame(height: 0.5)
                             .padding(.horizontal, 12)
 
                         VStack(spacing: 2) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
                                 let isSelected = index == selectedIndex
-                                Button(action: {
+                                Button {
                                     item.action()
                                     dismiss()
-                                }) {
-                                    HStack(spacing: 10) {
+                                } label: {
+                                    HStack(spacing: 12) {
                                         Image(systemName: item.icon)
-                                            .font(.system(size: 14))
-                                            .frame(width: 16, height: 16)
-                                            .foregroundStyle(Theme.muted)
+                                            .font(.system(size: 14, weight: .medium))
+                                            .frame(width: 24, height: 24)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                    .fill(isSelected ? Color.white.opacity(0.22) : Theme.chromeFill)
+                                            )
+                                            .foregroundStyle(isSelected ? Color.white : Theme.muted)
 
                                         Text(item.title)
-                                            .font(Theme.font(size: 13))
-                                            .foregroundStyle(Theme.ink)
+                                            .font(Theme.font(size: 14, weight: .medium))
+                                            .foregroundStyle(isSelected ? Color.white : Theme.ink)
                                             .lineLimit(1)
 
                                         Spacer(minLength: 12)
 
                                         if !item.hint.isEmpty {
-                                            Text(item.hint)
-                                                .font(Theme.font(size: 11))
-                                                .foregroundStyle(Theme.faint)
-                                                .lineLimit(1)
+                                            HStack(spacing: 4) {
+                                                Text(item.hint)
+                                                    .font(Theme.font(size: 11.5, weight: item.kind == .tab ? .semibold : .medium))
+                                                if item.kind == .tab {
+                                                    Image(systemName: "arrow.right")
+                                                        .font(.system(size: 10, weight: .bold))
+                                                }
+                                            }
+                                            .foregroundStyle(isSelected ? Color.white.opacity(0.92) : Theme.faint)
+                                            .lineLimit(1)
                                         }
                                     }
                                     .padding(.horizontal, 10)
-                                    .frame(height: 36)
+                                    .frame(height: 40)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(isSelected ? Theme.surfaceHover : Color.clear)
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .fill(isSelected ? spaceAccent.opacity(0.68) : Color.clear)
                                     )
                                     .contentShape(Rectangle())
                                 }
@@ -343,25 +366,25 @@ struct OmniboxModalView: View {
                                 }
                             }
                         }
-                        .padding(6)
+                        .padding(8)
                     }
                 }
-                .frame(width: store.isPickingSplit ? min(420, max(240, (proxy.size.width / 2) - 32)) : min(580, max(260, proxy.size.width - 80)))
+                .frame(width: store.isPickingSplit ? min(440, max(260, (proxy.size.width / 2) - 32)) : min(640, max(280, proxy.size.width - 80)))
                 .background {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Theme.surface.opacity(isEmbeddedStage ? 0.94 : 1.0))
+                    CommandBarGlass(shape: cardShape, color: spaceAccent)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(cardShape)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Theme.borderHover, lineWidth: 1)
+                    if searchModeActive {
+                        cardShape
+                            .strokeBorder(spaceAccent.opacity(0.45), lineWidth: 1.0)
+                    }
                 }
-                .shadow(color: Color.black.opacity(0.35), radius: 24, y: 8)
-                .shadow(color: Color.black.opacity(0.20), radius: 3, y: 1)
+                .shadow(color: searchModeActive ? spaceAccent.opacity(0.22) : Color.black.opacity(0.42), radius: searchModeActive ? 36 : 30, y: 12)
                 .frame(maxWidth: .infinity)
                 .padding(.leading, store.isPickingSplit ? (store.splitPickSide == .left ? (proxy.size.width / 2) : 0) : 0)
                 .padding(.trailing, store.isPickingSplit ? (store.splitPickSide == .right ? (proxy.size.width / 2) : 0) : 0)
-                .padding(.top, max(88, (proxy.size.height - 48) * 0.42))
+                .padding(.top, isEmbeddedStage ? max(88, (proxy.size.height - 48) * 0.40) : max(64, proxy.size.height * 0.20))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }

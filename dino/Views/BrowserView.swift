@@ -12,28 +12,58 @@ import AppKit
 struct BrowserView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var toastCenter = ToastCenter.shared
     @State private var isCommandPaletteVisible: Bool = false
     @State private var isSidebarPeeking: Bool = false
+    @State private var peekHideTask: Task<Void, Never>? = nil
 
     private var pageRadius: CGFloat {
         Theme.pageCornerRadius(for: store.windowCornerRadius)
     }
 
+    private var dockedSidebarWidth: CGFloat {
+        switch settings.sidebarLayoutMode {
+        case .expanded: return CGFloat(settings.sidebarWidth)
+        case .collapsed: return 66
+        case .compact: return 0
+        }
+    }
+
+    private var stageLeadingPad: CGFloat {
+        Theme.pageInset + (settings.sidebarOnRight ? 0 : dockedSidebarWidth)
+    }
+
+    private var stageTrailingPad: CGFloat {
+        Theme.pageInset + (settings.sidebarOnRight ? dockedSidebarWidth : 0)
+    }
+
     var body: some View {
         ZStack(alignment: .leading) {
-            // Window Drag & Zoom clearance along top window margin
+            // Window Drag & Zoom clearance + Zen Centered Top Capsule Loading Indicator
             VStack {
-                WindowDragArea()
-                    .frame(height: Theme.pageInset)
-                    .frame(maxWidth: .infinity)
+                ZStack {
+                    WindowDragArea()
+                        .frame(height: Theme.pageInset)
+                        .frame(maxWidth: .infinity)
+
+                    if let activeTab = store.activeTab, activeTab.isLoading, !activeTab.isBlank {
+                        ZenTopLoadingBar(
+                            progress: activeTab.estimatedProgress,
+                            accent: Theme.spaceColor(store.activeSpace.colorHex)
+                        )
+                        .padding(.leading, stageLeadingPad)
+                        .padding(.trailing, stageTrailingPad)
+                        .allowsHitTesting(false)
+                    }
+                }
+                .padding(.top, store.menuBarDrop)
                 Spacer()
             }
             .zIndex(100)
 
-            // Page Area: floats with pageInset and corner radius beside the sidebar
             let currentSidebarWidth = CGFloat(settings.sidebarWidth)
-            let leadingPad = Theme.pageInset + (settings.isSidebarCollapsed ? 0 : currentSidebarWidth)
 
+            let hasSplitActive = (store.activeSplitPair != nil || store.isPickingSplit)
             Group {
                 if store.isPickingSplit, let anchorTab = store.splitPickAnchor {
                     HStack(spacing: Theme.pageInset) {
@@ -46,6 +76,7 @@ struct BrowserView: View {
                                         store.commitSplitPickWithNewTab(selectAnchor: true)
                                     }
                             }
+                            .background(Theme.page)
                             .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
                             .frame(maxWidth: .infinity)
 
@@ -85,6 +116,7 @@ struct BrowserView: View {
                                         store.commitSplitPickWithNewTab(selectAnchor: true)
                                     }
                             }
+                            .background(Theme.page)
                             .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
                             .frame(maxWidth: .infinity)
                         }
@@ -93,14 +125,14 @@ struct BrowserView: View {
                 } else if let split = store.activeSplitPair,
                    let leftTab = store.tabs.first(where: { $0.id == split.leftTabId }),
                    let rightTab = store.tabs.first(where: { $0.id == split.rightTabId }) {
-                    SplitStageView(store: store, split: split, leftTab: leftTab, rightTab: rightTab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
+                    SplitStageView(store: store, split: split, leftTab: leftTab, rightTab: rightTab, settings: settings, pageRadius: pageRadius, isCommandPaletteVisible: isCommandPaletteVisible)
                         .id(split.id)
                 } else if let activeTab = store.activeTab {
                     TabStageView(store: store, tab: activeTab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
                         .id(activeTab.id)
                 } else {
                     ZStack {
-                        DinoStageScene()
+                        DinoStageScene(spaceColorHex: store.activeSpace.colorHex)
 
                         if !store.isAddressBarFocused && !isCommandPaletteVisible {
                             OmniboxModalView(store: store, isPresented: .constant(true), isEmbeddedStage: true, isSuppressed: isCommandPaletteVisible)
@@ -109,22 +141,50 @@ struct BrowserView: View {
                     .transition(.opacity)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
+            .background(hasSplitActive ? Color.clear : Theme.page)
+            .clipShape(RoundedRectangle(cornerRadius: hasSplitActive ? 0 : pageRadius, style: .continuous))
             .overlay {
-                if store.activeTab?.isAgentDriving == true {
+                if !hasSplitActive {
+                    RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
+                        .strokeBorder(Theme.border, lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay {
+                if !hasSplitActive && store.activeTab?.isAgentDriving == true {
                     RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
                         .strokeBorder(Theme.accent.opacity(0.85), lineWidth: 2.0)
                         .shadow(color: Theme.accent.opacity(0.35), radius: 8)
                         .allowsHitTesting(false)
                 }
             }
+            .shadow(color: hasSplitActive ? Color.clear : Theme.shadowLift, radius: 8, y: 3)
+            .scaleEffect(store.peekTab != nil ? 0.97 : 1.0)
+            .animation(Theme.Motion.overlay, value: store.peekTab != nil)
             .padding(.top, Theme.pageInset + store.menuBarDrop)
-            .padding([.trailing, .bottom], Theme.pageInset)
-            .padding(.leading, leadingPad)
-            .animation(.spring(response: 0.24, dampingFraction: 0.88), value: settings.isSidebarCollapsed)
-            .animation(.spring(response: 0.24, dampingFraction: 0.88), value: settings.sidebarWidth)
+            .padding(.bottom, Theme.pageInset)
+            .padding(.leading, stageLeadingPad)
+            .padding(.trailing, stageTrailingPad)
+            .animation(Theme.Motion.compactSpring, value: settings.sidebarLayoutMode)
+            .animation(Theme.Motion.compactSpring, value: settings.sidebarOnRight)
+            .animation(Theme.Motion.compactSpring, value: settings.sidebarWidth)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .zIndex(0)
+
+            // Keep native macOS window controls accessible top-leading when sidebar is docked right
+            if settings.sidebarOnRight && settings.sidebarLayoutMode != .compact {
+                VStack {
+                    HStack {
+                        WindowLights(monoAtRest: settings.useMonoWindowControls, isWindowActive: store.isWindowMain)
+                            .frame(width: Theme.trafficLightsWidth, height: Theme.rowHeight)
+                            .padding(.top, Theme.pageInset + store.menuBarDrop)
+                            .padding(.leading, Theme.pageInset)
+                        Spacer()
+                    }
+                    Spacer()
+                }
+                .zIndex(120)
+            }
 
             // In-App Autonomous Copilot (Terax-style floating docked card & minimized pip)
             if store.isAutopilotRailVisible {
@@ -159,42 +219,77 @@ struct BrowserView: View {
                 }
             }
 
-            // Docked Sidebar
-            if !settings.isSidebarCollapsed {
-                VerticalSidebarView(store: store, settings: settings)
-                    .frame(width: currentSidebarWidth)
-                    .transition(.move(edge: .leading))
-                    .zIndex(50)
+            // Docked Sidebar (Expanded or 66pt Collapsed Rail, left or right side)
+            if settings.sidebarLayoutMode != .compact {
+                HStack(spacing: 0) {
+                    if settings.sidebarOnRight { Spacer(minLength: 0) }
+                    VerticalSidebarView(store: store, settings: settings)
+                        .transition(.move(edge: settings.sidebarOnRight ? .trailing : .leading))
+                    if !settings.sidebarOnRight { Spacer(minLength: 0) }
+                }
+                .zIndex(50)
             }
 
-            // Auto-hide hover peek overlay (when sidebar is collapsed)
-            if settings.isSidebarCollapsed {
-                Color.clear
-                    .frame(width: 12)
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .onHover { hovering in
-                        if hovering {
-                            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-                                isSidebarPeeking = true
-                            }
-                        }
-                    }
-                    .zIndex(150)
-
-                if isSidebarPeeking {
-                    VerticalSidebarView(store: store, settings: settings)
-                        .frame(width: currentSidebarWidth)
-                        .shadow(color: Color.black.opacity(0.35), radius: 24, x: 8, y: 0)
-                        .transition(.move(edge: .leading))
-                        .zIndex(200)
-                        .onHover { inside in
-                            if !inside {
-                                withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-                                    isSidebarPeeking = false
+            // Compact Mode Floating Acrylic Sidebar Reveal (edge hot-zone + outside click/hover)
+            if settings.sidebarLayoutMode == .compact {
+                HStack(spacing: 0) {
+                    if settings.sidebarOnRight { Spacer() }
+                    Color.clear
+                        .frame(width: 12)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .onHover { hovering in
+                            if hovering {
+                                withAnimation(Theme.Motion.compactSpring) {
+                                    isSidebarPeeking = true
                                 }
                             }
                         }
+                    if !settings.sidebarOnRight { Spacer() }
+                }
+                .zIndex(150)
+
+                if isSidebarPeeking {
+                    let peekShape = RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous)
+                    HStack(spacing: 0) {
+                        if settings.sidebarOnRight { Spacer(minLength: 0) }
+                        VerticalSidebarView(store: store, settings: settings, isFloatingPeek: true)
+                            .frame(width: currentSidebarWidth)
+                            .background {
+                                ZenVisualEffectView(
+                                    material: .hudWindow,
+                                    blendingMode: .withinWindow,
+                                    followsActiveState: false
+                                )
+                                .clipShape(peekShape)
+                                .overlay { peekShape.fill(Theme.frameWash) }
+                            }
+                            .clipShape(peekShape)
+                            .overlay { peekShape.strokeBorder(Theme.borderHover, lineWidth: 0.5) }
+                            .shadow(color: Theme.shadowPeek, radius: 22, x: settings.sidebarOnRight ? -6 : 6, y: 4)
+                            .padding(Theme.pageInset)
+                            .onHover { inside in
+                                peekHideTask?.cancel()
+                                if inside {
+                                    isSidebarPeeking = true
+                                } else {
+                                    peekHideTask = Task {
+                                        try? await Task.sleep(for: .milliseconds(150))
+                                        guard !Task.isCancelled else { return }
+                                        await MainActor.run {
+                                            if !store.isAddressBarFocused {
+                                                withAnimation(Theme.Motion.compactSpring) {
+                                                    isSidebarPeeking = false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        if !settings.sidebarOnRight { Spacer(minLength: 0) }
+                    }
+                    .transition(.move(edge: settings.sidebarOnRight ? .trailing : .leading).combined(with: .opacity))
+                    .zIndex(200)
                 }
             }
 
@@ -211,9 +306,10 @@ struct BrowserView: View {
             // Modal Centered Floating Omnibox / Command Bar
             if store.isAddressBarFocused {
                 OmniboxModalView(store: store, isPresented: $store.isAddressBarFocused)
-                    .padding(.leading, leadingPad)
+                    .padding(.leading, stageLeadingPad)
                     .padding(.top, Theme.pageInset + store.menuBarDrop)
-                    .padding([.trailing, .bottom], Theme.pageInset)
+                    .padding(.trailing, stageTrailingPad)
+                    .padding(.bottom, Theme.pageInset)
                     .zIndex(350)
             }
 
@@ -259,9 +355,33 @@ struct BrowserView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     .zIndex(450)
             }
+
+            // Zen Floating Bottom-Trailing Toast Capsule
+            if let toast = toastCenter.currentToast {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        ZenToastPill(item: toast)
+                            .padding(.trailing, 18)
+                            .padding(.bottom, 18)
+                    }
+                }
+                .allowsHitTesting(false)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(480)
+            }
         }
-        .background(Theme.frame.ignoresSafeArea())
-        .preferredColorScheme(.dark)
+        .background(
+            ZenWindowAtmosphere(
+                space: store.activeSpace,
+                isPrivate: store.isPrivateWindow,
+                isWindowMain: store.isWindowMain,
+                grayInactive: settings.grayOutInactiveWindows
+            )
+            .ignoresSafeArea()
+        )
+        .preferredColorScheme(settings.colorScheme)
         .tint(settings.accentColor)
         .onExitCommand {
             if isCommandPaletteVisible {
@@ -338,6 +458,14 @@ struct BrowserView: View {
             }.keyboardShortcut("s", modifiers: [.command, .option])
             Button("Swap Split Panes") { store.swapSplit() }.keyboardShortcut("s", modifiers: [.command, .control])
             Button("Toggle Sidebar Collapse") { settings.toggleSidebarCollapsed() }.keyboardShortcut("s", modifiers: .command)
+            Button("Toggle Compact Mode") { settings.toggleCompactMode() }.keyboardShortcut("c", modifiers: [.command, .option])
+            Button("Copy Current URL") {
+                if let url = store.activeTab?.url, store.activeTab?.isBlank == false {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                    ToastCenter.shared.show("Copied URL", icon: "link")
+                }
+            }.keyboardShortcut("c", modifiers: [.command, .shift])
             Button("Toggle Pin Tab") { if let id = store.activeTabId { store.togglePin(tabId: id) } }.keyboardShortcut("p", modifiers: [.command, .option])
             Button("Next Space") { store.switchNextSpace() }.keyboardShortcut("]", modifiers: [.command, .control])
             Button("Prev Space") { store.switchPreviousSpace() }.keyboardShortcut("[", modifiers: [.command, .control])
@@ -399,7 +527,7 @@ private struct TabStageView: View {
             } else if tab.isBlank {
                 // Calm empty start state when tab has no URL loaded
                 ZStack {
-                    DinoStageScene()
+                    DinoStageScene(spaceColorHex: store.activeSpace.colorHex)
 
                     if tab.isIncognito {
                         VStack(spacing: 8) {
@@ -521,26 +649,31 @@ private struct TabStageView: View {
                     ))
                     .zIndex(200)
             }
-            // Sleek Arc/Safari-style Link Hover Bubble
+            // Zen-styled Floating Status Pill (#statuspanel)
             if let link = tab.hoveredLink, !link.isEmpty {
+                let spaceTint = Theme.spaceColor(store.activeSpace.colorHex)
                 VStack {
                     Spacer()
                     HStack {
                         Text(link)
-                            .font(.system(size: 11.5))
+                            .font(Theme.font(size: 11.5, weight: .medium))
                             .foregroundStyle(Theme.ink)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(Theme.surface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
-                            .shadow(color: .black.opacity(0.1), radius: 8, y: 2)
+                            .background {
+                                Capsule()
+                                    .fill(Theme.surface)
+                                    .overlay(Capsule().fill(spaceTint.opacity(0.14)))
+                            }
+                            .overlay(Capsule().strokeBorder(Theme.borderHover, lineWidth: 0.8))
+                            .shadow(color: Theme.shadowSoft, radius: 8, y: 2)
                             .frame(maxWidth: 480, alignment: .leading)
                         Spacer()
                     }
-                    .padding(.leading, 12)
-                    .padding(.bottom, 8)
+                    .padding(.leading, 8)
+                    .padding(.bottom, 6)
                 }
                 .transition(.opacity)
                 .allowsHitTesting(false)
@@ -551,122 +684,241 @@ private struct TabStageView: View {
     }
 }
 
-/// Dual-pane stage for side-by-side tab browsing with an interactive draggable divider.
+/// Zen Split View stage supporting horizontal side-by-side and vertical stacked layouts,
+/// per-pane 34pt micro toolbars, 2pt active outline, and 3-dot gap resize grip.
 private struct SplitStageView: View {
     @ObservedObject var store: BrowserStore
     let split: SplitPair
     @ObservedObject var leftTab: Tab
     @ObservedObject var rightTab: Tab
     @ObservedObject var settings: SettingsStore
+    let pageRadius: CGFloat
     var isCommandPaletteVisible: Bool = false
 
-    private let dividerWidth: CGFloat = 8
+    private let dividerGap: CGFloat = 8
 
     var body: some View {
         GeometryReader { geo in
-            let totalW = geo.size.width
-            let usableW = max(100, totalW - dividerWidth)
-            let leftW = max(120, min(usableW - 120, usableW * CGFloat(split.ratio)))
-            let rightW = max(120, usableW - leftW)
+            if split.orientation == .vertical {
+                let totalH = geo.size.height
+                let usableH = max(120, totalH - dividerGap)
+                let topH = max(120, min(usableH - 120, usableH * CGFloat(split.ratio)))
+                let bottomH = max(120, usableH - topH)
 
-            HStack(spacing: 0) {
-                // Left Pane
-                paneView(for: leftTab, width: leftW)
+                VStack(spacing: 0) {
+                    paneView(for: leftTab, width: geo.size.width, height: topH)
+                    SplitDividerView(store: store, split: split, totalSpan: usableH)
+                        .frame(height: dividerGap)
+                    paneView(for: rightTab, width: geo.size.width, height: bottomH)
+                }
+            } else {
+                let totalW = geo.size.width
+                let usableW = max(120, totalW - dividerGap)
+                let leftW = max(120, min(usableW - 120, usableW * CGFloat(split.ratio)))
+                let rightW = max(120, usableW - leftW)
 
-                // Divider
-                SplitDividerView(
-                    store: store,
-                    split: split,
-                    totalWidth: usableW
-                )
-                .frame(width: dividerWidth)
-
-                // Right Pane
-                paneView(for: rightTab, width: rightW)
+                HStack(spacing: 0) {
+                    paneView(for: leftTab, width: leftW, height: geo.size.height)
+                    SplitDividerView(store: store, split: split, totalSpan: usableW)
+                        .frame(width: dividerGap)
+                    paneView(for: rightTab, width: rightW, height: geo.size.height)
+                }
             }
         }
         .coordinateSpace(name: "SplitStageCoordinateSpace")
     }
 
     @ViewBuilder
-    private func paneView(for tab: Tab, width: CGFloat) -> some View {
+    private func paneView(for tab: Tab, width: CGFloat, height: CGFloat) -> some View {
         let isFocused = store.activeTabId == tab.id
-        ZStack(alignment: .topTrailing) {
-            TabStageView(store: store, tab: tab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
-                .frame(width: width)
+        let spaceAccent = Theme.spaceColor(store.activeSpace.colorHex)
+        let shape = RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
 
-            // Pane Active Highlight
+        VStack(spacing: 0) {
+            ZenSplitPaneToolbar(
+                store: store,
+                split: split,
+                tab: tab,
+                isFocused: isFocused
+            )
+
+            TabStageView(store: store, tab: tab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
+        }
+        .frame(width: width, height: height)
+        .background(Theme.page)
+        .clipShape(shape)
+        .overlay {
             if isFocused {
-                RoundedRectangle(cornerRadius: 0)
-                    .strokeBorder(settings.accentColor.opacity(0.35), lineWidth: 1.5)
+                shape
+                    .strokeBorder(spaceAccent.opacity(0.75), lineWidth: 2.0)
+                    .allowsHitTesting(false)
+            } else {
+                shape
+                    .strokeBorder(Theme.border, lineWidth: 0.5)
                     .allowsHitTesting(false)
             }
-
-            // Quick Separate / Ungroup button in top-trailing corner of each pane (hide when Find bar is visible to prevent overlap)
-            if !tab.isFindBarVisible {
-                Button(action: {
-                    store.closeSplit(for: tab.id)
-                }) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(Theme.muted)
-                        .padding(5)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 8)
-                .padding(.trailing, 8)
-                .help("Separate Tabs (Ungroup)")
-            }
         }
-        .frame(width: width)
-        .clipped()
+        .shadow(
+            color: isFocused ? Theme.shadowLift : Color.clear,
+            radius: isFocused ? 8 : 0,
+            y: isFocused ? 3 : 0
+        )
     }
 }
 
-/// Draggable divider between two split view panes with resize cursor, double-click to reset, and context menu.
+/// 34pt Zen Per-Pane Split Toolbar (`zen-browser-toolbar.css`) with navigation, clickable domain pill, and layout menu.
+private struct ZenSplitPaneToolbar: View {
+    @ObservedObject var store: BrowserStore
+    let split: SplitPair
+    @ObservedObject var tab: Tab
+    let isFocused: Bool
+
+    var body: some View {
+        let domain = WebAddress.site(of: tab.url)
+
+        HStack(spacing: 4) {
+            HStack(spacing: 2) {
+                Button { tab.goBack() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(ZenPressableButtonStyle())
+                .disabled(!tab.canGoBack)
+                .opacity(tab.canGoBack ? (isFocused ? 0.85 : 0.45) : 0.25)
+
+                Button { tab.goForward() } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(ZenPressableButtonStyle())
+                .disabled(!tab.canGoForward)
+                .opacity(tab.canGoForward ? (isFocused ? 0.85 : 0.45) : 0.25)
+
+                Button {
+                    if tab.isLoading { tab.stopLoading() } else { tab.reload() }
+                } label: {
+                    Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(ZenPressableButtonStyle())
+                .opacity(isFocused ? 0.85 : 0.0)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                store.selectTab(id: tab.id)
+                store.focusAddressBar(prefill: true)
+            } label: {
+                Text(domain.isEmpty ? "New Tab" : domain)
+                    .font(Theme.font(size: 12, weight: .medium))
+                    .foregroundStyle(isFocused ? Theme.ink : Theme.muted)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(Theme.chromeHover.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(ZenPressableButtonStyle())
+
+            Spacer(minLength: 8)
+
+            Menu {
+                Button(split.orientation == .horizontal ? "Switch to Stacked" : "Switch to Side-by-Side", systemImage: split.orientation == .horizontal ? "rectangle.split.1x2" : "rectangle.split.2x1") {
+                    store.toggleSplitOrientation(splitPairId: split.id)
+                }
+                Button("Swap Panes", systemImage: "arrow.left.arrow.right") {
+                    store.swapSplit(splitPairId: split.id)
+                }
+                Button("Reset 50 / 50", systemImage: "equal") {
+                    store.setSplitRatio(splitPairId: split.id, ratio: 0.5)
+                }
+                Divider()
+                Button("Separate from Split", systemImage: "arrow.up.left.and.arrow.down.right") {
+                    store.closeSplit(for: tab.id)
+                }
+                Button("Close Pane", systemImage: "xmark", role: .destructive) {
+                    store.closeTab(id: tab.id)
+                }
+            } label: {
+                Image(systemName: split.orientation == .horizontal ? "rectangle.split.2x1" : "rectangle.split.1x2")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isFocused ? Theme.ink : Theme.muted)
+                    .frame(width: 26, height: 24)
+                    .background(Theme.chromeHover.opacity(isFocused ? 0.7 : 0.0), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .opacity(isFocused ? 1.0 : 0.0)
+        }
+        .foregroundStyle(Theme.ink)
+        .padding(.horizontal, 8)
+        .frame(height: 34)
+        .background(Theme.page)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Theme.border.opacity(0.75))
+                .frame(height: 0.5)
+        }
+    }
+}
+
+/// Zen 3-dot gap resizer between split panes supporting both horizontal and vertical orientation.
 private struct SplitDividerView: View {
     @ObservedObject var store: BrowserStore
     let split: SplitPair
-    let totalWidth: CGFloat
+    let totalSpan: CGFloat
 
     @State private var isHovered: Bool = false
 
     var body: some View {
+        let isVertical = (split.orientation == .vertical)
         ZStack {
             Color.clear
                 .contentShape(Rectangle())
 
-            // Hairline separator
-            Rectangle()
-                .fill(Theme.border)
-                .frame(width: 1)
-
-            // Pill Grab Handle
-            Capsule()
-                .fill(isHovered ? Theme.muted : Theme.faint.opacity(0.5))
-                .frame(width: 3.5, height: 28)
-                .animation(.easeInOut(duration: 0.15), value: isHovered)
+            Group {
+                if isVertical {
+                    HStack(spacing: 4) {
+                        ForEach(0..<3, id: \.self) { _ in
+                            Circle().frame(width: 3, height: 3)
+                        }
+                    }
+                } else {
+                    VStack(spacing: 4) {
+                        ForEach(0..<3, id: \.self) { _ in
+                            Circle().frame(width: 3, height: 3)
+                        }
+                    }
+                }
+            }
+            .foregroundStyle(isHovered ? Theme.ink : Theme.faint)
+            .opacity(isHovered ? 0.85 : 0.45)
+            .animation(.easeInOut(duration: 0.14), value: isHovered)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .systemCursor(.resizeLeftRight)
-        .onHover { hovering in
-            isHovered = hovering
-        }
+        .systemCursor(isVertical ? .resizeUpDown : .resizeLeftRight)
+        .onHover { isHovered = $0 }
         .gesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .named("SplitStageCoordinateSpace"))
                 .onChanged { value in
-                    let newRatio = min(0.8, max(0.2, Double(value.location.x / totalWidth)))
+                    let coord = isVertical ? value.location.y : value.location.x
+                    let newRatio = min(0.8, max(0.2, Double(coord / max(1, totalSpan))))
                     store.setSplitRatio(splitPairId: split.id, ratio: newRatio)
                 }
         )
         .onTapGesture(count: 2) {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
+            withAnimation(Theme.Motion.compactSpring) {
                 store.setSplitRatio(splitPairId: split.id, ratio: 0.5)
             }
         }
         .contextMenu {
+            Button(isVertical ? "Switch to Side-by-Side" : "Switch to Stacked") {
+                store.toggleSplitOrientation(splitPairId: split.id)
+            }
             Button("Swap Panes") {
                 store.swapSplit(splitPairId: split.id)
             }
@@ -889,6 +1141,127 @@ final class CursorNSView: NSView {
 extension View {
     func systemCursor(_ cursor: NSCursor) -> some View {
         background(CursorRectView(cursor: cursor))
+    }
+}
+
+// MARK: - Zen Stage Atmosphere, Top Loading Capsule & Floating Toast
+
+private struct ZenWindowAtmosphere: View {
+    let space: Space
+    let isPrivate: Bool
+    let isWindowMain: Bool
+    let grayInactive: Bool
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            if reduceTransparency {
+                Theme.frame
+            } else {
+                ZenVisualEffectView(
+                    material: .underWindowBackground,
+                    blendingMode: .behindWindow,
+                    followsActiveState: grayInactive
+                )
+            }
+
+            if isPrivate {
+                Color(hex: 0x0B0A0B, opacity: colorScheme == .dark ? 0.72 : 0.85)
+            } else {
+                let stops = spaceGradientColors
+                let washAlpha = space.gradientOpacity ?? (colorScheme == .dark ? 0.32 : 0.24)
+                LinearGradient(
+                    colors: stops,
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .opacity(isWindowMain || !grayInactive ? washAlpha : washAlpha * 0.55)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: space.id)
+
+                let grainAlpha = space.grainIntensity ?? (colorScheme == .dark ? 0.08 : 0.05)
+                if grainAlpha > 0.005 {
+                    Image("FirstLightGrain")
+                        .resizable(resizingMode: .tile)
+                        .opacity(grainAlpha)
+                        .blendMode(.overlay)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+    }
+
+    private var spaceGradientColors: [Color] {
+        if let custom = space.gradientColors, custom.count >= 2 {
+            return Theme.ZenColor.oklabStops(between: custom[0], and: custom[1], steps: 6)
+        }
+        if let single = space.gradientColors?.first {
+            return [Color(hex: single), Color(hex: single).opacity(0.65)]
+        }
+        let accent = Theme.spaceColor(space.colorHex)
+        return [
+            accent.opacity(0.38),
+            Theme.frameWash.opacity(0.75),
+            accent.opacity(0.18)
+        ]
+    }
+}
+
+private struct ZenTopLoadingBar: View {
+    let progress: Double
+    let accent: Color
+
+    @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let clamped = max(0.08, min(1.0, progress))
+        ZStack(alignment: .leading) {
+            Capsule()
+                .fill(Theme.chromeFill)
+                .frame(width: 96, height: 3.5)
+
+            Capsule()
+                .fill(accent.opacity(0.85))
+                .frame(width: max(14, 96 * CGFloat(clamped)), height: 3.5)
+                .opacity(pulse ? 0.72 : 1.0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: clamped)
+        }
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+    }
+}
+
+private struct ZenToastPill: View {
+    let item: ToastCenter.ToastItem
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
+        HStack(spacing: 7) {
+            Image(systemName: item.icon)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+            Text(item.message)
+                .font(Theme.font(size: 12, weight: .medium))
+                .foregroundStyle(Theme.ink)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background {
+            ZenVisualEffectView(material: .hudWindow, blendingMode: .withinWindow, followsActiveState: false)
+                .clipShape(shape)
+                .overlay { shape.fill(Theme.commandVeil) }
+        }
+        .overlay {
+            shape.strokeBorder(Theme.borderHover, lineWidth: 0.5)
+        }
+        .shadow(color: Theme.shadowLift, radius: 10, y: 4)
     }
 }
 

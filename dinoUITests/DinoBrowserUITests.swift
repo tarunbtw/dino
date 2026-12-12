@@ -120,4 +120,53 @@ final class DinoBrowserUITests: XCTestCase {
         let labelText = (renamedLabel.value as? String) ?? renamedLabel.label
         XCTAssertTrue(labelText.contains("1234"), "Expected '1234' in '\(labelText)'")
     }
+
+    func testSettingsSearchThemeAndLayoutControls() throws {
+        let app = launchApp()
+
+        app.typeKey(",", modifierFlags: .command)
+        let settingsSearch = app.textFields["dino.settings.search"]
+        XCTAssertTrue(settingsSearch.waitForExistence(timeout: 6), "⌘, should open dino://settings with live search field")
+
+        let lightCard = app.buttons["dino.settings.theme.light"]
+        let darkCard = app.buttons["dino.settings.theme.dark"]
+        XCTAssertTrue(lightCard.waitForExistence(timeout: 4), "Light theme card should render in General settings")
+        lightCard.click()
+        XCTAssertTrue(darkCard.waitForExistence(timeout: 4), "Dark theme card should stay accessible after switching to Light")
+        darkCard.click()
+
+        let collapsedCard = app.buttons["dino.settings.layout.collapsed"]
+        let expandedCard = app.buttons["dino.settings.layout.expanded"]
+        XCTAssertTrue(collapsedCard.waitForExistence(timeout: 4), "Collapsed layout card should appear in General settings")
+        collapsedCard.click()
+
+        let newTabBtn = app.buttons["dino.sidebar.newTab"]
+        XCTAssertTrue(newTabBtn.waitForExistence(timeout: 4), "Collapsed rail should keep dino.sidebar.newTab accessible")
+        expandedCard.click()
+
+        settingsSearch.click()
+        app.typeText("spaces")
+        let spacesSection = app.buttons["dino.settings.section.spaces"]
+        XCTAssertTrue(spacesSection.waitForExistence(timeout: 4), "Filtering settings for 'spaces' should show Spaces rail item")
+    }
+
+    func testSidebarCollapseAndCompactShortcuts() throws {
+        let app = launchApp()
+
+        let newTabBtn = app.buttons["dino.sidebar.newTab"]
+        XCTAssertTrue(newTabBtn.waitForExistence(timeout: 5), "Sidebar New tab button should exist in Expanded mode")
+
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertTrue(newTabBtn.waitForExistence(timeout: 4), "⌘S should toggle to Collapsed rail while preserving New tab button")
+
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertTrue(newTabBtn.waitForExistence(timeout: 4), "⌘S again should restore Expanded mode")
+
+        app.typeKey("c", modifierFlags: [.command, .option])
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        XCTAssertTrue(app.windows.firstMatch.exists, "⌘⌥C compact mode should keep window responsive")
+
+        app.typeKey("c", modifierFlags: [.command, .option])
+        XCTAssertTrue(newTabBtn.waitForExistence(timeout: 4), "⌘⌥C again should un-compact and restore New tab button")
+    }
 }

@@ -2,8 +2,8 @@
 //  VerticalSidebarView.swift
 //  dino
 //
-//  Firn-style vertical sidebar: traffic lights, sidebar toggle, navigation chevrons,
-//  address bar with resting domain, space tabs list with + New tab, and centered space profile switcher.
+//  Zen-style vertical workspace rail supporting Expanded (163..500pt),
+//  Collapsed Icon-Only (66pt), and Compact Floating Acrylic modes.
 //
 
 import SwiftUI
@@ -12,11 +12,14 @@ import AppKit
 struct VerticalSidebarView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var settings: SettingsStore
+    var isFloatingPeek: Bool = false
 
     @State private var draggingTabId: UUID? = nil
     @State private var dragOffset: CGFloat = 0
     @State private var isSettling: Bool = false
     @State private var isHoveringNewTab: Bool = false
+    @State private var isHoveringSidebar: Bool = false
+    @State private var isHoveringResizer: Bool = false
     @State private var dragStartWidth: Double? = nil
     @State private var groupFrames: [UUID: CGRect] = [:]
 
@@ -24,32 +27,63 @@ struct VerticalSidebarView: View {
     private let tabRowSpacing: CGFloat = Theme.rowSpacing
     private var tabStep: CGFloat { tabRowHeight + tabRowSpacing }
 
-    private var sidebarWidth: CGFloat { CGFloat(settings.sidebarWidth) }
+    private var isCollapsedMode: Bool {
+        !isFloatingPeek && settings.sidebarLayoutMode == .collapsed
+    }
+
+    private var sidebarWidth: CGFloat {
+        isCollapsedMode ? 66 : CGFloat(settings.sidebarWidth)
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header: Traffic lights, Sidebar door, Back/Forward
-            headerSection
-                .padding(.top, store.menuBarDrop)
+        Group {
+            if isCollapsedMode {
+                collapsedSidebarBody
+            } else {
+                expandedSidebarBody
+            }
+        }
+        .frame(width: sidebarWidth)
+        .onHover { isHoveringSidebar = $0 }
+        .overlay(alignment: settings.sidebarOnRight ? .leading : .trailing) {
+            if !isCollapsedMode && !isFloatingPeek {
+                sidebarResizeHandle
+            }
+        }
+    }
 
-            // Address bar with domain & reload
+    // MARK: - Expanded / Compact Floating Sidebar
+
+    @ViewBuilder
+    private var expandedSidebarBody: some View {
+        VStack(spacing: 0) {
+            headerSection
+                .padding(.top, isFloatingPeek ? 0 : store.menuBarDrop)
+
             addressBarSection
 
-            // Basecamp Pinned Tiles (if any)
             if !store.basecampTabs.isEmpty {
                 BasecampGrid(store: store, sidebarWidth: sidebarWidth)
-
-                Rectangle()
-                    .fill(Theme.activeTabHairline)
-                    .frame(height: 0.5)
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 6)
             }
 
-            // Tabs List for Active Space
+            ZenPinnedSeparator(
+                store: store,
+                isSidebarHovered: isHoveringSidebar
+            )
+
+            // Current Workspace Indicator Header
+            ZenWorkspaceHeader(store: store)
+                .padding(.bottom, 2)
+
+            if settings.showNewTabAtTop {
+                newTabRow
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 2)
+            }
+
+            // Scrollable Folders & Tabs
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: tabRowSpacing) {
-                    // Tab Groups for Active Space
                     ForEach(store.tabGroupsForActiveSpace) { group in
                         TabGroupCardView(store: store, group: group)
                             .background(
@@ -62,7 +96,6 @@ struct VerticalSidebarView: View {
                             )
                     }
 
-                    // Loose Everyday Tabs & Unified Split Rows
                     let items = looseTabItems
                     let visualAnchorTabs: [Tab] = items.map { item in
                         switch item {
@@ -96,8 +129,9 @@ struct VerticalSidebarView: View {
                         }
                     }
 
-                    // + New tab button
-                    newTabRow
+                    if !settings.showNewTabAtTop {
+                        newTabRow
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.top, 2)
@@ -116,17 +150,91 @@ struct VerticalSidebarView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Audio & Media Mini-Player Capsule
             MiniPlayer(store: store)
 
-            // Centered Space Profile Row
             footerSection
                 .padding(.horizontal, 10)
         }
-        .frame(width: sidebarWidth)
-        .background(Theme.frame.ignoresSafeArea())
-        .overlay(alignment: .trailing) {
-            sidebarResizeHandle
+    }
+
+    // MARK: - Collapsed 66pt Icon Rail
+
+    @ViewBuilder
+    private var collapsedSidebarBody: some View {
+        VStack(spacing: 6) {
+            if !settings.sidebarOnRight {
+                WindowLights(
+                    monoAtRest: settings.useMonoWindowControls,
+                    isWindowActive: store.isWindowMain,
+                    isCompactWidth: true
+                )
+                .frame(width: 66, height: 28)
+                .padding(.top, store.menuBarDrop + 4)
+            } else {
+                Spacer().frame(height: Theme.pageInset + store.menuBarDrop)
+            }
+
+            // Expand + Omnibox + New Tab Controls
+            HStack(spacing: 4) {
+                Door(icon: settings.sidebarOnRight ? "sidebar.trailing" : "sidebar.leading", help: "Expand Sidebar (⌘S)") {
+                    withAnimation(Theme.Motion.compactSpring) {
+                        settings.sidebarLayoutMode = .expanded
+                    }
+                }
+                Door(icon: "magnifyingglass", help: "Open URL / Search (⌘L)") {
+                    store.focusAddressBar(prefill: true)
+                }
+            }
+            .padding(.horizontal, 6)
+
+            Button {
+                store.openNewTabOmnibox()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: 44, height: 34)
+                    .background(Theme.chromeFill, in: RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
+            }
+            .buttonStyle(ZenPressableButtonStyle())
+            .accessibilityIdentifier("dino.sidebar.newTab")
+            .contextMenu {
+                Button("New Tab Group", systemImage: "folder.badge.plus") {
+                    settings.sidebarLayoutMode = .expanded
+                    store.createTabGroup()
+                }
+                Button("Expand Sidebar", systemImage: "sidebar.leading") {
+                    settings.sidebarLayoutMode = .expanded
+                }
+                Button("Compact Mode (Auto-Hide)", systemImage: "rectangle.inset.filled.and.person.filled") {
+                    settings.sidebarLayoutMode = .compact
+                }
+            }
+            .help("New tab (⌘T)")
+
+            if !store.basecampTabs.isEmpty {
+                BasecampGrid(store: store, sidebarWidth: sidebarWidth, isCollapsedRail: true)
+            }
+
+            Rectangle()
+                .fill(Theme.border)
+                .frame(width: 34, height: 0.5)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 4) {
+                    ForEach(store.openTabs) { tab in
+                        CollapsedTabIconButton(store: store, tab: tab, isActive: tab.id == store.activeTabId)
+                    }
+                }
+                .padding(.horizontal, 9)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            VStack(spacing: 6) {
+                SpaceRow(store: store, isCollapsedRail: true)
+                DownloadsButton(store: store)
+            }
+            .padding(.bottom, Theme.pageInset)
         }
     }
 
@@ -134,12 +242,27 @@ struct VerticalSidebarView: View {
     @ViewBuilder
     private var headerSection: some View {
         HStack(spacing: 2) {
-            WindowLights()
-                .frame(width: Theme.trafficLightsWidth, height: Theme.rowHeight)
+            if !settings.sidebarOnRight || isFloatingPeek {
+                WindowLights(monoAtRest: settings.useMonoWindowControls, isWindowActive: store.isWindowMain)
+                    .frame(width: Theme.trafficLightsWidth, height: Theme.rowHeight)
+            }
 
-            Door(icon: "sidebar.leading", help: "Hide sidebar (⌘S)") {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-                    settings.toggleSidebarCollapsed()
+            Door(icon: settings.sidebarOnRight ? "sidebar.trailing" : "sidebar.leading", help: "Toggle Sidebar / Compact Mode (⌘S)") {
+                settings.toggleSidebarCollapsed()
+            }
+            .contextMenu {
+                Button("Expanded Sidebar") {
+                    withAnimation(Theme.Motion.compactSpring) { settings.sidebarLayoutMode = .expanded }
+                }
+                Button("Collapsed Icon Rail") {
+                    withAnimation(Theme.Motion.compactSpring) { settings.sidebarLayoutMode = .collapsed }
+                }
+                Button("Compact Mode (Auto-Hide)") {
+                    withAnimation(Theme.Motion.compactSpring) { settings.sidebarLayoutMode = .compact }
+                }
+                Divider()
+                Button(settings.sidebarOnRight ? "Move Sidebar to Left" : "Move Sidebar to Right") {
+                    withAnimation(Theme.Motion.compactSpring) { settings.sidebarOnRight.toggle() }
                 }
             }
 
@@ -180,29 +303,30 @@ struct VerticalSidebarView: View {
     // MARK: - New Tab Row
     @ViewBuilder
     private var newTabRow: some View {
-        Button(action: {
+        Button {
             if store.isPickingSplit {
                 store.commitSplitPickWithNewTab(selectAnchor: false)
             } else {
                 store.openNewTabOmnibox()
             }
-        }) {
+        } label: {
             HStack(spacing: 8) {
                 Image(systemName: "plus")
                     .font(.system(size: 13, weight: .medium))
-                Text("New tab")
+                Text("New Tab")
                     .font(Theme.tabFont)
                 Spacer()
             }
-            .foregroundStyle(Theme.muted)
+            .foregroundStyle(isHoveringNewTab ? Theme.ink : Theme.muted)
             .padding(.horizontal, 10)
             .frame(height: Theme.rowHeight)
-            .background(isHoveringNewTab ? Theme.hover : Color.clear, in: RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
-            .contentShape(Rectangle())
+            .background(isHoveringNewTab ? Theme.chromeHover : Color.clear, in: RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ZenPressableButtonStyle(scale: Theme.Motion.tabPressScale))
         .accessibilityIdentifier("dino.sidebar.newTab")
         .onHover { isHoveringNewTab = $0 }
+        .animation(Theme.Motion.hover, value: isHoveringNewTab)
         .contextMenu {
             Button("New Tab Group", systemImage: "folder.badge.plus") {
                 store.createTabGroup()
@@ -211,44 +335,62 @@ struct VerticalSidebarView: View {
         .help("New tab (⌘T)")
     }
 
-    // MARK: - Centered Space Row with Downloads & Overflow Buttons
+    // MARK: - Footer Section (Zen Library + Space Icon Strip + Quick Space Action)
     @ViewBuilder
     private var footerSection: some View {
         HStack(spacing: 6) {
-            SpaceRow(store: store)
-
             DownloadsButton(store: store)
 
-            OverflowButton(store: store)
+            if !store.driftedTabs.isEmpty {
+                OverflowButton(store: store)
+            }
+
+            SpaceRow(store: store)
+
+            Door(icon: "plus", help: "New Space") {
+                store.isShowingNewSpaceSheet = true
+            }
         }
+        .frame(height: 36)
         .padding(.bottom, Theme.pageInset)
     }
 
     // MARK: - Sidebar Resize Handle
     private var sidebarResizeHandle: some View {
-        Rectangle()
-            .fill(Color.clear)
-            .frame(width: 6)
-            .contentShape(Rectangle().inset(by: -3))
-            .systemCursor(.resizeLeftRight)
-            .gesture(
-                DragGesture(minimumDistance: 1)
-                    .onChanged { value in
-                        let startWidth = dragStartWidth ?? settings.sidebarWidth
-                        if dragStartWidth == nil {
-                            dragStartWidth = startWidth
-                        }
-                        settings.sidebarWidth = min(360, max(180, startWidth + Double(value.translation.width)))
+        ZStack {
+            Rectangle()
+                .fill(Color.clear)
+                .frame(width: 8)
+
+            Capsule()
+                .fill(Theme.spaceColor(store.activeSpace.colorHex).opacity(0.75))
+                .frame(width: 3, height: isHoveringResizer || dragStartWidth != nil ? 44 : 0)
+                .opacity(isHoveringResizer || dragStartWidth != nil ? 0.9 : 0)
+                .animation(.easeOut(duration: 0.16), value: isHoveringResizer || dragStartWidth != nil)
+        }
+        .frame(width: 8)
+        .contentShape(Rectangle())
+        .systemCursor(.resizeLeftRight)
+        .onHover { isHoveringResizer = $0 }
+        .gesture(
+            DragGesture(minimumDistance: 1)
+                .onChanged { value in
+                    let startWidth = dragStartWidth ?? settings.sidebarWidth
+                    if dragStartWidth == nil {
+                        dragStartWidth = startWidth
                     }
-                    .onEnded { _ in
-                        dragStartWidth = nil
-                    }
-            )
-            .onTapGesture(count: 2) {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-                    settings.sidebarWidth = 240
+                    let signedDelta = settings.sidebarOnRight ? -value.translation.width : value.translation.width
+                    settings.sidebarWidth = min(500, max(163, startWidth + Double(signedDelta)))
                 }
+                .onEnded { _ in
+                    dragStartWidth = nil
+                }
+        )
+        .onTapGesture(count: 2) {
+            withAnimation(Theme.Motion.compactSpring) {
+                settings.sidebarWidth = 240
             }
+        }
     }
 
     // MARK: - Loose Tab Items (Unified Split Rows)
@@ -361,6 +503,105 @@ struct VerticalSidebarView: View {
     }
 }
 
+/// Hairline separator between Essentials and Workspace header that reveals a clean "Clear" sweep trigger on hover.
+private struct ZenPinnedSeparator: View {
+    @ObservedObject var store: BrowserStore
+    let isSidebarHovered: Bool
+    @State private var isHoveringClear = false
+
+    var body: some View {
+        let hasSweepable = store.openTabs.contains(where: { $0.id != store.activeTabId && !$0.isPlayingAudio })
+        ZStack(alignment: .trailing) {
+            Rectangle()
+                .fill(Theme.border)
+                .frame(height: 0.5)
+                .opacity((isSidebarHovered && hasSweepable) ? 0.35 : 1.0)
+
+            if isSidebarHovered && hasSweepable {
+                Button {
+                    var tidied = 0
+                    for tab in store.openTabs where tab.id != store.activeTabId && !tab.isPlayingAudio && tab.groupId == nil {
+                        store.drift(tab: tab)
+                        tidied += 1
+                    }
+                    if tidied > 0 {
+                        ToastCenter.shared.show("Tidied \(tidied) tab\(tidied == 1 ? "" : "s")", icon: "archivebox")
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 8.5, weight: .bold))
+                        Text("Clear")
+                            .font(Theme.font(size: 10, weight: .medium))
+                    }
+                    .foregroundStyle(isHoveringClear ? Theme.ink : Theme.faint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Theme.chromeHover, in: Capsule())
+                }
+                .buttonStyle(ZenPressableButtonStyle())
+                .onHover { isHoveringClear = $0 }
+                .transition(.opacity)
+                .help("Tidy inactive ungrouped tabs")
+            }
+        }
+        .frame(height: 18)
+        .padding(.horizontal, 12)
+        .animation(Theme.Motion.toolbar, value: isSidebarHovered)
+    }
+}
+
+private struct CollapsedTabIconButton: View {
+    @ObservedObject var store: BrowserStore
+    @ObservedObject var tab: Tab
+    let isActive: Bool
+    @State private var isHovering = false
+
+    var body: some View {
+        Button {
+            store.selectTab(id: tab.id)
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
+                    .fill(isActive ? Theme.activeTab : (isHovering ? Theme.chromeHover : Color.clear))
+                    .frame(width: 44, height: 36)
+                    .overlay {
+                        if tab.isInternalPage {
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.muted)
+                        } else if let favicon = tab.favicon {
+                            Image(nsImage: favicon)
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFit()
+                                .frame(width: 17, height: 17)
+                                .clipShape(RoundedRectangle(cornerRadius: 3))
+                                .opacity(tab.tier == .cold && !isActive ? 0.55 : 1.0)
+                        } else {
+                            Image(systemName: tab.isBlank ? "macwindow" : "globe")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(isActive ? Theme.ink : Theme.muted)
+                        }
+                    }
+
+                if tab.isAgentDriving {
+                    Circle()
+                        .fill(Theme.spaceColor(store.activeSpace.colorHex))
+                        .frame(width: 6, height: 6)
+                        .padding(4)
+                }
+            }
+        }
+        .buttonStyle(ZenPressableButtonStyle())
+        .onHover { isHovering = $0 }
+        .help(tab.title.isEmpty ? (tab.url?.host ?? "Tab") : tab.title)
+        .contextMenu {
+            Button("Close Tab") { store.closeTab(id: tab.id) }
+        }
+    }
+}
+
 private struct TabGroupBoundsPreferenceKey: PreferenceKey {
     static let defaultValue: [UUID: CGRect] = [:]
     static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
@@ -379,80 +620,130 @@ struct VerticalTabRowView: View {
     let onDragEnded: (CGFloat, CGPoint) -> Void
 
     @State private var isHovered: Bool = false
+    @State private var isPressed: Bool = false
 
     var body: some View {
+        rowContent
+            .padding(.horizontal, 10)
+            .frame(height: Theme.rowHeight)
+            .background { rowBackground }
+            .contentShape(RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
+            .onTapGesture { store.selectTab(id: tab.id) }
+            .offset(y: offsetY)
+            .zIndex(isDragging ? 100 : (isActive ? 1 : 0))
+            .shadow(color: .black.opacity(isDragging ? 0.16 : 0), radius: 8, y: 2)
+            .scaleEffect(isDragging ? 1.02 : (isPressed ? Theme.Motion.tabPressScale : 1.0))
+            .gesture(dragReorderGesture)
+            .onHover { isHovered = $0 }
+            .animation(Theme.Motion.hover, value: isHovered)
+            .help(displayTitle)
+            .contextMenu { rowContextMenu }
+    }
+
+    private var dragReorderGesture: some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .named("VerticalSidebarSpace"))
+            .onChanged { value in
+                onDragChanged(value.translation.height, value.location)
+            }
+            .onEnded { value in
+                onDragEnded(value.translation.height, value.location)
+            }
+    }
+
+    @ViewBuilder
+    private var rowBackground: some View {
+        if isActive {
+            ActiveTabBackground(spaceTint: Theme.spaceColor(store.activeSpace.colorHex))
+        } else {
+            RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
+                .fill(isHovered ? Theme.chromeHover : Color.clear)
+        }
+    }
+
+    @ViewBuilder
+    private var rowContent: some View {
+        let isCold = (tab.tier == .cold && !isActive)
+        let titleColor: Color = isActive ? Theme.ink : (isCold ? Theme.faint : Theme.muted)
+        let fontWeight: Font.Weight = isActive ? .medium : .regular
+
         HStack(spacing: 8) {
-            tabIconView
-                .frame(width: 16, height: 16)
+            ZStack(alignment: .bottomTrailing) {
+                tabIconView
+                    .frame(width: 16, height: 16)
+                    .opacity(isCold ? 0.55 : 1.0)
+
+                if tab.isAgentDriving {
+                    Circle()
+                        .fill(Theme.spaceColor(store.activeSpace.colorHex))
+                        .frame(width: 5.5, height: 5.5)
+                        .offset(x: 2, y: 2)
+                }
+            }
 
             Text(displayTitle)
-                .font(.system(size: 13, weight: isActive ? .medium : .regular))
+                .font(.system(size: 13, weight: fontWeight))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .foregroundStyle(isActive ? Theme.ink : Theme.muted)
+                .foregroundStyle(titleColor)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            if isHovered {
-                Button(action: {
-                    store.closeTab(id: tab.id)
-                }) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Theme.faint)
+            if tab.isPlayingAudio {
+                Button {
+                    tab.toggleMute()
+                } label: {
+                    Image(systemName: tab.isAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Theme.muted)
                         .frame(width: 18, height: 18)
+                }
+                .buttonStyle(ZenPressableButtonStyle())
+                .help(tab.isAudioMuted ? "Unmute Tab" : "Mute Tab")
+            }
+
+            if isHovered {
+                Button {
+                    store.closeTab(id: tab.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
+                        .frame(width: 18, height: 18)
+                        .background(Theme.chromeHover, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ZenPressableButtonStyle())
                 .help("Close tab (⌘W)")
+                .transition(.opacity)
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: Theme.rowHeight)
-        .background {
-            if isActive {
-                ActiveTabBackground()
-            } else {
-                RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
-                    .fill(isHovered ? Theme.hover : Color.clear)
-            }
-        }
-        .contentShape(RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
-        .onTapGesture {
-            store.selectTab(id: tab.id)
-        }
-        .offset(y: offsetY)
-        .zIndex(isDragging ? 100 : (isActive ? 1 : 0))
-        .shadow(color: .black.opacity(isDragging ? 0.16 : 0), radius: 8, y: 2)
-        .scaleEffect(isDragging ? 1.02 : 1.0)
-        .gesture(
-            DragGesture(minimumDistance: 3, coordinateSpace: .named("VerticalSidebarSpace"))
-                .onChanged { value in
-                    onDragChanged(value.translation.height, value.location)
-                }
-                .onEnded { value in
-                    onDragEnded(value.translation.height, value.location)
-                }
-        )
-        .onHover { isHovered = $0 }
-        .help(displayTitle)
-        .contextMenu {
+    }
+
+    @ViewBuilder
+    private var rowContextMenu: some View {
             Button("Reload") {
                 tab.reload()
             }
             Button("Duplicate Tab") {
                 store.newTab(url: tab.url, isIncognito: tab.isIncognito, select: true)
             }
+            if let url = tab.url, !tab.isBlank {
+                Button("Copy URL", systemImage: "link") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                    ToastCenter.shared.show("Copied URL", icon: "link")
+                }
+            }
             Button("Open as Split", systemImage: "rectangle.split.2x1") {
                 store.pickSplit(beside: tab)
             }
-            Button(tab.place == .basecamp ? "Remove from Basecamp" : "Add to Basecamp") {
+            Button(tab.place == .basecamp ? "Remove from Essentials" : "Add to Essentials") {
                 store.togglePin(tabId: tab.id)
             }
-            Button("New Group with Tab", systemImage: "folder.badge.plus") {
+            Button("New Folder with Tab", systemImage: "folder.badge.plus") {
                 store.createTabGroup(spaceId: tab.spaceId, initialTabId: tab.id)
             }
             if !store.tabGroupsForActiveSpace.isEmpty || tab.groupId != nil {
-                Menu("Move to Group") {
+                Menu("Move to Folder") {
                     ForEach(store.tabGroupsForActiveSpace) { grp in
                         Button(grp.name) {
                             store.moveTab(tabId: tab.id, toGroupId: grp.id)
@@ -460,7 +751,7 @@ struct VerticalTabRowView: View {
                     }
                     if tab.groupId != nil {
                         Divider()
-                        Button("Remove from Group") {
+                        Button("Remove from Folder") {
                             store.moveTab(tabId: tab.id, toGroupId: nil)
                         }
                     }
@@ -473,7 +764,6 @@ struct VerticalTabRowView: View {
             Button("Close Tab") {
                 store.closeTab(id: tab.id)
             }
-        }
     }
 
     @ViewBuilder
@@ -534,20 +824,25 @@ private struct SidebarNavButtons: View {
     }
 }
 
-/// The tab on screen: a lifted HeroUI surface card.
+/// Selected vertical tab background (`--tab-background-color-selected` tinted faintly with active Space accent).
 private struct ActiveTabBackground: View {
+    let spaceTint: Color
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
         shape
             .fill(Theme.activeTab)
             .overlay {
-                shape.strokeBorder(Theme.border, lineWidth: 1)
+                shape.fill(spaceTint.opacity(0.06))
             }
-            .shadow(color: Theme.shadowSoft, radius: 2, y: 1)
+            .overlay {
+                shape.strokeBorder(Theme.border, lineWidth: 0.5)
+            }
+            .shadow(color: Theme.shadowSoft, radius: 1.5, y: 0.8)
     }
 }
 
-/// Dedicated address bar observing the active Tab directly so KVO loading progress updates stream smoothly without mouse hover.
+/// Hover-clean Zen URL pill: shows domain cleanly at rest; reveals copy/zoom/extension/bookmark/reload controls on hover.
 private struct SidebarAddressBar: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var settings: SettingsStore
@@ -558,18 +853,23 @@ private struct SidebarAddressBar: View {
 
     var body: some View {
         let rawSite = WebAddress.site(of: tab.url)
-        let displaySite = isLookout ? (rawSite.isEmpty ? "Lookout" : "Lookout: \(rawSite)") : rawSite
+        let displaySite = isLookout ? (rawSite.isEmpty ? "Glance" : "Glance: \(rawSite)") : rawSite
         let canBookmark = !tab.isBlank && tab.url != nil && !isLookout
         let isBookmarked = tab.url.map { settings.isBookmarked($0.absoluteString) } ?? false
-        let fieldShape = RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous)
+        let fieldShape = RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
 
-        HStack(spacing: 6) {
-            Button(action: {
+        HStack(spacing: 4) {
+            Button {
                 store.focusAddressBar(prefill: true)
-            }) {
-                HStack(spacing: 0) {
-                    Text(displaySite.isEmpty ? "Search or enter address" : displaySite)
-                        .font(Theme.tabFont)
+            } label: {
+                HStack(spacing: 5) {
+                    if tab.url?.scheme == "https" && !tab.isBlank {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Theme.faint)
+                    }
+                    Text(displaySite.isEmpty ? "Search or enter URL" : displaySite)
+                        .font(Theme.font(size: 12.5, weight: .medium))
                         .foregroundStyle(displaySite.isEmpty ? Theme.faint : Theme.ink)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -586,66 +886,84 @@ private struct SidebarAddressBar: View {
                 } label: {
                     Text("\(Int(round(tab.currentZoom * 100)))%")
                         .font(Theme.font(size: 10, weight: .semibold))
+                        .monospacedDigit()
                         .foregroundStyle(Theme.muted)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
-                        .background(Theme.surfaceActive, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .background(Theme.chromeActive, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ZenPressableButtonStyle())
                 .help("Reset Zoom (⌘0)")
             }
 
             ExtensionActionBar(store: store)
+                .opacity(isHovering ? 1 : 0)
+                .allowsHitTesting(isHovering)
+                .frame(width: isHovering ? nil : 0)
+                .clipped()
 
-            if (isHovering || isBookmarked) && canBookmark {
-                Button(action: {
-                    store.toggleBookmark(for: tab)
-                }) {
-                    Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(isBookmarked ? Theme.accent : Theme.muted)
+            if isHovering {
+                if let url = tab.url, !tab.isBlank {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                        ToastCenter.shared.show("Copied URL", icon: "link")
+                    } label: {
+                        Image(systemName: "link")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ZenPressableButtonStyle())
+                    .help("Copy URL (⌘⇧C)")
+                    .transition(.opacity)
+                }
+
+                if canBookmark {
+                    Button {
+                        store.toggleBookmark(for: tab)
+                    } label: {
+                        Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(isBookmarked ? Theme.accent : Theme.muted)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ZenPressableButtonStyle())
+                    .help(isBookmarked ? "Remove bookmark (⌘D)" : "Bookmark this tab (⌘D)")
+                    .transition(.opacity)
+                }
+
+                Button {
+                    if tab.isLoading { tab.stopLoading() } else { tab.reload() }
+                } label: {
+                    Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Theme.muted)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .help(isBookmarked ? "Remove bookmark (⌘D)" : "Bookmark this tab (⌘D)")
+                .buttonStyle(ZenPressableButtonStyle())
+                .help(tab.isLoading ? "Stop loading" : "Reload this page (⌘R)")
                 .transition(.opacity)
             }
-
-            Button(action: {
-                if tab.isLoading { tab.stopLoading() } else { tab.reload() }
-            }) {
-                Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Theme.muted)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(tab.isLoading ? "Stop loading" : "Reload this page (⌘R)")
         }
         .padding(.horizontal, 10)
-        .frame(height: Theme.rowHeight)
+        .frame(height: 36)
         .background {
             fieldShape
-                .fill(isHovering ? Theme.surfaceHover : Theme.surface)
+                .fill(isHovering ? Theme.chromeActive : Theme.chromeFill)
                 .overlay {
-                    LoadingFrost(
-                        isLoading: tab.isLoading,
-                        progress: tab.estimatedProgress
-                    )
-                    .clipShape(fieldShape)
-                }
-                .overlay {
-                    fieldShape.strokeBorder(isHovering ? Theme.borderHover : Theme.border, lineWidth: 1)
+                    fieldShape.strokeBorder(isHovering ? Theme.borderHover : Theme.border, lineWidth: 0.5)
                 }
         }
         .contentShape(fieldShape)
         .onHover { isHovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: isHovering)
+        .animation(Theme.Motion.toolbar, value: isHovering)
         .padding(.horizontal, 8)
         .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.bottom, 8)
     }
 }
 
@@ -654,14 +972,14 @@ private struct EmptyAddressBar: View {
     @State private var isHovering: Bool = false
 
     var body: some View {
-        let fieldShape = RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous)
+        let fieldShape = RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
         HStack(spacing: 6) {
-            Button(action: {
+            Button {
                 store.focusAddressBar(prefill: true)
-            }) {
+            } label: {
                 HStack {
-                    Text("Search or enter address")
-                        .font(Theme.tabFont)
+                    Text("Search or enter URL")
+                        .font(Theme.font(size: 12.5, weight: .medium))
                         .foregroundStyle(Theme.faint)
                         .lineLimit(1)
                     Spacer()
@@ -670,26 +988,21 @@ private struct EmptyAddressBar: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-
-            Image(systemName: "arrow.clockwise")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Theme.faint.opacity(0.4))
-                .frame(width: 22, height: 22)
         }
         .padding(.horizontal, 10)
-        .frame(height: Theme.rowHeight)
+        .frame(height: 36)
         .background {
             fieldShape
-                .fill(isHovering ? Theme.surfaceHover : Theme.surface)
+                .fill(isHovering ? Theme.chromeActive : Theme.chromeFill)
                 .overlay {
-                    fieldShape.strokeBorder(isHovering ? Theme.borderHover : Theme.border, lineWidth: 1)
+                    fieldShape.strokeBorder(isHovering ? Theme.borderHover : Theme.border, lineWidth: 0.5)
                 }
         }
         .contentShape(fieldShape)
         .onHover { isHovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: isHovering)
+        .animation(Theme.Motion.toolbar, value: isHovering)
         .padding(.horizontal, 8)
         .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.bottom, 8)
     }
 }

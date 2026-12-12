@@ -2,13 +2,11 @@
 //  MiniPlayer.swift
 //  dino
 //
-//  Created by tarun on 10/11/26.
+//  Zen-style compact media peek card above the sidebar footer.
 //
 
 import SwiftUI
-import AppKit
 
-/// Frosted Mini Player capsule appearing above the spaces row when a background tab is playing media.
 struct MiniPlayer: View {
     @ObservedObject var store: BrowserStore
 
@@ -18,10 +16,10 @@ struct MiniPlayer: View {
                 store.selectTab(id: tab.id)
             }
             .id(tab.id)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .padding(.bottom, 6)
             .transition(.asymmetric(
-                insertion: .move(edge: .bottom).combined(with: .opacity),
+                insertion: .opacity.combined(with: .move(edge: .bottom)),
                 removal: .opacity
             ))
         }
@@ -30,9 +28,11 @@ struct MiniPlayer: View {
 
 private struct MiniPlayerCard: View {
     @ObservedObject var tab: Tab
-    let onSelect: () -> Void
+    let onSelectTab: () -> Void
 
     @State private var isHovering = false
+    @State private var isHoveringPlay = false
+    @State private var isHoveringMute = false
 
     private var site: String {
         let host = tab.url?.host ?? ""
@@ -40,83 +40,127 @@ private struct MiniPlayerCard: View {
     }
 
     private var displayTitle: String {
-        let raw = tab.title.isEmpty ? site : tab.title
+        let raw = tab.title
         var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.hasPrefix("▶") {
-            cleaned = cleaned.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
+        for suffix in [" - YouTube", " — YouTube", " - Spotify", " | Spotify", " - SoundCloud", " - Twitch"] {
+            if cleaned.hasSuffix(suffix) {
+                cleaned = String(cleaned.dropLast(suffix.count))
+                break
+            }
         }
-        return cleaned.isEmpty ? (site.isEmpty ? "Media" : site) : cleaned
+        return cleaned.isEmpty ? site : cleaned
+    }
+
+    private var isActivelyPlaying: Bool {
+        tab.isPlayingAudio && !tab.isAudioPausedByPlayer
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 100, style: .continuous)
-        let isPaused = tab.isAudioPausedByPlayer || !tab.isPlayingAudio
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
-        HStack(spacing: 8) {
-            // Main clickable body to select and jump to the playing tab
-            Button(action: onSelect) {
-                HStack(spacing: 8) {
-                    // Site / Media Icon
-                    if let favicon = tab.favicon {
-                        Image(nsImage: favicon)
+        VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                // Favicon / audio emblem
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Theme.accent.opacity(isActivelyPlaying ? 0.16 : 0.10))
+                        .frame(width: 28, height: 28)
+
+                    if let fav = tab.favicon {
+                        Image(nsImage: fav)
                             .resizable()
                             .interpolation(.high)
                             .scaledToFit()
-                            .frame(width: 14, height: 14)
-                            .clipShape(RoundedRectangle(cornerRadius: 2.5))
+                            .frame(width: 16, height: 16)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     } else {
-                        Image(systemName: "music.note")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.faint)
-                            .frame(width: 14, height: 14)
+                        Image(systemName: isActivelyPlaying ? "waveform" : "music.note")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.accent)
                     }
+                }
 
-                    // Title and Site
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(displayTitle)
-                            .font(Theme.font(size: 11.5, weight: .medium))
-                            .foregroundStyle(Theme.ink)
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(displayTitle)
+                        .font(Theme.font(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(isActivelyPlaying ? Theme.accent : Theme.faint)
+                            .frame(width: 5, height: 5)
+                        Text(tab.isAudioMuted ? "\(site) · Muted" : site)
+                            .font(Theme.font(size: 10.5))
+                            .foregroundStyle(Theme.muted)
                             .lineLimit(1)
                             .truncationMode(.tail)
-
-                        Text(site.isEmpty ? "Media" : site)
-                            .font(Theme.font(size: 10))
-                            .foregroundStyle(Theme.faint)
-                            .lineLimit(1)
                     }
-
-                    Spacer(minLength: 4)
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Play / Pause Button (toggles media without switching tabs)
-            Button {
-                tab.toggleMediaPlayback()
-            } label: {
-                Image(systemName: isPaused ? "play.fill" : "pause.fill")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .frame(width: 22, height: 22)
-                    .background(Theme.press, in: Circle())
+                if isHovering {
+                    Button(action: { tab.toggleMute() }) {
+                        Image(systemName: tab.isAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(tab.isAudioMuted ? Theme.accent : (isHoveringMute ? Theme.ink : Theme.muted))
+                            .frame(width: 24, height: 24)
+                            .background(
+                                Circle().fill(isHoveringMute ? Theme.chromeHover : Color.clear)
+                            )
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(ZenPressableButtonStyle())
+                    .onHover { isHoveringMute = $0 }
+                    .help(tab.isAudioMuted ? "Unmute Tab" : "Mute Tab")
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
+
+                Button(action: { tab.toggleMediaPlayback() }) {
+                    Image(systemName: isActivelyPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isHoveringPlay ? Theme.accent : Theme.ink)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            Circle().fill(isHoveringPlay ? Theme.accent.opacity(0.16) : Theme.chromeHover.opacity(0.65))
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(ZenPressableButtonStyle())
+                .onHover { isHoveringPlay = $0 }
+                .help(isActivelyPlaying ? "Pause Media" : "Play Media")
             }
-            .buttonStyle(.plain)
-            .help(isPaused ? "Play" : "Pause")
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+
+            // Subtle ambient equalizer / progress accent line on hover or playback
+            if isActivelyPlaying || isHovering {
+                GeometryReader { geo in
+                    Capsule()
+                        .fill(Theme.accent.opacity(isActivelyPlaying ? 0.72 : 0.35))
+                        .frame(width: isActivelyPlaying ? geo.size.width * 0.62 : geo.size.width * 0.25, height: 2)
+                        .padding(.horizontal, 10)
+                }
+                .frame(height: 3)
+                .padding(.bottom, 3)
+                .transition(.opacity)
+            }
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .padding(.vertical, 5)
-        .background {
-            shape.fill(Theme.surface)
-        }
-        .clipShape(shape)
-        .overlay {
-            shape.strokeBorder(Theme.border, lineWidth: 1)
-        }
-        .shadow(color: Color.black.opacity(0.18), radius: 8, y: 3)
+        .background(
+            shape.fill(isHovering ? Theme.chromeHover : Theme.chromeFill)
+        )
+        .overlay(
+            shape.strokeBorder(isHovering ? Theme.borderHover : Theme.border, lineWidth: 1)
+        )
         .contentShape(shape)
-        .onHover { isHovering = $0 }
-        .help("Jump to playing tab")
+        .onHover { hovering in
+            withAnimation(Theme.Motion.hover) {
+                isHovering = hovering
+            }
+        }
+        .onTapGesture {
+            onSelectTab()
+        }
     }
 }

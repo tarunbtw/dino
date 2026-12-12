@@ -59,9 +59,9 @@ struct WebStoreInstallPill: View {
                         )
                 )
                 .foregroundStyle(isInstalled ? Theme.muted : Theme.page)
-                .shadow(color: isInstalled ? Color.clear : Color.black.opacity(0.18), radius: 4, y: 1)
+                .shadow(color: isInstalled ? Color.clear : Theme.shadowPeek.opacity(0.35), radius: 5, y: 2)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ZenPressableButtonStyle())
             .disabled(isInstalled || localIsInstalling)
             .onHover { isHovered = $0 }
             .help(isInstalled ? "\(name) is already installed" : "Install \(name) directly from the Chrome Web Store")

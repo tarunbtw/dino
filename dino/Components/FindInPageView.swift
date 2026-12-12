@@ -67,15 +67,15 @@ struct FindInPageView: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .frame(width: 320, height: Theme.rowHeight)
+        .frame(width: 320, height: 36)
         .background {
-            shape.fill(Theme.page)
+            CommandBarGlass(shape: shape, color: Theme.accent)
         }
         .clipShape(shape)
         .overlay {
-            shape.strokeBorder(Theme.activeTabHairline, lineWidth: 0.5)
+            shape.strokeBorder(Theme.borderHover, lineWidth: 1)
         }
-        .shadow(color: Color.black.opacity(0.25), radius: 16, y: 6)
+        .shadow(color: Theme.shadowPeek, radius: 18, y: 6)
         .shadow(color: Color.black.opacity(0.12), radius: 3, y: 1)
         .onAppear {
             isFieldFocused = true

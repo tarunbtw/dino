@@ -9,6 +9,20 @@ import Combine
 import UniformTypeIdentifiers
 
 extension Tab {
+    func toggleMute() {
+        isAudioMuted.toggle()
+        let muted = isAudioMuted
+        let js = """
+        (function() {
+            const media = document.querySelectorAll('audio, video');
+            for (let i = 0; i < media.length; i++) {
+                try { media[i].muted = \(muted); } catch (e) {}
+            }
+        })();
+        """
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     func toggleMediaPlayback() {
         if isPlayingAudio {
             isAudioPausedByPlayer = true

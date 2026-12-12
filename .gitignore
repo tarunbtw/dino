@@ -24,3 +24,6 @@ node_modules/
 # Local agent tokens / keys
 .env
 .dino/
+
+# Agent UI reference context
+agents/

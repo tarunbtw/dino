@@ -2,8 +2,8 @@
 //  TabGroupCardView.swift
 //  dino
 //
-//  Foldable Tab Group Card ported from Firn's sidebar tab groups.
-//  Keeps intentional collections together; immune to tab drift.
+//  Zen-style foldable tab folder with two-plane accent-tinted folder glyph,
+//  14pt nested tab indentation, and inline rename preservation.
 //
 
 import SwiftUI
@@ -23,19 +23,21 @@ struct TabGroupCardView: View {
 
     var body: some View {
         let memberTabs = store.tabs(in: group)
+        let spaceAccent = Theme.spaceColor(store.activeSpace.colorHex)
+        let hasActiveChild = memberTabs.contains(where: { $0.id == store.activeTabId })
         let isDropTargeted = store.hoveredDropGroupId == group.id
             && store.draggingTabId != nil
             && !memberTabs.contains(where: { $0.id == store.draggingTabId })
-        VStack(spacing: 2) {
-            // Group Header
-            HStack(spacing: 6) {
-                // Smooth rotating fold chevron
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Theme.faint)
-                    .rotationEffect(.degrees(group.isFolded ? -90 : 0))
-                    .frame(width: 14, height: 14)
-                    .animation(.spring(response: 0.22, dampingFraction: 0.88), value: group.isFolded)
+
+        VStack(spacing: Theme.rowSpacing) {
+            // Folder Header Row
+            HStack(spacing: 8) {
+                ZenFolderGlyph(
+                    accent: spaceAccent,
+                    isOpen: !group.isFolded,
+                    hasActiveCollapsed: group.isFolded && hasActiveChild
+                )
+                .frame(width: 18, height: 18)
 
                 if isRenaming {
                     GroupRenameTextField(
@@ -51,7 +53,7 @@ struct TabGroupCardView: View {
                 } else {
                     Text(group.name)
                         .font(Theme.groupHeaderFont)
-                        .foregroundStyle(Theme.ink)
+                        .foregroundStyle(isHoveringHeader || hasActiveChild ? Theme.ink : Theme.muted)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
@@ -69,48 +71,63 @@ struct TabGroupCardView: View {
 
                 Spacer(minLength: 4)
 
-                // Close Group Button on Hover, or Tab Count Badge
                 if isHoveringHeader && !isRenaming {
-                    Button(action: {
+                    Button {
                         store.removeGroup(id: group.id)
-                    }) {
+                    } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(Theme.faint)
-                            .frame(width: 16, height: 16)
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Theme.muted)
+                            .frame(width: 18, height: 18)
+                            .background(Theme.chromeHover, in: Circle())
                     }
-                    .buttonStyle(.plain)
-                    .help("Close Group")
-                } else if group.isFolded {
-                    // Tab Count Badge when folded
+                    .buttonStyle(ZenPressableButtonStyle())
+                    .help("Ungroup Folder")
+                } else if group.isFolded && !memberTabs.isEmpty {
                     Text("\(memberTabs.count)")
-                        .font(Theme.hintFont)
+                        .font(Theme.font(size: 10.5, weight: .medium))
+                        .monospacedDigit()
                         .foregroundStyle(Theme.faint)
                         .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Theme.hover, in: Capsule())
+                        .padding(.vertical, 1.5)
+                        .background(Theme.chromeFill, in: Capsule())
                 }
             }
-            .padding(.horizontal, 8)
-            .frame(height: 28)
+            .padding(.horizontal, 10)
+            .frame(height: Theme.rowHeight)
             .accessibilityElement(children: .contain)
-            .background(isHoveringHeader && !isRenaming ? Theme.hover.opacity(0.8) : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background {
+                RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
+                    .fill(
+                        isDropTargeted
+                            ? spaceAccent.opacity(0.20)
+                            : (isHoveringHeader && !isRenaming ? Theme.chromeHover : Color.clear)
+                    )
+            }
+            .overlay {
+                if isDropTargeted {
+                    RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
+                        .strokeBorder(spaceAccent.opacity(0.65), lineWidth: 1)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
             .onHover { isHoveringHeader = $0 }
+            .animation(Theme.Motion.hover, value: isHoveringHeader)
             .contextMenu {
-                Button("Rename Group", systemImage: "pencil") {
+                Button("Rename Folder", systemImage: "pencil") {
                     draft = group.name
                     store.renamingGroupId = group.id
                 }
-                Button("New Tab in Group", systemImage: "plus") {
+                Button("New Tab in Folder", systemImage: "plus") {
                     let tab = store.newTab(url: nil, select: true)
                     tab.groupId = group.id
                     store.openNewTabOmnibox()
                 }
                 Divider()
-                Button("Ungroup", systemImage: "rectangle.stack.badge.minus") {
+                Button("Ungroup Tabs", systemImage: "rectangle.stack.badge.minus") {
                     store.removeGroup(id: group.id)
                 }
-                Button("Close Group", systemImage: "trash", role: .destructive) {
+                Button("Close Folder", systemImage: "trash", role: .destructive) {
                     for tab in memberTabs {
                         store.closeTab(id: tab.id)
                     }
@@ -118,7 +135,7 @@ struct TabGroupCardView: View {
                 }
             }
 
-            // Member Tabs (shown only when not folded)
+            // Nested Member Tabs (14pt indent per Zen spec)
             if !group.isFolded {
                 VStack(spacing: Theme.rowSpacing) {
                     ForEach(memberTabs) { tab in
@@ -142,24 +159,56 @@ struct TabGroupCardView: View {
                         )
                     }
                 }
-                .padding(.leading, 4)
+                .padding(.leading, 14)
                 .clipped()
             }
         }
-        .padding(4)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isDropTargeted ? Theme.spaceColor(store.activeSpace.colorHex).opacity(0.18) : Theme.hover.opacity(0.35))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(
-                    isDropTargeted ? Theme.spaceColor(store.activeSpace.colorHex).opacity(0.6) : Theme.activeTabHairline.opacity(0.35),
-                    lineWidth: isDropTargeted ? 1.0 : 0.5
+        .animation(Theme.Motion.compactSpring, value: isDropTargeted)
+        .animation(Theme.Motion.compactSpring, value: group.isFolded)
+    }
+}
+
+/// Zen-style two-plane layered folder icon tinted to the active Space accent.
+private struct ZenFolderGlyph: View {
+    let accent: Color
+    let isOpen: Bool
+    let hasActiveCollapsed: Bool
+
+    var body: some View {
+        ZStack {
+            // Back folder plane
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .fill(accent.opacity(0.55))
+                .frame(width: 15, height: 12)
+                .offset(y: -1.5)
+
+            // Front flap (tilts subtly when expanded)
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .fill(Theme.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .fill(accent.opacity(0.32))
                 )
-        )
-        .animation(.spring(response: 0.22, dampingFraction: 0.88), value: isDropTargeted)
-        .animation(.spring(response: 0.24, dampingFraction: 0.88), value: group.isFolded)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .strokeBorder(accent.opacity(0.65), lineWidth: 0.75)
+                )
+                .frame(width: 15, height: isOpen ? 9.5 : 10.5)
+                .offset(y: isOpen ? 2.0 : 1.0)
+                .rotation3DEffect(.degrees(isOpen ? -16 : 0), axis: (x: 1, y: 0, z: 0))
+
+            if hasActiveCollapsed {
+                HStack(spacing: 1.5) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        Circle()
+                            .fill(Theme.ink)
+                            .frame(width: 2, height: 2)
+                    }
+                }
+                .offset(y: 1)
+            }
+        }
+        .animation(.easeOut(duration: 0.14), value: isOpen)
     }
 }
 
@@ -177,9 +226,9 @@ private struct GroupRenameTextField: NSViewRepresentable {
         tf.isBordered = false
         tf.drawsBackground = false
         tf.focusRingType = .none
-        tf.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        tf.textColor = NSColor(hex: 0xE8EAED)
-        tf.placeholderString = "Group Name"
+        tf.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        tf.textColor = NSColor(Theme.ink)
+        tf.placeholderString = "Folder Name"
         tf.lineBreakMode = .byTruncatingTail
         tf.cell?.usesSingleLineMode = true
         tf.cell?.isScrollable = true
@@ -190,6 +239,7 @@ private struct GroupRenameTextField: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSTextField, context: Context) {
         context.coordinator.parent = self
+        nsView.textColor = NSColor(Theme.ink)
         if nsView.currentEditor() == nil && nsView.stringValue != text {
             nsView.stringValue = text
         }
