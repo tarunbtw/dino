@@ -99,14 +99,8 @@ struct BrowserView: View {
                     TabStageView(store: store, tab: activeTab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
                         .id(activeTab.id)
                 } else {
-                    ZStack {
-                        DinoStageScene()
-
-                        if !store.isAddressBarFocused && !isCommandPaletteVisible {
-                            OmniboxModalView(store: store, isPresented: .constant(true), isEmbeddedStage: true, isSuppressed: isCommandPaletteVisible)
-                        }
-                    }
-                    .transition(.opacity)
+                    DinoStageScene()
+                        .transition(.opacity)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
@@ -210,6 +204,19 @@ struct BrowserView: View {
 
             // Modal Centered Floating Omnibox / Command Bar
             if store.isAddressBarFocused {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        store.isEditingCurrentURL = false
+                        if store.isPickingSplit {
+                            store.commitSplitPickWithNewTab(selectAnchor: false)
+                        } else {
+                            store.isAddressBarFocused = false
+                        }
+                    }
+                    .zIndex(349)
+
                 OmniboxModalView(store: store, isPresented: $store.isAddressBarFocused)
                     .padding(.leading, leadingPad)
                     .padding(.top, Theme.pageInset + store.menuBarDrop)
@@ -415,13 +422,7 @@ private struct TabStageView: View {
                                 .font(.system(size: 12))
                                 .foregroundStyle(Theme.muted)
                         }
-                    } else if !store.isAddressBarFocused {
-                        OmniboxModalView(store: store, isPresented: .constant(true), isEmbeddedStage: true, isSuppressed: isCommandPaletteVisible)
                     }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    store.openNewTabOmnibox()
                 }
                 .transition(.opacity)
             } else {
