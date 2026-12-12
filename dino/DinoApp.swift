@@ -31,12 +31,6 @@ struct DinoApp: App {
                     Updater.shared.checkByHand()
                 }
             }
-            CommandGroup(replacing: .appSettings) {
-                Button("Settings…") {
-                    SettingsWindowController.shared.show()
-                }
-                .keyboardShortcut(",", modifiers: .command)
-            }
             CommandGroup(replacing: .printItem) {
                 // Replaces standard Print and Page Setup so ⌘P belongs directly to browser view and ⇧⌘P belongs to Picture-in-Picture
             }
@@ -76,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if DinoHeadlessManager.isHeadless {
             NSApplication.shared.setActivationPolicy(.accessory)
             DinoHeadlessManager.shared.start()
-            for window in NSApplication.shared.windows where window != DinoHeadlessManager.shared.offscreenWindow && window != SettingsWindowController.shared.settingsWindow {
+            for window in NSApplication.shared.windows where window != DinoHeadlessManager.shared.offscreenWindow {
                 window.orderOut(nil)
             }
             return
@@ -85,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate(ignoringOtherApps: true)
         DispatchQueue.main.async {
-            for window in NSApplication.shared.windows where window != DinoHeadlessManager.shared.offscreenWindow && window != SettingsWindowController.shared.settingsWindow {
+            for window in NSApplication.shared.windows where window != DinoHeadlessManager.shared.offscreenWindow {
                 window.makeKeyAndOrderFront(nil)
             }
         }
@@ -152,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         if !flag {
-            for window in sender.windows where window != DinoHeadlessManager.shared.offscreenWindow && window != SettingsWindowController.shared.settingsWindow {
+            for window in sender.windows where window != DinoHeadlessManager.shared.offscreenWindow {
                 window.makeKeyAndOrderFront(self)
                 sender.activate(ignoringOtherApps: true)
                 return true

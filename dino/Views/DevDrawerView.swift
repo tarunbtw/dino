@@ -99,7 +99,7 @@ struct DevDrawerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.page)
         }
-        .frame(height: min(max(160, drawerHeight), max(160, (NSApp.keyWindow?.contentView?.bounds.height ?? 780) * 0.58)))
+        .frame(height: max(160, min(drawerHeight, 650)))
     }
 
     // MARK: - Vertical Resize Handle
@@ -139,11 +139,6 @@ struct DevDrawerView: View {
         )
         .onAppear {
             dragStartHeight = drawerHeight
-        }
-        .onChange(of: drawerHeight) { _, newValue in
-            if !isDragging {
-                dragStartHeight = newValue
-            }
         }
     }
 
@@ -213,31 +208,12 @@ struct DevDrawerView: View {
                     }
                 }
 
-            // Localhost Dev indicator badge (Zen developer cue)
-            if let host = tab.url?.host?.lowercased(), ["localhost", "127.0.0.1", "::1"].contains(host) {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(Color.orange)
-                        .frame(width: 5, height: 5)
-                    Text("LOCALHOST")
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color.orange)
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(Color.orange.opacity(0.14), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.orange.opacity(0.32), lineWidth: 1))
-            }
-
             HStack(spacing: 4) {
                 Image(systemName: "safari")
                     .font(.system(size: 10))
                 Text("Right-click page → Inspect Element")
                     .font(.system(size: 10))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
             }
-            .layoutPriority(-1)
             .foregroundStyle(Theme.muted)
 
             // Close Drawer (immediate 0ms response, fluid spring animation)
@@ -253,7 +229,7 @@ struct DevDrawerView: View {
                     .background(isHoveringClose ? Theme.surfaceHover : Color.clear, in: Circle())
                     .contentShape(Circle())
             }
-            .buttonStyle(ZenPressableButtonStyle())
+            .buttonStyle(.plain)
             .onHover { isHoveringClose = $0 }
             .help("Close Developer Tools (⌘⌥I)")
         }
@@ -318,16 +294,14 @@ struct DevDrawerView: View {
             if let info = tab.inspectedElementInfo {
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 8) {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 16) {
-                                detailPill(label: "Tag", value: "<" + info.tag + ">")
-                                if !info.idAttr.isEmpty {
-                                    detailPill(label: "ID", value: "#" + info.idAttr)
-                                }
-                                detailPill(label: "Size", value: "\(info.width) × \(info.height) px")
-                                if let agentId = info.agentId {
-                                    detailPill(label: "Agent Ref", value: "[" + agentId + "]", isAccent: true)
-                                }
+                        HStack(spacing: 16) {
+                            detailPill(label: "Tag", value: "<" + info.tag + ">")
+                            if !info.idAttr.isEmpty {
+                                detailPill(label: "ID", value: "#" + info.idAttr)
+                            }
+                            detailPill(label: "Size", value: "\(info.width) × \(info.height) px")
+                            if let agentId = info.agentId {
+                                detailPill(label: "Agent Ref", value: "[" + agentId + "]", isAccent: true)
                             }
                         }
 

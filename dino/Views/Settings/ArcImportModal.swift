@@ -173,7 +173,7 @@ struct ArcImportModal: View {
                                     }
                                     Text("Import All to Dino")
                                         .font(Theme.tabFont)
-                                        .foregroundStyle(Theme.onAccentInk(for: store.activeSpace.colorHex))
+                                        .foregroundStyle(Theme.ink)
                                 }
                                 .padding(.horizontal, 16)
                                 .frame(height: 32)

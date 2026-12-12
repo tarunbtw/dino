@@ -2,147 +2,94 @@
 //  BasecampGrid.swift
 //  dino
 //
-//  Zen-style Essentials grid: 46pt rounded tiles (`chromeFill`),
-//  subtle Space-tinted active plate over soft diffused favicon ambiance, zero neon slop.
+//  Ported from Firn's Basecamp: everyday pinned sites as square tiles
+//  at the top of the sidebar. Responsive balanced flow layout.
 //
 
 import SwiftUI
+import AppKit
 
 struct BasecampGrid: View {
     @ObservedObject var store: BrowserStore
     let sidebarWidth: CGFloat
-    var isCollapsedRail: Bool = false
-
-    private var columns: [GridItem] {
-        if isCollapsedRail {
-            return [GridItem(.fixed(44), spacing: 4)]
-        }
-        let usable = max(140, sidebarWidth - 20)
-        let count = min(4, max(2, Int(usable / 54)))
-        return Array(repeating: GridItem(.flexible(minimum: 42), spacing: 4), count: count)
-    }
 
     var body: some View {
-        let basecampTabs = store.basecampTabs
-        let spaceAccent = Theme.spaceColor(store.activeSpace.colorHex)
-
-        if !basecampTabs.isEmpty {
-            LazyVGrid(columns: columns, spacing: 4) {
-                ForEach(basecampTabs) { tab in
-                    EssentialTile(
-                        tab: tab,
-                        isSelected: store.isVisibleOnScreen(tabId: tab.id),
-                        spaceAccent: spaceAccent,
-                        onSelect: { store.selectTab(id: tab.id) },
-                        onRemove: { store.removeFromBasecamp(tab: tab) },
-                        onClose: { store.closeTab(id: tab.id) }
-                    )
+        let tiles = store.basecampTabs
+        if !tiles.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44, maximum: 56), spacing: 6)], spacing: 6) {
+                ForEach(tiles) { tab in
+                    BasecampTileView(store: store, tab: tab)
                 }
             }
             .padding(.horizontal, 8)
-            .padding(.top, 4)
-            .padding(.bottom, 2)
+            .padding(.bottom, 6)
         }
     }
 }
 
-private struct EssentialTile: View {
+private struct BasecampTileView: View {
+    @ObservedObject var store: BrowserStore
     @ObservedObject var tab: Tab
-    let isSelected: Bool
-    let spaceAccent: Color
-    let onSelect: () -> Void
-    let onRemove: () -> Void
-    let onClose: () -> Void
-
     @State private var isHovering = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
-        let innerShape = RoundedRectangle(cornerRadius: max(8, Theme.tabRadius - 2), style: .continuous)
+        let isFocused = tab.id == store.activeTabId
 
-        Button(action: onSelect) {
+        Button(action: {
+            store.selectTab(id: tab.id)
+        }) {
             ZStack {
-                if isSelected, let favicon = tab.favicon {
+                // Background fill
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isFocused ? Theme.activeTab : (isHovering ? Theme.surfaceHover : Theme.surface))
+
+                // Favicon or initial
+                if let favicon = tab.favicon {
                     Image(nsImage: favicon)
                         .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .scaleEffect(1.6)
-                        .blur(radius: 10)
-                        .opacity(0.26)
-                        .allowsHitTesting(false)
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: 18, height: 18)
+                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                } else {
+                    let letter = tab.title.isEmpty ? (tab.url?.host?.prefix(1).uppercased() ?? "T") : String(tab.title.prefix(1)).uppercased()
+                    Text(letter)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(isFocused ? Theme.ink : Theme.muted)
                 }
-
-                if isSelected {
-                    innerShape
-                        .fill(Theme.page.opacity(0.82))
-                        .overlay(innerShape.fill(spaceAccent.opacity(0.14)))
-                        .padding(2)
-                }
-
-                tileIcon
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 46)
-            .background {
-                shape.fill(isHovering ? Theme.chromeHover : Theme.chromeFill)
-            }
-            .clipShape(shape)
+            .frame(height: 40)
             .overlay {
-                shape.strokeBorder(
-                    isSelected ? Theme.borderHover : (isHovering ? Theme.border : Color.clear),
-                    lineWidth: 1
-                )
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        isFocused
+                            ? Theme.accent.opacity(0.65)
+                            : (isHovering ? Theme.borderHover : Theme.border),
+                        lineWidth: isFocused ? 1.5 : 1
+                    )
             }
-            .overlay(alignment: .topLeading) {
-                if tab.tier == .cold && !isSelected {
-                    Circle()
-                        .fill(Theme.muted)
-                        .frame(width: 4, height: 4)
-                        .padding(6)
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help(tab.title.isEmpty ? (tab.url?.host ?? "Pinned Tile") : tab.title)
+        .contextMenu {
+            if tab.isAwayFromHome {
+                Button("Go Back to Home", systemImage: "house") {
+                    tab.goHome()
                 }
             }
-        }
-        .buttonStyle(ZenPressableButtonStyle(scale: Theme.Motion.tabPressScale))
-        .onHover { hovering in
-            withAnimation(Theme.Motion.hover) {
-                isHovering = hovering
+            Button("Open as Split", systemImage: "rectangle.split.2x1") {
+                store.pickSplit(beside: tab)
             }
-        }
-        .contextMenu {
-            Button("Remove from Essentials", systemImage: "pin.slash") { onRemove() }
-            Button("Reload Tab", systemImage: "arrow.clockwise") { tab.reload() }
+            Button("Remove from Basecamp", systemImage: "pin.slash") {
+                store.removeFromBasecamp(tab: tab)
+            }
             Divider()
-            Button("Close Tab", systemImage: "xmark") { onClose() }
-        }
-        .help(tab.title.isEmpty ? (tab.url?.host ?? "Essential") : tab.title)
-    }
-
-    @ViewBuilder
-    private var tileIcon: some View {
-        if tab.isInternalPage {
-            Image(systemName: "gearshape")
-                .font(.system(size: 16, weight: .regular))
-                .foregroundStyle(isSelected ? Theme.ink : Theme.muted)
-        } else if tab.isBlank {
-            Image(systemName: "macwindow")
-                .font(.system(size: 15, weight: .regular))
-                .foregroundStyle(isSelected ? Theme.ink : Theme.muted)
-        } else if let favicon = tab.favicon {
-            Image(nsImage: favicon)
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
-                .frame(width: 20, height: 20)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-        } else if let host = tab.url?.host, !host.isEmpty {
-            let letter = String(host.replacingOccurrences(of: "www.", with: "").prefix(1)).uppercased()
-            Text(letter)
-                .font(Theme.font(size: 14, weight: .semibold))
-                .foregroundStyle(isSelected ? Theme.ink : Theme.muted)
-        } else {
-            Image(systemName: "globe")
-                .font(.system(size: 15, weight: .regular))
-                .foregroundStyle(Theme.faint)
+            Button("Close Tab", systemImage: "xmark") {
+                store.closeTab(id: tab.id)
+            }
         }
     }
 }
+

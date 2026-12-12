@@ -90,10 +90,7 @@ struct HitlBannerView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background {
-            ZenVisualEffectView(material: .hudWindow, blendingMode: .withinWindow)
-                .overlay(Theme.chromeFill)
-        }
+        .background(Theme.surface)
         .overlay(
             Rectangle()
                 .frame(height: 1)

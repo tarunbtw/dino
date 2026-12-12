@@ -16,9 +16,6 @@ struct Space: Identifiable, Codable, Equatable {
     var icon: String // SF Symbol: e.g. "person.fill", "briefcase.fill", "sparkles", "globe"
     var colorHex: String
     var sharesWithId: UUID? = nil
-    var gradientColors: [String]? = nil
-    var gradientOpacity: Double? = nil
-    var grainIntensity: Double? = nil
 
     static let defaultFirstID = UUID(uuidString: "00000000-0000-0000-0000-000000000001") ?? UUID()
     static let defaultSecondID = UUID(uuidString: "00000000-0000-0000-0000-000000000002") ?? UUID()
@@ -285,7 +282,6 @@ final class BrowserStore: ObservableObject {
     let isPrivateWindow: Bool
     private let managedByCoordinator: Bool
     @Published var windowCornerRadius: CGFloat? = nil
-    @Published var isWindowMain: Bool = true
     var isBatchUpdating: Bool = false
     nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
 
@@ -871,9 +867,19 @@ final class BrowserStore: ObservableObject {
         isAddressBarFocused = true
     }
 
-    /// Opens or focuses the dedicated floating Settings window.
+    /// Opens or switches to the settings internal page (dino://settings).
     func openSettings(section: String? = nil) {
-        SettingsWindowController.shared.show(section: section)
+        if let section = section {
+            SettingsStore.shared.activeSection = section
+        }
+        let settingsURL = URL(string: "dino://settings")!
+        if let existing = tabs.first(where: { $0.isInternalPage }) {
+            selectTab(id: existing.id)
+        } else if let current = activeTab, current.isBlank {
+            current.load(url: settingsURL)
+        } else {
+            newTab(url: settingsURL, select: true)
+        }
     }
 
     /// Toggles bookmark state for the specified tab (defaults to active tab).

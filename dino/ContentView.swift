@@ -43,7 +43,7 @@ private struct BrowserMainView: View {
         }
         .frame(minWidth: 640, minHeight: 420)
         .background(WindowSetup(store: store))
-        .preferredColorScheme(settings.colorScheme)
+        .preferredColorScheme(.dark)
         .tint(settings.accentColor)
         .onAppear {
             AppWindowCoordinator.shared.onOpenWindowRequested = { newId in

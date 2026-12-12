@@ -2,7 +2,7 @@
 //  WindowDragArea.swift
 //  dino
 //
-//  Native AppKit drag surface supporting window dragging and double-click titlebar zoom.
+//  Created by tarun on 10/10/26.
 //
 
 import SwiftUI
@@ -18,7 +18,21 @@ struct WindowDragArea: NSViewRepresentable {
 }
 
 final class DragNSView: NSView {
+    private static var sizedWindows: Set<ObjectIdentifier> = []
+
     override var mouseDownCanMoveWindow: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window = window else { return }
+
+        let key = ObjectIdentifier(window)
+        if !Self.sizedWindows.contains(key) {
+            Self.sizedWindows.insert(key)
+            window.setContentSize(NSSize(width: 1180, height: 780))
+            window.center()
+        }
+    }
 
     override func mouseDown(with event: NSEvent) {
         guard let window = window else { return }

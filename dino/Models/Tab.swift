@@ -629,7 +629,6 @@ final class Tab: NSObject, Identifiable, ObservableObject {
             }
         }
     }
-    @Published var isAudioMuted: Bool = false
     var onMediaPlaybackStateChanged: (() -> Void)?
 
 }

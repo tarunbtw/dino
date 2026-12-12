@@ -2,13 +2,14 @@
 //  SplitRowView.swift
 //  dino
 //
-//  Zen-style unified sidebar row representing a Split View pair.
-//  Renders two side-by-side panes with a crisp center divider and non-shifting hover close.
+//  Created by tarun on 10/11/26.
 //
 
 import SwiftUI
 import AppKit
 
+/// Unified sidebar row representing a Split View pair (docs/split-row-design.html).
+/// Renders two halves side by side within a single 36pt row.
 struct SplitRowView: View {
     @ObservedObject var store: BrowserStore
     let split: SplitPair
@@ -24,7 +25,6 @@ struct SplitRowView: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
-        let spaceAccent = Theme.spaceColor(store.activeSpace.colorHex)
 
         GeometryReader { geo in
             let w = geo.size.width
@@ -35,9 +35,10 @@ struct SplitRowView: View {
             HStack(spacing: 0) {
                 halfPane(tab: leftTab, width: leftWidth)
 
+                // Divider line between the two halves
                 Rectangle()
-                    .fill(Theme.border)
-                    .frame(width: 1, height: 16)
+                    .fill(Theme.activeTabHairline)
+                    .frame(width: 0.5)
 
                 halfPane(tab: rightTab, width: rightWidth)
             }
@@ -46,10 +47,11 @@ struct SplitRowView: View {
         .background {
             if isOnScreen {
                 shape.fill(Theme.activeTab)
-                    .overlay(shape.fill(spaceAccent.opacity(0.08)))
-                    .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))
+                    .overlay {
+                        shape.strokeBorder(Theme.activeTabHairline, lineWidth: 0.5)
+                    }
             } else if isHoveringRow {
-                shape.fill(Theme.chromeHover)
+                shape.fill(Theme.hover)
             }
         }
         .contentShape(shape)
@@ -60,45 +62,59 @@ struct SplitRowView: View {
     private func halfPane(tab: Tab, width: CGFloat) -> some View {
         let isTabActive = store.activeTabId == tab.id
         let isTabHovered = hoveredTabId == tab.id
-        let showClose = isTabHovered || (isHoveringRow && isTabActive)
 
-        ZStack(alignment: .trailing) {
+        HStack(spacing: 2) {
             Button {
                 store.selectTab(id: tab.id)
             } label: {
-                HStack(spacing: 5) {
-                    halfTabIcon(for: tab, isActive: isTabActive)
+                HStack(spacing: 6) {
+                    // Favicon
+                    if let favicon = tab.favicon {
+                        Image(nsImage: favicon)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .frame(width: 14, height: 14)
+                            .clipShape(RoundedRectangle(cornerRadius: 2.5))
+                    } else {
+                        Image(systemName: "globe")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.faint)
+                            .frame(width: 14, height: 14)
+                    }
 
-                    Text(tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title)
+                    // Title
+                    Text(tab.title.isEmpty ? (tab.url?.host ?? "Tab") : tab.title)
                         .font(Theme.tabFont)
                         .foregroundStyle(isTabActive ? Theme.ink : Theme.muted)
                         .lineLimit(1)
                         .truncationMode(.tail)
 
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 2)
                 }
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            if showClose {
-                Button {
+            // Close button on hover
+            if isTabHovered || (isHoveringRow && isTabActive) {
+                Button(action: {
                     store.closeTab(id: tab.id)
-                } label: {
+                }) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Theme.muted)
-                        .frame(width: 18, height: 18)
-                        .background(Circle().fill(Theme.chromeHover))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Theme.faint)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(ZenPressableButtonStyle())
-                .padding(.trailing, 5)
+                .buttonStyle(.plain)
                 .help("Close tab")
             }
         }
-        .frame(width: width, height: Theme.rowHeight)
+        .padding(.horizontal, 8)
+        .frame(width: width, height: Theme.rowHeight, alignment: .leading)
+        .background(isTabActive && !isOnScreen ? Theme.press : Color.clear)
         .contentShape(Rectangle())
         .onHover { isHover in
             if isHover {
@@ -115,7 +131,7 @@ struct SplitRowView: View {
                 store.swapSplit(splitPairId: split.id)
             }
             Divider()
-            Button("Pin to Essentials", systemImage: "pin") {
+            Button("Add to Basecamp", systemImage: "pin") {
                 store.addToBasecamp(tab: tab)
             }
             Button("Close Tab", systemImage: "xmark") {
@@ -123,31 +139,5 @@ struct SplitRowView: View {
             }
         }
     }
-
-    @ViewBuilder
-    private func halfTabIcon(for tab: Tab, isActive: Bool) -> some View {
-        if tab.isInternalPage {
-            Image(systemName: "gearshape")
-                .font(.system(size: 11.5))
-                .foregroundStyle(isActive ? Theme.ink : Theme.muted)
-                .frame(width: 14, height: 14)
-        } else if tab.isBlank {
-            Image(systemName: "macwindow")
-                .font(.system(size: 11.5))
-                .foregroundStyle(Theme.faint)
-                .frame(width: 14, height: 14)
-        } else if let favicon = tab.favicon {
-            Image(nsImage: favicon)
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
-                .frame(width: 14, height: 14)
-                .clipShape(RoundedRectangle(cornerRadius: 2.5))
-        } else {
-            Image(systemName: "globe")
-                .font(.system(size: 11.5))
-                .foregroundStyle(Theme.faint)
-                .frame(width: 14, height: 14)
-        }
-    }
 }
+

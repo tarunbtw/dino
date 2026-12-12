@@ -54,14 +54,14 @@ struct WebStoreInstallPill: View {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(
                             isInstalled
-                                ? Theme.chromeFill
-                                : Color.accentColor.opacity(isHovered ? 0.9 : 1.0)
+                                ? Theme.hover
+                                : (isHovered ? Theme.ink.opacity(0.88) : Theme.ink)
                         )
                 )
-                .foregroundStyle(isInstalled ? Theme.muted : Color.white)
-                .shadow(color: isInstalled ? Color.clear : Theme.shadowSoft, radius: 4, y: 1)
+                .foregroundStyle(isInstalled ? Theme.muted : Theme.page)
+                .shadow(color: isInstalled ? Color.clear : Color.black.opacity(0.18), radius: 4, y: 1)
             }
-            .buttonStyle(ZenPressableButtonStyle())
+            .buttonStyle(.plain)
             .disabled(isInstalled || localIsInstalling)
             .onHover { isHovered = $0 }
             .help(isInstalled ? "\(name) is already installed" : "Install \(name) directly from the Chrome Web Store")
