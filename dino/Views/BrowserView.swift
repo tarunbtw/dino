@@ -135,6 +135,16 @@ struct BrowserView: View {
                     .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
                     .zIndex(160)
                 } else {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(Theme.glide) {
+                                store.isAutopilotMinimized = true
+                            }
+                        }
+                        .zIndex(159)
+
                     VStack {
                         Spacer()
                         HStack {

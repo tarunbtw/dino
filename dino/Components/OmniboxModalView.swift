@@ -185,6 +185,29 @@ struct OmniboxModalView: View {
             ))
         }
 
+        if !store.isPickingSplit && ("settings".contains(lower) || "preferences".contains(lower) || lower.contains("setting")) {
+            addUnique(CommandItem(
+                id: "action:settings",
+                kind: .action,
+                icon: "gearshape",
+                title: "Settings",
+                subtitle: "Open Dino preferences",
+                hint: "⌘,",
+                action: { store.openSettings() }
+            ))
+        }
+
+        if !store.isPickingSplit && "new space".contains(lower) {
+            addUnique(CommandItem(
+                id: "action:new-space",
+                kind: .action,
+                icon: "plus.rectangle.on.rectangle",
+                title: "New Space…",
+                subtitle: "Create workspace",
+                action: { store.createSpace(name: "New Space") }
+            ))
+        }
+
         if !store.isPickingSplit {
             for suggestion in liveSuggestions where suggestion.text.lowercased() != lower {
                 if suggestion.isNavigation, let targetURL = suggestion.url {
@@ -228,29 +251,6 @@ struct OmniboxModalView: View {
                     ))
                 }
             }
-        }
-
-        if "settings".contains(lower) || "preferences".contains(lower) || lower.contains("setting") {
-            addUnique(CommandItem(
-                id: "action:settings",
-                kind: .action,
-                icon: "gearshape",
-                title: "Settings",
-                subtitle: "Open Dino preferences",
-                hint: "⌘,",
-                action: { store.openSettings() }
-            ))
-        }
-
-        if "new space".contains(lower) {
-            addUnique(CommandItem(
-                id: "action:new-space",
-                kind: .action,
-                icon: "plus.rectangle.on.rectangle",
-                title: "New Space…",
-                subtitle: "Create workspace",
-                action: { store.createSpace(name: "New Space") }
-            ))
         }
 
         for tab in store.tabs where !tab.isBlank && !tab.isGhost {
