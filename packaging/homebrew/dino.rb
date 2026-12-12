@@ -1,6 +1,6 @@
 cask "dino" do
-  version "0.73"
-  sha256 "d9533c302c1798924d8a7cb19c92b68527a83ff12af4742051d3a9317e08c26e"
+  version "0.74"
+  sha256 "b1125eb7f0a4b12ac35290aa01a4df12adf84e5f4d4924e5ce3c97d775e1a422"
 
   url "https://github.com/tarunbtw/dino/releases/download/v#{version}/Dino-#{version}.zip"
   name "Dino"
