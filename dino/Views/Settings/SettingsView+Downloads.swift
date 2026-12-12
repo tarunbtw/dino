@@ -38,15 +38,18 @@ extension SettingsView {
                             .foregroundStyle(Theme.muted)
                             .buttonStyle(.plain)
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.top, 10)
                         .padding(.bottom, 8)
 
-                        ForEach(downloadManager.downloads) { item in
+                        ForEach(Array(downloadManager.downloads.enumerated()), id: \.element.id) { index, item in
                             downloadSettingsRow(item: item)
-                            if item.id != downloadManager.downloads.last?.id {
-                                Divider().opacity(0.1).padding(.vertical, 6)
+                            if index < downloadManager.downloads.count - 1 {
+                                SettingsDivider()
                             }
                         }
                     }
+                    .padding(.vertical, 4)
                 }
             }
         }
@@ -123,7 +126,8 @@ extension SettingsView {
             .buttonStyle(.plain)
             .help("Remove")
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
     // MARK: - General Section

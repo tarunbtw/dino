@@ -41,25 +41,29 @@ extension SettingsView {
             // Bookmarks List
             card(title: "Saved (\(settings.bookmarks.count))") {
                 if settings.bookmarks.isEmpty {
-                    Text("No bookmarks yet.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.muted)
-                        .padding(.vertical, 8)
+                    SettingsRow(
+                        title: "No bookmarks yet",
+                        subtitle: "Press ⌘D on any page or import existing bookmarks.",
+                        icon: "bookmark"
+                    ) {
+                        EmptyView()
+                    }
                 } else {
                     VStack(spacing: 0) {
-                        ForEach(settings.bookmarks) { bookmark in
-                            HStack {
+                        ForEach(Array(settings.bookmarks.enumerated()), id: \.element.id) { index, bookmark in
+                            HStack(spacing: 12) {
                                 Image(systemName: "bookmark.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Theme.accent)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color.accentColor)
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(bookmark.title)
                                         .font(.system(size: 13, weight: .medium))
                                         .foregroundStyle(Theme.ink)
                                     Text(bookmark.url)
-                                        .font(.system(size: 11))
+                                        .font(.system(size: 11.5))
                                         .foregroundStyle(Theme.muted)
+                                        .lineLimit(1)
                                 }
 
                                 Spacer()
@@ -67,23 +71,22 @@ extension SettingsView {
                                 Button("Open") {
                                     store.openBookmark(bookmark)
                                 }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Theme.accent)
-                                .padding(.horizontal, 8)
+                                .buttonStyle(SettingsActionButtonStyle())
 
                                 Button(action: { settings.removeBookmark(id: bookmark.id) }) {
                                     Image(systemName: "trash")
-                                        .font(.system(size: 11))
+                                        .font(.system(size: 12))
                                         .foregroundStyle(Theme.faint)
                                 }
                                 .buttonStyle(.plain)
                                 .help("Delete bookmark")
                             }
-                            .padding(.vertical, 8)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .frame(minHeight: SettingsLayout.rowMinHeight)
 
-                            if bookmark.id != settings.bookmarks.last?.id {
-                                Divider().opacity(0.1)
+                            if index < settings.bookmarks.count - 1 {
+                                SettingsDivider()
                             }
                         }
                     }

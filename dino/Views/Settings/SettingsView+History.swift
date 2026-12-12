@@ -104,12 +104,12 @@ extension SettingsView {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 4)
                             .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Theme.hover)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(SettingsLayout.cardFill)
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(Theme.border, lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(SettingsLayout.cardBorder, lineWidth: 0.5)
                             )
                         }
                     }
@@ -148,12 +148,12 @@ extension SettingsView {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 32)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Theme.hover)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(SettingsLayout.cardFill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Theme.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(SettingsLayout.cardBorder, lineWidth: 0.5)
         )
     }
 

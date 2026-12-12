@@ -40,9 +40,7 @@ private struct AgentSettingsContent: View {
     // MARK: - Header
 
     private var headerView: some View {
-        Text("Agent")
-            .font(Theme.panelTitleFont)
-            .foregroundStyle(Theme.ink)
+        SettingsSectionHeader(title: "Agent", subtitle: "")
     }
 
     // MARK: - Model Configuration Card
@@ -254,11 +252,11 @@ private struct AgentSettingsContent: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Theme.hover)
+                .fill(SettingsLayout.cardFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Theme.activeTabHairline, lineWidth: 1)
+                .strokeBorder(SettingsLayout.cardBorder, lineWidth: 0.5)
         )
     }
 
