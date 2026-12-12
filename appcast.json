@@ -1,8 +1,8 @@
 {
-  "version": "0.71",
-  "build": 5,
-  "url": "https://github.com/tarunbtw/dino/releases/download/v0.71/Dino-0.71.zip",
-  "sha256": "dd8f12c7bddae6e64bb721e0e95563198a9125bf673353c13417d62d2d3fbf21",
-  "notes": "Dino 0.71 release.",
+  "version": "0.72",
+  "build": 6,
+  "url": "https://github.com/tarunbtw/dino/releases/download/v0.72/Dino-0.72.zip",
+  "sha256": "9c388cc1a8297e4de81155f93708b90745596478b691d409626e36b6b16e839f",
+  "notes": "Dino 0.72 release.",
   "minimumSystemVersion": "15.4"
 }
