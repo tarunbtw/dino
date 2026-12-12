@@ -45,7 +45,7 @@ struct CommandPaletteView: View {
         var items: [CommandItem] = []
 
         // 1. Open Tabs
-        for tab in store.tabs {
+        for tab in store.tabs where !tab.isGhost {
             let title = tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title
             let subtitle = tab.url.map { WebAddress.site(of: $0) }
             items.append(CommandItem(
@@ -76,18 +76,20 @@ struct CommandPaletteView: View {
             }
         ))
 
-        items.append(CommandItem(
-            id: "act-zapper",
-            title: "Element Zapper",
-            subtitle: nil,
-            icon: "wand.and.rays",
-            shortcut: "⇧⌘H",
-            category: .actions,
-            action: {
-                store.activeTab?.toggleElementZapper()
-                onDismiss()
-            }
-        ))
+        if let tab = store.activeTab, !tab.isBlank, !tab.isInternalPage {
+            items.append(CommandItem(
+                id: "act-zapper",
+                title: "Element Zapper",
+                subtitle: nil,
+                icon: "wand.and.rays",
+                shortcut: "⇧⌘H",
+                category: .actions,
+                action: {
+                    tab.toggleElementZapper()
+                    onDismiss()
+                }
+            ))
+        }
 
         if let tab = store.activeTab, let host = tab.url?.host, ZapperStore.shared.count(for: host) > 0 {
             items.append(CommandItem(
@@ -104,31 +106,33 @@ struct CommandPaletteView: View {
             ))
         }
 
-        items.append(CommandItem(
-            id: "act-reader",
-            title: "Reading Mode",
-            subtitle: nil,
-            icon: "doc.plaintext",
-            shortcut: "⇧⌘R",
-            category: .actions,
-            action: {
-                store.activeTab?.toggleReaderMode()
-                onDismiss()
-            }
-        ))
+        if let tab = store.activeTab, !tab.isBlank, !tab.isInternalPage {
+            items.append(CommandItem(
+                id: "act-reader",
+                title: "Reading Mode",
+                subtitle: nil,
+                icon: "doc.plaintext",
+                shortcut: "⇧⌘R",
+                category: .actions,
+                action: {
+                    tab.toggleReaderMode()
+                    onDismiss()
+                }
+            ))
 
-        items.append(CommandItem(
-            id: "act-pip",
-            title: "Picture-in-Picture",
-            subtitle: nil,
-            icon: "pip.enter",
-            shortcut: "⇧⌘P",
-            category: .actions,
-            action: {
-                store.activeTab?.togglePictureInPicture()
-                onDismiss()
-            }
-        ))
+            items.append(CommandItem(
+                id: "act-pip",
+                title: "Picture-in-Picture",
+                subtitle: nil,
+                icon: "pip.enter",
+                shortcut: "⇧⌘P",
+                category: .actions,
+                action: {
+                    tab.togglePictureInPicture()
+                    onDismiss()
+                }
+            ))
+        }
 
         items.append(CommandItem(
             id: "act-newtab",
@@ -179,9 +183,7 @@ struct CommandPaletteView: View {
                 shortcut: nil,
                 category: .history,
                 action: {
-                    if let url = URL(string: bm.url) {
-                        store.activeTab?.load(url: url)
-                    }
+                    store.openBookmark(bm)
                     onDismiss()
                 }
             ))

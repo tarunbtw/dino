@@ -37,13 +37,23 @@ struct BrowserView: View {
         Theme.pageInset + (settings.sidebarOnRight ? dockedSidebarWidth : 0)
     }
 
+    private var stageTopPad: CGFloat {
+        if settings.sidebarOnRight && settings.sidebarLayoutMode != .compact {
+            return 38 + store.menuBarDrop
+        }
+        if settings.sidebarLayoutMode == .compact {
+            return 18 + store.menuBarDrop
+        }
+        return Theme.pageInset + store.menuBarDrop
+    }
+
     var body: some View {
         ZStack(alignment: .leading) {
             // Window Drag & Zoom clearance + Zen Centered Top Capsule Loading Indicator
             VStack {
                 ZStack {
                     WindowDragArea()
-                        .frame(height: Theme.pageInset)
+                        .frame(height: stageTopPad)
                         .frame(maxWidth: .infinity)
 
                     if let activeTab = store.activeTab, activeTab.isLoading, !activeTab.isBlank {
@@ -161,7 +171,7 @@ struct BrowserView: View {
             .shadow(color: hasSplitActive ? Color.clear : Theme.shadowLift, radius: 8, y: 3)
             .scaleEffect(store.peekTab != nil ? 0.97 : 1.0)
             .animation(Theme.Motion.overlay, value: store.peekTab != nil)
-            .padding(.top, Theme.pageInset + store.menuBarDrop)
+            .padding(.top, stageTopPad)
             .padding(.bottom, Theme.pageInset)
             .padding(.leading, stageLeadingPad)
             .padding(.trailing, stageTrailingPad)
@@ -188,13 +198,14 @@ struct BrowserView: View {
 
             // In-App Autonomous Copilot (Terax-style floating docked card & minimized pip)
             if store.isAutopilotRailVisible {
+                let autopilotTrailing = settings.sidebarOnRight ? (stageTrailingPad + 8) : 16
                 if store.isAutopilotMinimized {
                     VStack {
                         Spacer()
                         HStack {
                             Spacer()
                             AutopilotMinimizedButton(store: store)
-                                .padding(.trailing, 16)
+                                .padding(.trailing, autopilotTrailing)
                                 .padding(.bottom, 16)
                         }
                     }
@@ -206,7 +217,7 @@ struct BrowserView: View {
                         HStack {
                             Spacer()
                             AutopilotRailView(store: store)
-                                .padding(.trailing, 16)
+                                .padding(.trailing, autopilotTrailing)
                                 .padding(.bottom, 16)
                         }
                     }
@@ -250,7 +261,7 @@ struct BrowserView: View {
                 .zIndex(150)
 
                 if isSidebarPeeking {
-                    let peekShape = RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous)
+                    let peekShape = RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
                     HStack(spacing: 0) {
                         if settings.sidebarOnRight { Spacer(minLength: 0) }
                         VerticalSidebarView(store: store, settings: settings, isFloatingPeek: true)
@@ -274,10 +285,11 @@ struct BrowserView: View {
                                     isSidebarPeeking = true
                                 } else {
                                     peekHideTask = Task {
-                                        try? await Task.sleep(for: .milliseconds(150))
+                                        try? await Task.sleep(for: .milliseconds(180))
                                         guard !Task.isCancelled else { return }
                                         await MainActor.run {
-                                            if !store.isAddressBarFocused {
+                                            let hasActiveChild = (NSApp.keyWindow?.childWindows?.contains(where: { $0.isVisible }) ?? false)
+                                            if !store.isAddressBarFocused && !hasActiveChild {
                                                 withAnimation(Theme.Motion.compactSpring) {
                                                     isSidebarPeeking = false
                                                 }
@@ -307,7 +319,7 @@ struct BrowserView: View {
             if store.isAddressBarFocused {
                 OmniboxModalView(store: store, isPresented: $store.isAddressBarFocused)
                     .padding(.leading, stageLeadingPad)
-                    .padding(.top, Theme.pageInset + store.menuBarDrop)
+                    .padding(.top, stageTopPad)
                     .padding(.trailing, stageTrailingPad)
                     .padding(.bottom, Theme.pageInset)
                     .zIndex(350)
@@ -342,11 +354,11 @@ struct BrowserView: View {
                     .zIndex(365)
             }
 
-            // Lookout Link Preview Overlay (Shift-click on links or eye action)
+            // Lookout Link Preview Overlay (sits below modals/omnibox so ⌘L/⌘K/⌘E stay accessible)
             if let peekTab = store.peekTab {
                 LookoutLayer(store: store, settings: settings, tab: peekTab)
                     .transition(.opacity)
-                    .zIndex(400)
+                    .zIndex(250)
             }
 
             // Visual ⌃Tab Quick Switcher Panel
@@ -381,8 +393,6 @@ struct BrowserView: View {
             )
             .ignoresSafeArea()
         )
-        .preferredColorScheme(settings.colorScheme)
-        .tint(settings.accentColor)
         .onExitCommand {
             if isCommandPaletteVisible {
                 isCommandPaletteVisible = false
@@ -420,11 +430,10 @@ struct BrowserView: View {
     @ViewBuilder
     private var keyboardShortcutBridge: some View {
         Group {
-            Button("New Window") { AppWindowCoordinator.shared.requestNewWindow() }.keyboardShortcut("n", modifiers: .command)
             Button("Close Window") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w", modifiers: [.command, .shift])
             Button("New Tab") { store.openNewTabOmnibox() }.keyboardShortcut("t", modifiers: .command)
             Button("Reopen Closed Tab") { store.reopenLastClosedTab() }.keyboardShortcut("t", modifiers: [.command, .shift])
-            Button("New Incognito") { store.newIncognitoTab() }.keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("New Incognito Tab") { store.newIncognitoTab() }.keyboardShortcut("t", modifiers: [.command, .option])
             Button("Close Tab") { if let activeId = store.activeTabId { store.closeTab(id: activeId) } }.keyboardShortcut("w", modifiers: .command)
             Button("Address Bar") { store.focusAddressBar(prefill: true) }.keyboardShortcut("l", modifiers: .command)
             Button("Reload") { store.reload() }.keyboardShortcut("r", modifiers: .command)
@@ -432,7 +441,6 @@ struct BrowserView: View {
             Button("Forward") { store.goForward() }.keyboardShortcut("]", modifiers: .command)
             Button("Prev Tab") { store.selectPreviousTab() }.keyboardShortcut("{", modifiers: .command)
             Button("Next Tab") { store.selectNextTab() }.keyboardShortcut("}", modifiers: .command)
-            Button("Settings") { store.openSettings() }.keyboardShortcut(",", modifiers: .command)
             Button("History") { store.openSettings(section: "History") }.keyboardShortcut("y", modifiers: .command)
             Button("Bookmark") { store.toggleBookmark() }.keyboardShortcut("d", modifiers: .command)
             Button("Extensions") { store.isShowingExtensionsModal.toggle() }.keyboardShortcut("e", modifiers: .command)
@@ -805,6 +813,7 @@ private struct ZenSplitPaneToolbar: View {
                 }
                 .buttonStyle(ZenPressableButtonStyle())
                 .opacity(isFocused ? 0.85 : 0.0)
+                .allowsHitTesting(isFocused)
             }
 
             Spacer(minLength: 8)
@@ -853,6 +862,7 @@ private struct ZenSplitPaneToolbar: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .opacity(isFocused ? 1.0 : 0.0)
+            .allowsHitTesting(isFocused)
         }
         .foregroundStyle(Theme.ink)
         .padding(.horizontal, 8)
@@ -905,9 +915,12 @@ private struct SplitDividerView: View {
         .gesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .named("SplitStageCoordinateSpace"))
                 .onChanged { value in
-                    let coord = isVertical ? value.location.y : value.location.x
+                    let coord = (isVertical ? value.location.y : value.location.x) - 4
                     let newRatio = min(0.8, max(0.2, Double(coord / max(1, totalSpan))))
                     store.setSplitRatio(splitPairId: split.id, ratio: newRatio)
+                }
+                .onEnded { _ in
+                    store.persistSession()
                 }
         )
         .onTapGesture(count: 2) {
@@ -1131,6 +1144,11 @@ final class CursorNSView: NSView {
     var cursor: NSCursor = .arrow
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        window?.invalidateCursorRects(for: self)
+    }
 
     override func resetCursorRects() {
         discardCursorRects()

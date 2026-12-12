@@ -32,31 +32,47 @@ struct WelcomeView: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
-        ZStack {
-            ZenVisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
+        GeometryReader { geo in
+            ZStack {
+                ZenVisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
+                    .ignoresSafeArea()
+
+                Theme.frame
+                    .opacity(0.62)
+                    .ignoresSafeArea()
+
+                RadialGradient(
+                    colors: [Theme.accent.opacity(0.24), Theme.accent.opacity(0.05), .clear],
+                    center: UnitPoint(x: 0.25, y: 0.25),
+                    startRadius: 20,
+                    endRadius: 560
+                )
                 .ignoresSafeArea()
 
-            Theme.frame
-                .opacity(0.62)
-                .ignoresSafeArea()
+                Image("FirstLightGrain")
+                    .resizable(resizingMode: .tile)
+                    .opacity(0.06)
+                    .blendMode(.overlay)
+                    .allowsHitTesting(false)
+                    .ignoresSafeArea()
 
-            RadialGradient(
-                colors: [Theme.accent.opacity(0.24), Theme.accent.opacity(0.05), .clear],
-                center: UnitPoint(x: 0.25, y: 0.25),
-                startRadius: 20,
-                endRadius: 560
-            )
-            .ignoresSafeArea()
+                // Keep macOS window controls & drag strip usable during onboarding
+                VStack {
+                    HStack {
+                        WindowLights(monoAtRest: settings.useMonoWindowControls, isWindowActive: true)
+                            .frame(width: Theme.trafficLightsWidth, height: 34)
+                            .padding(.top, 8)
+                            .padding(.leading, 8)
+                        WindowDragArea()
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 42)
+                    }
+                    Spacer()
+                }
+                .zIndex(10)
 
-            Image("FirstLightGrain")
-                .resizable(resizingMode: .tile)
-                .opacity(0.06)
-                .blendMode(.overlay)
-                .allowsHitTesting(false)
-                .ignoresSafeArea()
-
-            // Zen two-column split card
-            HStack(spacing: 0) {
+                // Responsive Zen two-column split card (fits cleanly inside 640x420+)
+                HStack(spacing: 0) {
                 // Left column: calm typography + CTA
                 VStack(alignment: .leading, spacing: 20) {
                     Image(nsImage: NSApp.applicationIconImage)
@@ -228,16 +244,17 @@ struct WelcomeView: View {
                     .animation(Theme.Motion.compactSpring, value: settings.sidebarLayoutModeRaw)
                     .animation(Theme.Motion.compactSpring, value: settings.theme)
                 }
-                .padding(28)
+                .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(Theme.page.opacity(0.45))
             }
-            .frame(width: 780, height: 470)
+            .frame(width: min(760, max(580, geo.size.width - 40)), height: min(460, max(350, geo.size.height - 64)))
             .background {
                 CommandBarGlass(shape: shape, color: Theme.accent)
             }
             .clipShape(shape)
             .shadow(color: Theme.shadowPeek, radius: 32, y: 12)
+            }
         }
         .onAppear {
             if reduceMotion {

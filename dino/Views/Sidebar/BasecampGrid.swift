@@ -2,140 +2,147 @@
 //  BasecampGrid.swift
 //  dino
 //
-//  Zen-style Essentials grid: adaptive 2-4 column tiles with blurred favicon
-//  active glow inside a frosted inner frame, plus single-column compact mode.
+//  Zen-style Essentials grid: 46pt rounded tiles (`chromeFill`),
+//  subtle Space-tinted active plate over soft diffused favicon ambiance, zero neon slop.
 //
 
 import SwiftUI
-import AppKit
 
 struct BasecampGrid: View {
     @ObservedObject var store: BrowserStore
     let sidebarWidth: CGFloat
     var isCollapsedRail: Bool = false
 
+    private var columns: [GridItem] {
+        if isCollapsedRail {
+            return [GridItem(.fixed(44), spacing: 4)]
+        }
+        let usable = max(140, sidebarWidth - 20)
+        let count = min(4, max(2, Int(usable / 54)))
+        return Array(repeating: GridItem(.flexible(minimum: 42), spacing: 4), count: count)
+    }
+
     var body: some View {
-        let tiles = store.basecampTabs
-        if !tiles.isEmpty {
-            if isCollapsedRail {
-                VStack(spacing: 4) {
-                    ForEach(tiles) { tab in
-                        BasecampTileView(store: store, tab: tab, height: 38)
-                    }
+        let basecampTabs = store.basecampTabs
+        let spaceAccent = Theme.spaceColor(store.activeSpace.colorHex)
+
+        if !basecampTabs.isEmpty {
+            LazyVGrid(columns: columns, spacing: 4) {
+                ForEach(basecampTabs) { tab in
+                    EssentialTile(
+                        tab: tab,
+                        isSelected: store.isVisibleOnScreen(tabId: tab.id),
+                        spaceAccent: spaceAccent,
+                        onSelect: { store.selectTab(id: tab.id) },
+                        onRemove: { store.removeFromBasecamp(tab: tab) },
+                        onClose: { store.closeTab(id: tab.id) }
+                    )
                 }
-                .padding(.horizontal, 9)
-                .padding(.bottom, 6)
-            } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 46, maximum: 70), spacing: 4)], spacing: 4) {
-                    ForEach(tiles) { tab in
-                        BasecampTileView(store: store, tab: tab, height: 46)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 6)
             }
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
+            .padding(.bottom, 2)
         }
     }
 }
 
-private struct BasecampTileView: View {
-    @ObservedObject var store: BrowserStore
+private struct EssentialTile: View {
     @ObservedObject var tab: Tab
-    let height: CGFloat
+    let isSelected: Bool
+    let spaceAccent: Color
+    let onSelect: () -> Void
+    let onRemove: () -> Void
+    let onClose: () -> Void
 
     @State private var isHovering = false
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let isFocused = tab.id == store.activeTabId
-        let outerShape = RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
-        let innerShape = RoundedRectangle(cornerRadius: Theme.tabRadius - 1.5, style: .continuous)
-        let innerFill = colorScheme == .dark
-            ? Color(hex: 0x3A383C, opacity: isHovering ? 0.80 : 0.88)
-            : Color.white.opacity(isHovering ? 0.82 : 0.88)
+        let shape = RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
+        let innerShape = RoundedRectangle(cornerRadius: max(8, Theme.tabRadius - 2), style: .continuous)
 
-        Button {
-            store.selectTab(id: tab.id)
-        } label: {
+        Button(action: onSelect) {
             ZStack {
-                if isFocused {
-                    outerShape.fill(Theme.chromeFill)
-
-                    if let favicon = tab.favicon {
-                        Image(nsImage: favicon)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(height: height)
-                            .scaleEffect(2.1)
-                            .blur(radius: 14)
-                            .opacity(0.85)
-                            .clipShape(outerShape)
-                    } else {
-                        Theme.spaceColor(store.activeSpace.colorHex)
-                            .opacity(0.32)
-                            .blur(radius: 8)
-                            .clipShape(outerShape)
-                    }
-
-                    innerShape
-                        .fill(innerFill)
-                        .padding(2)
-                        .shadow(color: Theme.shadowSoft, radius: 1.5, y: 0.5)
-                } else {
-                    outerShape
-                        .fill(isHovering ? Theme.chromeActive : Theme.chromeFill)
-                }
-
-                // Foreground Icon
-                if let favicon = tab.favicon {
+                if isSelected, let favicon = tab.favicon {
                     Image(nsImage: favicon)
                         .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .frame(width: 17, height: 17)
-                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-                        .opacity(tab.tier == .cold && !isFocused ? 0.6 : 1.0)
-                } else {
-                    let letter = tab.title.isEmpty ? (tab.url?.host?.prefix(1).uppercased() ?? "E") : String(tab.title.prefix(1)).uppercased()
-                    Text(letter)
-                        .font(Theme.font(size: 13, weight: .semibold))
-                        .foregroundStyle(isFocused ? Theme.ink : Theme.muted)
+                        .aspectRatio(contentMode: .fill)
+                        .scaleEffect(1.6)
+                        .blur(radius: 10)
+                        .opacity(0.26)
+                        .allowsHitTesting(false)
                 }
 
-                if tab.isAwayFromHome && !isFocused {
-                    VStack {
-                        Spacer()
-                        Circle()
-                            .fill(Theme.spaceColor(store.activeSpace.colorHex).opacity(0.9))
-                            .frame(width: 4, height: 4)
-                            .padding(.bottom, 4)
-                    }
+                if isSelected {
+                    innerShape
+                        .fill(Theme.page.opacity(0.82))
+                        .overlay(innerShape.fill(spaceAccent.opacity(0.14)))
+                        .padding(2)
+                }
+
+                tileIcon
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 46)
+            .background {
+                shape.fill(isHovering ? Theme.chromeHover : Theme.chromeFill)
+            }
+            .clipShape(shape)
+            .overlay {
+                shape.strokeBorder(
+                    isSelected ? Theme.borderHover : (isHovering ? Theme.border : Color.clear),
+                    lineWidth: 1
+                )
+            }
+            .overlay(alignment: .topLeading) {
+                if tab.tier == .cold && !isSelected {
+                    Circle()
+                        .fill(Theme.muted)
+                        .frame(width: 4, height: 4)
+                        .padding(6)
                 }
             }
-            .frame(height: height)
-            .clipShape(outerShape)
-            .contentShape(outerShape)
         }
-        .buttonStyle(ZenPressableButtonStyle(scale: 0.965))
-        .onHover { isHovering = $0 }
-        .animation(Theme.Motion.hover, value: isHovering)
-        .help(tab.title.isEmpty ? (tab.url?.host ?? "Essential Tab") : tab.title)
+        .buttonStyle(ZenPressableButtonStyle(scale: Theme.Motion.tabPressScale))
+        .onHover { hovering in
+            withAnimation(Theme.Motion.hover) {
+                isHovering = hovering
+            }
+        }
         .contextMenu {
-            if tab.isAwayFromHome {
-                Button("Reset to Home", systemImage: "house") {
-                    tab.goHome()
-                }
-            }
-            Button("Open as Split", systemImage: "rectangle.split.2x1") {
-                store.pickSplit(beside: tab)
-            }
-            Button("Remove from Essentials", systemImage: "pin.slash") {
-                store.removeFromBasecamp(tab: tab)
-            }
+            Button("Remove from Essentials", systemImage: "pin.slash") { onRemove() }
+            Button("Reload Tab", systemImage: "arrow.clockwise") { tab.reload() }
             Divider()
-            Button("Close Tab", systemImage: "xmark") {
-                store.closeTab(id: tab.id)
-            }
+            Button("Close Tab", systemImage: "xmark") { onClose() }
+        }
+        .help(tab.title.isEmpty ? (tab.url?.host ?? "Essential") : tab.title)
+    }
+
+    @ViewBuilder
+    private var tileIcon: some View {
+        if tab.isInternalPage {
+            Image(systemName: "gearshape")
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(isSelected ? Theme.ink : Theme.muted)
+        } else if tab.isBlank {
+            Image(systemName: "macwindow")
+                .font(.system(size: 15, weight: .regular))
+                .foregroundStyle(isSelected ? Theme.ink : Theme.muted)
+        } else if let favicon = tab.favicon {
+            Image(nsImage: favicon)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: 20, height: 20)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        } else if let host = tab.url?.host, !host.isEmpty {
+            let letter = String(host.replacingOccurrences(of: "www.", with: "").prefix(1)).uppercased()
+            Text(letter)
+                .font(Theme.font(size: 14, weight: .semibold))
+                .foregroundStyle(isSelected ? Theme.ink : Theme.muted)
+        } else {
+            Image(systemName: "globe")
+                .font(.system(size: 15, weight: .regular))
+                .foregroundStyle(Theme.faint)
         }
     }
 }

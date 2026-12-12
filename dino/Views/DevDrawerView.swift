@@ -99,7 +99,7 @@ struct DevDrawerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.page)
         }
-        .frame(height: max(160, min(drawerHeight, 650)))
+        .frame(height: min(max(160, drawerHeight), max(160, (NSApp.keyWindow?.contentView?.bounds.height ?? 780) * 0.58)))
     }
 
     // MARK: - Vertical Resize Handle
@@ -139,6 +139,11 @@ struct DevDrawerView: View {
         )
         .onAppear {
             dragStartHeight = drawerHeight
+        }
+        .onChange(of: drawerHeight) { _, newValue in
+            if !isDragging {
+                dragStartHeight = newValue
+            }
         }
     }
 
@@ -229,7 +234,10 @@ struct DevDrawerView: View {
                     .font(.system(size: 10))
                 Text("Right-click page → Inspect Element")
                     .font(.system(size: 10))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
+            .layoutPriority(-1)
             .foregroundStyle(Theme.muted)
 
             // Close Drawer (immediate 0ms response, fluid spring animation)
@@ -310,14 +318,16 @@ struct DevDrawerView: View {
             if let info = tab.inspectedElementInfo {
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 16) {
-                            detailPill(label: "Tag", value: "<" + info.tag + ">")
-                            if !info.idAttr.isEmpty {
-                                detailPill(label: "ID", value: "#" + info.idAttr)
-                            }
-                            detailPill(label: "Size", value: "\(info.width) × \(info.height) px")
-                            if let agentId = info.agentId {
-                                detailPill(label: "Agent Ref", value: "[" + agentId + "]", isAccent: true)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 16) {
+                                detailPill(label: "Tag", value: "<" + info.tag + ">")
+                                if !info.idAttr.isEmpty {
+                                    detailPill(label: "ID", value: "#" + info.idAttr)
+                                }
+                                detailPill(label: "Size", value: "\(info.width) × \(info.height) px")
+                                if let agentId = info.agentId {
+                                    detailPill(label: "Agent Ref", value: "[" + agentId + "]", isAccent: true)
+                                }
                             }
                         }
 

@@ -16,6 +16,7 @@ struct OmniboxModalView: View {
     var isSuppressed: Bool = false
     @State private var text: String = ""
     @State private var selectedIndex: Int = 0
+    @State private var ignoreHoverUntilPointerMoves: Bool = false
     @State private var liveSuggestions: [SearchSuggestion] = []
     @State private var suggestionTask: Task<Void, Never>? = nil
     @FocusState private var isFieldFocused: Bool
@@ -245,7 +246,7 @@ struct OmniboxModalView: View {
                         .onTapGesture { isFieldFocused = false }
                 } else {
                     // Dimming backdrop clipped strictly to concentric page geometry
-                    let pageShape = RoundedRectangle(cornerRadius: Theme.pageCornerRadius, style: .continuous)
+                    let pageShape = RoundedRectangle(cornerRadius: Theme.pageCornerRadius(for: store.windowCornerRadius), style: .continuous)
                     if !store.isPickingSplit {
                         let hasExistingTabs = store.tabs.contains(where: { !$0.isBlank && !$0.isGhost })
                         pageShape
@@ -264,6 +265,9 @@ struct OmniboxModalView: View {
                 }
 
                 // Centered Floating Acrylic Omnibox (`zen-omnibox.css`)
+                let topPadding = isEmbeddedStage ? max(64, proxy.size.height * 0.24) : max(48, proxy.size.height * 0.20)
+                let maxListHeight = max(120, proxy.size.height - topPadding - 100)
+
                 VStack(spacing: 0) {
                     // Search Field
                     HStack(spacing: 12) {
@@ -315,58 +319,64 @@ struct OmniboxModalView: View {
                             .frame(height: 0.5)
                             .padding(.horizontal, 12)
 
-                        VStack(spacing: 2) {
-                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
-                                let isSelected = index == selectedIndex
-                                Button {
-                                    item.action()
-                                    dismiss()
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: item.icon)
-                                            .font(.system(size: 14, weight: .medium))
-                                            .frame(width: 24, height: 24)
-                                            .background(
-                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                    .fill(isSelected ? Color.white.opacity(0.22) : Theme.chromeFill)
-                                            )
-                                            .foregroundStyle(isSelected ? Color.white : Theme.muted)
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(spacing: 2) {
+                                ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
+                                    let isSelected = index == selectedIndex
+                                    Button {
+                                        item.action()
+                                        dismiss()
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: item.icon)
+                                                .font(.system(size: 14, weight: .medium))
+                                                .frame(width: 24, height: 24)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                        .fill(isSelected ? Color.white.opacity(0.22) : Theme.chromeFill)
+                                                )
+                                                .foregroundStyle(isSelected ? Color.white : Theme.muted)
 
-                                        Text(item.title)
-                                            .font(Theme.font(size: 14, weight: .medium))
-                                            .foregroundStyle(isSelected ? Color.white : Theme.ink)
-                                            .lineLimit(1)
+                                            Text(item.title)
+                                                .font(Theme.font(size: 14, weight: .medium))
+                                                .foregroundStyle(isSelected ? Color.white : Theme.ink)
+                                                .lineLimit(1)
 
-                                        Spacer(minLength: 12)
+                                            Spacer(minLength: 12)
 
-                                        if !item.hint.isEmpty {
-                                            HStack(spacing: 4) {
-                                                Text(item.hint)
-                                                    .font(Theme.font(size: 11.5, weight: item.kind == .tab ? .semibold : .medium))
-                                                if item.kind == .tab {
-                                                    Image(systemName: "arrow.right")
-                                                        .font(.system(size: 10, weight: .bold))
+                                            if !item.hint.isEmpty {
+                                                HStack(spacing: 4) {
+                                                    Text(item.hint)
+                                                        .font(Theme.font(size: 11.5, weight: item.kind == .tab ? .semibold : .medium))
+                                                    if item.kind == .tab {
+                                                        Image(systemName: "arrow.right")
+                                                            .font(.system(size: 10, weight: .bold))
+                                                    }
                                                 }
+                                                .foregroundStyle(isSelected ? Color.white.opacity(0.92) : Theme.faint)
+                                                .lineLimit(1)
                                             }
-                                            .foregroundStyle(isSelected ? Color.white.opacity(0.92) : Theme.faint)
-                                            .lineLimit(1)
                                         }
+                                        .padding(.horizontal, 10)
+                                        .frame(height: 40)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                .fill(isSelected ? spaceAccent.opacity(0.68) : Color.clear)
+                                        )
+                                        .contentShape(Rectangle())
                                     }
-                                    .padding(.horizontal, 10)
-                                    .frame(height: 40)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .fill(isSelected ? spaceAccent.opacity(0.68) : Color.clear)
-                                    )
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .onHover { isHover in
-                                    if isHover { selectedIndex = index }
+                                    .buttonStyle(.plain)
+                                    .onHover { isHover in
+                                        if isHover && !ignoreHoverUntilPointerMoves { selectedIndex = index }
+                                    }
+                                    .onContinuousHover { _ in
+                                        ignoreHoverUntilPointerMoves = false
+                                    }
                                 }
                             }
+                            .padding(8)
                         }
-                        .padding(8)
+                        .frame(maxHeight: min(340, maxListHeight))
                     }
                 }
                 .frame(width: store.isPickingSplit ? min(440, max(260, (proxy.size.width / 2) - 32)) : min(640, max(280, proxy.size.width - 80)))
@@ -384,7 +394,7 @@ struct OmniboxModalView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.leading, store.isPickingSplit ? (store.splitPickSide == .left ? (proxy.size.width / 2) : 0) : 0)
                 .padding(.trailing, store.isPickingSplit ? (store.splitPickSide == .right ? (proxy.size.width / 2) : 0) : 0)
-                .padding(.top, isEmbeddedStage ? max(88, (proxy.size.height - 48) * 0.40) : max(64, proxy.size.height * 0.20))
+                .padding(.top, topPadding)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }

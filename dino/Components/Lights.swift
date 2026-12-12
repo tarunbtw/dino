@@ -12,7 +12,7 @@ import SwiftUI
 /// Matches Zen Browser's monochrome dot treatment at rest on macOS, smoothly revealing full color on hover.
 struct WindowLights: NSViewRepresentable {
     static let origin = CGPoint(x: 11, y: 11)
-    static let spacing: CGFloat = 23
+    static let spacing: CGFloat = 21
 
     var monoAtRest: Bool = true
     var isWindowActive: Bool = true

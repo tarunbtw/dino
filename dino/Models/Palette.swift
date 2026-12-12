@@ -37,16 +37,35 @@ enum Theme {
 
     /// Zen Translucent Chrome Fills (sidebar buttons, URL pill, Essentials rest tiles)
     static let chromeFill = dynamic(
-        dark: NSColor(hex: 0xFFFFFF, opacity: 0.12),
-        light: NSColor(hex: 0x000000, opacity: 0.065)
+        dark: NSColor(hex: 0xFFFFFF, opacity: 0.08),
+        light: NSColor(hex: 0x000000, opacity: 0.055)
     )
     static let chromeHover = dynamic(
-        dark: NSColor(hex: 0xFFFFFF, opacity: 0.08),
-        light: NSColor(hex: 0x000000, opacity: 0.07)
+        dark: NSColor(hex: 0xFFFFFF, opacity: 0.13),
+        light: NSColor(hex: 0x000000, opacity: 0.09)
     )
     static let chromeActive = dynamic(
-        dark: NSColor(hex: 0xFFFFFF, opacity: 0.16),
-        light: NSColor(hex: 0x000000, opacity: 0.11)
+        dark: NSColor(hex: 0xFFFFFF, opacity: 0.18),
+        light: NSColor(hex: 0x000000, opacity: 0.13)
+    )
+
+    // MARK: - Zen Settings Window Tokens (`settings.tokens.json` / `zen-settings-window.css`)
+    static let settingsBg = dynamic(dark: NSColor(hex: 0x1E1E1E), light: NSColor(hex: 0xF3F3F4))
+    static let settingsSidebarTint = dynamic(
+        dark: NSColor(hex: 0x262626, opacity: 0.40),
+        light: NSColor(hex: 0xE9E9EB, opacity: 0.40)
+    )
+    static let settingsCardBg = dynamic(
+        dark: NSColor(hex: 0xFFFFFF, opacity: 0.045),
+        light: NSColor(hex: 0xFFFFFF, opacity: 0.78)
+    )
+    static let settingsDivider = dynamic(
+        dark: NSColor(hex: 0xFFFFFF, opacity: 0.08),
+        light: NSColor(hex: 0x000000, opacity: 0.08)
+    )
+    static let settingsButtonBg = dynamic(
+        dark: NSColor(hex: 0xFFFFFF, opacity: 0.09),
+        light: NSColor(hex: 0x000000, opacity: 0.07)
     )
 
     // MARK: - Hairline Borders
@@ -104,10 +123,25 @@ enum Theme {
     }
 
     static let rowHeight: CGFloat = 34
-    static let tabRadius: CGFloat = 8
-    static let fieldRadius: CGFloat = 10
+    static let tabRadius: CGFloat = 12
+    static let controlRadius: CGFloat = 8
+    static let fieldRadius: CGFloat = 12
     static let panelRadius: CGFloat = 15
-    static let trafficLightsWidth: CGFloat = 82
+    static let trafficLightsWidth: CGFloat = 78
+
+    /// Returns high-contrast foreground ink (`.white` or dark charcoal) for an arbitrary hex fill.
+    static func onAccentInk(for hex: String) -> Color {
+        var sanitized = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if sanitized.hasPrefix("#") { sanitized.removeFirst() }
+        guard sanitized.count == 6, let value = UInt32(sanitized, radix: 16) else {
+            return .white
+        }
+        let r = Double((value >> 16) & 0xFF) / 255.0
+        let g = Double((value >> 8) & 0xFF) / 255.0
+        let b = Double(value & 0xFF) / 255.0
+        let luminance = 0.299 * r + 0.587 * g + 0.114 * b
+        return luminance > 0.62 ? Color(hex: 0x151517) : .white
+    }
     static let rowSpacing: CGFloat = 2
     static let rowPadding: CGFloat = 12
     static let sectionSpacing: CGFloat = 16

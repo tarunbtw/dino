@@ -64,12 +64,12 @@ struct QuickShortcutsCardView: View {
 
                     Button("Got it", action: onDismiss)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.frame)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 16)
                         .frame(height: 30)
                         .background(
                             RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous)
-                                .fill(isHoveringDone ? Theme.accent.opacity(0.9) : Theme.accent)
+                                .fill(Color.accentColor.opacity(isHoveringDone ? 0.9 : 1.0))
                         )
                         .buttonStyle(.plain)
                         .onHover { isHoveringDone = $0 }
@@ -78,8 +78,10 @@ struct QuickShortcutsCardView: View {
                 .padding(.top, 2)
             }
             .padding(24)
-            .frame(width: 360)
-            .background(shape.fill(Theme.surface))
+            .frame(width: 340)
+            .background {
+                CommandBarGlass(shape: shape, color: .accentColor)
+            }
             .overlay(shape.strokeBorder(Theme.borderHover, lineWidth: 1))
             .clipShape(shape)
             .shadow(color: Theme.shadowPeek, radius: 24, y: 8)

@@ -123,21 +123,27 @@ final class DinoBrowserUITests: XCTestCase {
 
     func testSettingsSearchThemeAndLayoutControls() throws {
         let app = launchApp()
+        let initialCount = app.windows.count
 
         app.typeKey(",", modifierFlags: .command)
         let settingsSearch = app.textFields["dino.settings.search"]
-        XCTAssertTrue(settingsSearch.waitForExistence(timeout: 6), "⌘, should open dino://settings with live search field")
+        XCTAssertTrue(settingsSearch.waitForExistence(timeout: 6), "⌘, should open dedicated Settings window with search field")
+        XCTAssertGreaterThan(app.windows.count, initialCount, "⌘, should open Settings as a separate floating macOS window")
+
+        let appearanceSection = app.buttons["dino.settings.section.appearance"]
+        XCTAssertTrue(appearanceSection.waitForExistence(timeout: 4), "Appearance section should appear in Zen Settings rail")
+        appearanceSection.click()
 
         let lightCard = app.buttons["dino.settings.theme.light"]
         let darkCard = app.buttons["dino.settings.theme.dark"]
-        XCTAssertTrue(lightCard.waitForExistence(timeout: 4), "Light theme card should render in General settings")
+        XCTAssertTrue(lightCard.waitForExistence(timeout: 4), "Light theme card should render in Appearance settings")
         lightCard.click()
         XCTAssertTrue(darkCard.waitForExistence(timeout: 4), "Dark theme card should stay accessible after switching to Light")
         darkCard.click()
 
         let collapsedCard = app.buttons["dino.settings.layout.collapsed"]
         let expandedCard = app.buttons["dino.settings.layout.expanded"]
-        XCTAssertTrue(collapsedCard.waitForExistence(timeout: 4), "Collapsed layout card should appear in General settings")
+        XCTAssertTrue(collapsedCard.waitForExistence(timeout: 4), "Collapsed layout card should appear in Appearance settings")
         collapsedCard.click()
 
         let newTabBtn = app.buttons["dino.sidebar.newTab"]
@@ -148,6 +154,15 @@ final class DinoBrowserUITests: XCTestCase {
         app.typeText("spaces")
         let spacesSection = app.buttons["dino.settings.section.spaces"]
         XCTAssertTrue(spacesSection.waitForExistence(timeout: 4), "Filtering settings for 'spaces' should show Spaces rail item")
+        spacesSection.click()
+        XCTAssertTrue(settingsSearch.exists, "Selecting Spaces in Settings should stay in the Settings window")
+
+        app.typeKey("w", modifierFlags: .command)
+        let closeDeadline = Date().addingTimeInterval(3)
+        while app.windows.count > initialCount && Date() < closeDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertEqual(app.windows.count, initialCount, "⌘W should close only the floating Settings window cleanly")
     }
 
     func testSidebarCollapseAndCompactShortcuts() throws {

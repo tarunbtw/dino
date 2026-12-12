@@ -40,7 +40,10 @@ struct AutopilotRailView: View {
 
             bottomComposerBar
         }
-        .frame(width: 372, height: 468)
+        .frame(
+            width: 372,
+            height: min(468, max(280, (NSApp.keyWindow?.contentView?.bounds.height ?? 780) - 48))
+        )
         .background {
             CommandBarGlass(shape: shape, color: Theme.accent)
         }
