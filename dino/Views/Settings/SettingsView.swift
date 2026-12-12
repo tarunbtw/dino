@@ -151,26 +151,6 @@ private struct SettingsActionButtonLabel: View {
     }
 }
 
-struct SpaceGlyphBadge: View {
-    let icon: String
-    let colorHex: String
-    var size: CGFloat = 24
-
-    var body: some View {
-        let color = Theme.spaceColor(colorHex)
-        ZStack {
-            Circle()
-                .fill(color.opacity(0.18))
-            Circle()
-                .strokeBorder(color.opacity(0.35), lineWidth: 0.75)
-            Image(systemName: icon)
-                .font(.system(size: size * 0.48, weight: .medium))
-                .foregroundStyle(color)
-        }
-        .frame(width: size, height: size)
-    }
-}
-
 // MARK: - Search Index
 
 struct SettingsSearchItem: Identifiable {
@@ -198,7 +178,6 @@ struct SettingsView: View {
     @ObservedObject var historyStore = HistoryStore.shared
     @ObservedObject var downloadManager = DownloadManager.shared
     @ObservedObject var contentBlocker = ContentBlockerService.shared
-    @ObservedObject var zapperStore = ZapperStore.shared
     @ObservedObject var agentServer = DinoAgentServer.shared
 
     @State var sidebarSearchQuery: String = ""
@@ -532,7 +511,6 @@ struct SettingsView: View {
         SettingsSearchItem(id: "agt-models", title: "Agent Model & API Keys", subtitle: "Configure LLM provider and model for Autopilot", section: .agent, keywords: ["agent", "ai", "llm", "model", "api", "autopilot"]),
         SettingsSearchItem(id: "ext-store", title: "Chrome & Web Extensions", subtitle: "Install from Chrome Web Store or unpacked folder", section: .extensions, keywords: ["extension", "chrome", "web store", "crx", "unpacked"]),
         SettingsSearchItem(id: "prv-blocker", title: "Content Blocker", subtitle: "Native tracker and ad blocking in WebKit", section: .privacy, keywords: ["privacy", "adblock", "tracker", "content blocker", "rules"]),
-        SettingsSearchItem(id: "prv-zapper", title: "Element Zapper Rules", subtitle: "Per-site hidden elements and reset", section: .privacy, keywords: ["zapper", "hide", "selector", "element"]),
         SettingsSearchItem(id: "prv-socket", title: "Local Agent Server & Socket", subtitle: "Automation port, domain policy, and Unix socket", section: .privacy, keywords: ["server", "socket", "automation", "policy", "security"]),
         SettingsSearchItem(id: "pwd-vault", title: "Saved Passwords", subtitle: "macOS Keychain credentials & autofill", section: .passwords, keywords: ["password", "keychain", "credential", "login", "autofill"]),
         SettingsSearchItem(id: "hst-browse", title: "Browsing History", subtitle: "Search or clear visited pages", section: .history, keywords: ["history", "visited", "clear", "recent"]),

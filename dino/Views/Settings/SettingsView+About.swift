@@ -41,36 +41,34 @@ extension SettingsView {
                 }
             }
 
-            card(title: "Project & Resources") {
-                VStack(spacing: 0) {
-                    SettingsRow(
-                        title: "Source Repository",
-                        subtitle: "github.com/t4run/dino",
-                        icon: "chevron.left.forwardslash.chevron.right"
-                    ) {
-                        Button("Open") {
-                            if let url = URL(string: "https://github.com/t4run/dino") {
-                                store.newTab(url: url, select: true)
-                            }
-                        }
-                        .buttonStyle(SettingsActionButtonStyle())
+            HStack(spacing: 10) {
+                Button {
+                    if let url = URL(string: "https://github.com/t4run/dino") {
+                        store.newTab(url: url, select: true)
                     }
-
-                    SettingsDivider()
-
-                    SettingsRow(
-                        title: "Report an Issue",
-                        subtitle: "Open bug reports or feature feedback on GitHub Issues.",
-                        icon: "exclamationmark.bubble"
-                    ) {
-                        Button("Issues") {
-                            if let url = URL(string: "https://github.com/t4run/dino/issues") {
-                                store.newTab(url: url, select: true)
-                            }
-                        }
-                        .buttonStyle(SettingsActionButtonStyle())
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("Source")
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 10.5, weight: .semibold))
                     }
                 }
+                .buttonStyle(SettingsActionButtonStyle())
+
+                Button {
+                    if let url = URL(string: "https://github.com/t4run/dino/issues") {
+                        store.newTab(url: url, select: true)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("Issues")
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                }
+                .buttonStyle(SettingsActionButtonStyle())
+
+                Spacer()
             }
         }
     }

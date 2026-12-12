@@ -2,60 +2,80 @@
 //  SpaceRow.swift
 //  dino
 //
-//  HeroUI Space switcher capsule paired with deterministic Blobatar avatars.
-//
 
-import SwiftUI
 import AppKit
+import SwiftUI
+
+struct SpaceGlyphBadge: View {
+    let icon: String
+    let colorHex: String
+    var size: CGFloat = 20
+
+    var body: some View {
+        let color = Theme.spaceColor(colorHex)
+        ZStack {
+            Circle()
+                .fill(color.opacity(0.18))
+            Circle()
+                .strokeBorder(color.opacity(0.38), lineWidth: 0.75)
+            Image(systemName: icon)
+                .font(.system(size: size * 0.50, weight: .semibold))
+                .foregroundStyle(color)
+        }
+        .frame(width: size, height: size)
+    }
+}
 
 struct SpaceRow: View {
     @ObservedObject var store: BrowserStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
     @State private var isShowingSpaces = false
 
     var body: some View {
         let space = store.activeSpace
+        let color = Theme.spaceColor(space.colorHex)
+        let isActive = isHovering || isShowingSpaces
 
         HStack(spacing: 4) {
             Button {
                 isShowingSpaces.toggle()
             } label: {
-                HStack(spacing: 7) {
-                    BlobatarAvatar(
-                        seed: space.id.uuidString,
-                        colorHex: space.colorHex,
-                        size: 20
-                    )
-
-                    Text(space.name)
-                        .font(Theme.font(size: 12.5, weight: .medium))
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
-
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(Theme.muted)
+                ZStack {
+                    Circle()
+                        .fill(isActive ? Theme.surfaceHover : Theme.surface)
+                    Circle()
+                        .fill(color.opacity(isActive ? 0.20 : 0.12))
+                    Circle()
+                        .strokeBorder(color.opacity(isActive ? 0.55 : 0.30), lineWidth: 1)
+                    Image(systemName: space.icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(color)
                 }
-                .padding(.leading, 6)
-                .padding(.trailing, 10)
-                .frame(height: 30)
-                .background(isHovering || isShowingSpaces ? Theme.surfaceHover : Theme.surface, in: Capsule())
-                .overlay {
-                    Capsule()
-                        .strokeBorder(isHovering || isShowingSpaces ? Theme.borderHover : Theme.border, lineWidth: 1)
-                }
-                .contentShape(Capsule())
+                .frame(width: 30, height: 30)
+                .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SpaceSwitcherButtonStyle(reduceMotion: reduceMotion))
             .accessibilityIdentifier("dino.space.switcher")
+            .accessibilityLabel(space.name)
             .onHover { isHovering = $0 }
-            .animation(.easeOut(duration: 0.14), value: isHovering)
-            .help("Switch Space")
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
+            .help("\(space.name) — Switch Space")
             .popover(isPresented: $isShowingSpaces, arrowEdge: .top) {
                 SpacesPopoverPanel(store: store, isPresented: $isShowingSpaces)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct SpaceSwitcherButtonStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -74,8 +94,8 @@ private struct SpacesPopoverPanel: View {
                     isPresented = false
                 } label: {
                     HStack(spacing: 9) {
-                        BlobatarAvatar(
-                            seed: rowId,
+                        SpaceGlyphBadge(
+                            icon: s.icon,
                             colorHex: s.colorHex,
                             size: 20
                         )

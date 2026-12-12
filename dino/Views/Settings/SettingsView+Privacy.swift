@@ -7,9 +7,7 @@ import SwiftUI
 
 extension SettingsView {
     var privacySection: some View {
-        let sortedHosts = zapperStore.zappedByHost.keys.sorted()
-
-        return VStack(alignment: .leading, spacing: 26) {
+        VStack(alignment: .leading, spacing: 26) {
             header(title: "Privacy & Security", subtitle: "")
 
             // Content blocker rules
@@ -25,39 +23,6 @@ extension SettingsView {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                }
-            }
-
-            // Per-site element zapper rules
-            card(title: "Element Zapper Rules (\(sortedHosts.count))") {
-                if sortedHosts.isEmpty {
-                    SettingsRow(
-                        title: "No hidden elements",
-                        subtitle: "Press ⌘⇧H on any page to select and hide distracting page elements.",
-                        icon: "eye.slash"
-                    ) {
-                        EmptyView()
-                    }
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(Array(sortedHosts.enumerated()), id: \.element) { index, host in
-                            let count = zapperStore.zappedByHost[host]?.count ?? 0
-                            SettingsRow(
-                                title: host,
-                                subtitle: "\(count) hidden selector\(count == 1 ? "" : "s")",
-                                icon: "globe"
-                            ) {
-                                Button("Reset") {
-                                    zapperStore.clearSelectors(for: host)
-                                }
-                                .buttonStyle(SettingsActionButtonStyle(destructive: true))
-                            }
-
-                            if index < sortedHosts.count - 1 {
-                                SettingsDivider()
-                            }
-                        }
-                    }
                 }
             }
 
