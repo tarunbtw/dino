@@ -46,7 +46,10 @@ extension DinoCLIClient {
             }
         }
 
-        if !isStrictWorker {
+        let hasLocalInstance = DinoCLIManager.getRunningGUIPID() != nil
+            || !DinoCLIManager.getRunningWorkers().isEmpty
+            || ProcessInfo.processInfo.environment["DINO_TOKEN"] != nil
+        if !isStrictWorker && (activeTargetExplicit || activePreferGUI || (port != nil && port != DinoAgentServer.defaultPort) || hasLocalInstance) {
             let p = port ?? DinoAgentServer.defaultPort
             if let resp = sendHTTPRequest(method: method, path: path, body: body, port: p, timeoutSeconds: timeoutSeconds) {
                 return resp
