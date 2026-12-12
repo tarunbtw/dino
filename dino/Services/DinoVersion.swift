@@ -9,8 +9,8 @@ import Foundation
 
 public nonisolated enum DinoVersion {
     public static let appName = "Dino"
-    public static let version = "0.72"
-    public static let build = "6"
+    public static let version = "0.73"
+    public static let build = "7"
 
     /// Resolves the actual runtime version string, inspecting the enclosing bundle if running from a symlinked CLI binary.
     public static var currentVersion: String {
