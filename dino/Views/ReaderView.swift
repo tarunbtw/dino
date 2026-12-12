@@ -121,10 +121,19 @@ struct ReaderView: View {
                     HStack(spacing: 4) {
                         ForEach(ReaderTheme.allCases, id: \.self) { th in
                             Button(action: { themeRaw = th.rawValue }) {
-                                Circle()
-                                    .fill(th.bg)
-                                    .frame(width: 16, height: 16)
-                                    .overlay(Circle().stroke(currentTheme == th ? currentTheme.text : currentTheme.secondaryText.opacity(0.3), lineWidth: currentTheme == th ? 2 : 1))
+                                ZStack {
+                                    if th == .system {
+                                        HStack(spacing: 0) {
+                                            Color(red: 0.12, green: 0.12, blue: 0.14)
+                                            Color(red: 0.96, green: 0.96, blue: 0.97)
+                                        }
+                                        .clipShape(Circle())
+                                    } else {
+                                        Circle().fill(th.bg)
+                                    }
+                                }
+                                .frame(width: 16, height: 16)
+                                .overlay(Circle().stroke(currentTheme == th ? currentTheme.text : currentTheme.secondaryText.opacity(0.35), lineWidth: currentTheme == th ? 2 : 1))
                             }
                             .buttonStyle(.plain)
                             .help("\(th.rawValue) paper theme")

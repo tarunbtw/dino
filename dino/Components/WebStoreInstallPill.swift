@@ -54,12 +54,12 @@ struct WebStoreInstallPill: View {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(
                             isInstalled
-                                ? Theme.hover
-                                : (isHovered ? Theme.ink.opacity(0.88) : Theme.ink)
+                                ? Theme.chromeFill
+                                : Color.accentColor.opacity(isHovered ? 0.9 : 1.0)
                         )
                 )
-                .foregroundStyle(isInstalled ? Theme.muted : Theme.page)
-                .shadow(color: isInstalled ? Color.clear : Theme.shadowPeek.opacity(0.35), radius: 5, y: 2)
+                .foregroundStyle(isInstalled ? Theme.muted : Color.white)
+                .shadow(color: isInstalled ? Color.clear : Theme.shadowSoft, radius: 4, y: 1)
             }
             .buttonStyle(ZenPressableButtonStyle())
             .disabled(isInstalled || localIsInstalling)

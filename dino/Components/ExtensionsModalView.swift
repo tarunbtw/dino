@@ -17,6 +17,7 @@ struct ExtensionsModalView: View {
     @ObservedObject private var manager = ExtensionManager.shared
     @State private var text: String = ""
     @State private var selectedIndex: Int = 0
+    @State private var ignoreHoverUntilPointerMoves: Bool = false
     @FocusState private var isFieldFocused: Bool
 
     private var filteredExtensions: [InstalledExtension] {
@@ -35,6 +36,9 @@ struct ExtensionsModalView: View {
         let totalCount = items.count + 2 // extensions + 2 action items (Manage & Web Store)
 
         GeometryReader { proxy in
+            let topPadding = max(36, proxy.size.height * 0.18)
+            let maxListHeight = max(120, proxy.size.height - topPadding - 110)
+
             ZStack(alignment: .top) {
                 // Dimming backdrop
                 Theme.commandDim
@@ -66,94 +70,98 @@ struct ExtensionsModalView: View {
                     .frame(height: 48)
 
                     Rectangle()
-                        .fill(Theme.activeTabHairline)
+                        .fill(Theme.border)
                         .frame(height: 0.5)
                         .padding(.horizontal, 12)
 
                     // Rows List
-                    VStack(spacing: 2) {
-                        if items.isEmpty && !manager.installed.isEmpty {
-                            // Filter had no match
-                            HStack(spacing: 10) {
-                                Image(systemName: "questionmark.circle")
-                                    .font(.system(size: 14))
-                                    .frame(width: 16, height: 16)
-                                    .foregroundStyle(Theme.faint)
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 2) {
+                            if items.isEmpty && !manager.installed.isEmpty {
+                                // Filter had no match
+                                HStack(spacing: 10) {
+                                    Image(systemName: "questionmark.circle")
+                                        .font(.system(size: 14))
+                                        .frame(width: 16, height: 16)
+                                        .foregroundStyle(Theme.faint)
 
-                                Text("No matching extensions")
-                                    .font(Theme.tabFont)
-                                    .foregroundStyle(Theme.faint)
+                                    Text("No matching extensions")
+                                        .font(Theme.tabFont)
+                                        .foregroundStyle(Theme.faint)
 
-                                Spacer()
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(height: 36)
+                            } else if manager.installed.isEmpty {
+                                // No extensions installed
+                                HStack(spacing: 10) {
+                                    Image(systemName: "puzzlepiece.extension")
+                                        .font(.system(size: 14))
+                                        .frame(width: 16, height: 16)
+                                        .foregroundStyle(Theme.faint)
+
+                                    Text("No extensions installed")
+                                        .font(Theme.tabFont)
+                                        .foregroundStyle(Theme.faint)
+
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(height: 36)
                             }
-                            .padding(.horizontal, 10)
-                            .frame(height: 36)
-                        } else if manager.installed.isEmpty {
-                            // No extensions installed
-                            HStack(spacing: 10) {
-                                Image(systemName: "puzzlepiece.extension")
-                                    .font(.system(size: 14))
-                                    .frame(width: 16, height: 16)
-                                    .foregroundStyle(Theme.faint)
 
-                                Text("No extensions installed")
-                                    .font(Theme.tabFont)
-                                    .foregroundStyle(Theme.faint)
-
-                                Spacer()
+                            // Installed Extensions Rows
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, ext in
+                                let isSelected = index == selectedIndex
+                                extensionRow(ext: ext, isSelected: isSelected, index: index)
                             }
-                            .padding(.horizontal, 10)
-                            .frame(height: 36)
-                        }
 
-                        // Installed Extensions Rows
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, ext in
-                            let isSelected = index == selectedIndex
-                            extensionRow(ext: ext, isSelected: isSelected, index: index)
-                        }
+                            // Action 1: Manage Extensions in Settings
+                            let manageIndex = items.count
+                            actionRow(
+                                icon: "gearshape",
+                                title: "Manage Extensions…",
+                                hint: "⌘,",
+                                isSelected: selectedIndex == manageIndex,
+                                index: manageIndex
+                            ) {
+                                dismiss()
+                                store.openSettings(section: "Extensions")
+                            }
 
-                        // Action 1: Manage Extensions in Settings
-                        let manageIndex = items.count
-                        actionRow(
-                            icon: "gearshape",
-                            title: "Manage Extensions…",
-                            hint: "⌘,",
-                            isSelected: selectedIndex == manageIndex,
-                            index: manageIndex
-                        ) {
-                            dismiss()
-                            store.openSettings(section: "Extensions")
+                            // Action 2: Open Chrome Web Store
+                            let storeIndex = items.count + 1
+                            actionRow(
+                                icon: "arrow.down.circle",
+                                title: "Open Chrome Web Store",
+                                hint: "Web Store",
+                                isSelected: selectedIndex == storeIndex,
+                                index: storeIndex
+                            ) {
+                                dismiss()
+                                store.newTab(url: URL(string: "https://chromewebstore.google.com")!, select: true)
+                            }
                         }
-
-                        // Action 2: Open Chrome Web Store
-                        let storeIndex = items.count + 1
-                        actionRow(
-                            icon: "arrow.down.circle",
-                            title: "Open Chrome Web Store",
-                            hint: "Web Store",
-                            isSelected: selectedIndex == storeIndex,
-                            index: storeIndex
-                        ) {
-                            dismiss()
-                            store.newTab(url: URL(string: "https://chromewebstore.google.com")!, select: true)
-                        }
+                        .padding(6)
                     }
-                    .padding(6)
+                    .frame(maxHeight: min(320, maxListHeight))
                 }
-                .frame(width: min(560, max(0, proxy.size.width - 64)))
+                .frame(width: min(560, max(280, proxy.size.width - 64)))
                 .background {
                     let cardShape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
                     CommandBarGlass(shape: cardShape, color: Theme.spaceColor(store.activeSpace.colorHex))
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous))
                 .shadow(color: Color.black.opacity(0.35), radius: 24, y: 8)
-                .padding(.top, max(48, proxy.size.height * 0.22))
+                .padding(.top, topPadding)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .background {
             ArrowCatcher { offset in
                 guard totalCount > 0 else { return }
+                ignoreHoverUntilPointerMoves = true
                 selectedIndex = min(max(selectedIndex + offset, 0), totalCount - 1)
             }
         }
@@ -237,12 +245,13 @@ struct ExtensionsModalView: View {
         .frame(height: 36)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isSelected ? Theme.press : Color.clear)
+                .fill(isSelected ? Theme.spaceColor(store.activeSpace.colorHex).opacity(0.68) : Color.clear)
         )
         .contentShape(Rectangle())
         .onHover { isHover in
-            if isHover { selectedIndex = index }
+            if isHover && !ignoreHoverUntilPointerMoves { selectedIndex = index }
         }
+        .onContinuousHover { _ in ignoreHoverUntilPointerMoves = false }
         .contextMenu {
             if ext.optionsPath != nil || manager.contexts[ext.id]?.optionsPageURL != nil {
                 Button("Options") {
@@ -271,11 +280,11 @@ struct ExtensionsModalView: View {
                 Image(systemName: icon)
                     .font(.system(size: 14))
                     .frame(width: 16, height: 16)
-                    .foregroundStyle(Theme.muted)
+                    .foregroundStyle(isSelected ? Color.white : Theme.muted)
 
                 Text(title)
                     .font(Theme.font(size: 13))
-                    .foregroundStyle(Theme.ink)
+                    .foregroundStyle(isSelected ? Color.white : Theme.ink)
                     .lineLimit(1)
 
                 Spacer(minLength: 12)
@@ -283,7 +292,7 @@ struct ExtensionsModalView: View {
                 if !hint.isEmpty {
                     Text(hint)
                         .font(Theme.font(size: 11))
-                        .foregroundStyle(Theme.faint)
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Theme.faint)
                         .lineLimit(1)
                 }
             }
@@ -291,14 +300,15 @@ struct ExtensionsModalView: View {
             .frame(height: 36)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Theme.press : Color.clear)
+                    .fill(isSelected ? Theme.spaceColor(store.activeSpace.colorHex).opacity(0.68) : Color.clear)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { isHover in
-            if isHover { selectedIndex = index }
+            if isHover && !ignoreHoverUntilPointerMoves { selectedIndex = index }
         }
+        .onContinuousHover { _ in ignoreHoverUntilPointerMoves = false }
     }
 
     private func submit(items: [InstalledExtension]) {

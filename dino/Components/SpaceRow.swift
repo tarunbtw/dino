@@ -2,14 +2,14 @@
 //  SpaceRow.swift
 //  dino
 //
-//  Zen-style Workspace Header + Bottom Compact Icon Switcher Strip,
-//  retiring cartoonish avatars in favor of minimal monochrome/accented SF symbols.
+//  Zen-style workspace switcher:
+//  quiet multi-space header (hidden when only 1 workspace exists, matching Zen),
+//  and minimal 16px monochrome/tinted footer switcher strip (`#zen-workspaces-button`).
 //
 
 import SwiftUI
 import AppKit
 
-/// Top Workspace Header Row inside the sidebar (zen-workspaces.css `.zen-current-workspace-indicator`).
 struct ZenWorkspaceHeader: View {
     @ObservedObject var store: BrowserStore
     @State private var isHovering = false
@@ -18,56 +18,57 @@ struct ZenWorkspaceHeader: View {
     var body: some View {
         let space = store.activeSpace
         let accent = Theme.spaceColor(space.colorHex)
+        let shape = RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
 
-        HStack(spacing: 8) {
-            Image(systemName: space.icon)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(isHovering || isShowingSpaces ? accent : accent.opacity(0.85))
-                .frame(width: 18, height: 18)
-
-            Text(store.isPrivateWindow ? "Private" : space.name)
-                .font(Theme.font(size: 13, weight: .semibold))
-                .foregroundStyle(isHovering || isShowingSpaces ? Theme.ink : Theme.muted)
-                .lineLimit(1)
-
-            Spacer(minLength: 4)
-
-            if isHovering || isShowingSpaces {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.muted)
-                    .frame(width: 22, height: 22)
-                    .background(Theme.chromeHover, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .transition(.opacity)
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 36)
-        .background {
-            RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
-                .fill(isHovering || isShowingSpaces ? Theme.chromeHover : Color.clear)
-        }
-        .contentShape(RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
-        .onTapGesture {
-            if !store.isPrivateWindow {
+        if store.spaces.count > 1 {
+            Button {
                 isShowingSpaces.toggle()
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: space.icon.isEmpty ? "folder" : space.icon)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(accent)
+
+                    Text(space.name)
+                        .font(Theme.font(size: 12, weight: .semibold))
+                        .foregroundStyle(isHovering ? Theme.ink : Theme.muted)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    if isHovering || isShowingSpaces {
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(Theme.faint)
+                            .transition(.opacity)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(
+                    shape.fill(isHovering || isShowingSpaces ? Theme.chromeHover : Color.clear)
+                )
+                .contentShape(shape)
             }
-        }
-        .onHover { isHovering = $0 }
-        .animation(Theme.Motion.hover, value: isHovering)
-        .padding(.horizontal, 8)
-        .popover(isPresented: $isShowingSpaces, arrowEdge: .trailing) {
-            SpacesPopoverPanel(store: store, isPresented: $isShowingSpaces)
+            .buttonStyle(ZenPressableButtonStyle())
+            .onHover { hovering in
+                withAnimation(Theme.Motion.hover) { isHovering = hovering }
+            }
+            .padding(.horizontal, 8)
+            .popover(isPresented: $isShowingSpaces, arrowEdge: .trailing) {
+                SpacesPopoverPanel(store: store, isPresented: $isShowingSpaces)
+            }
         }
     }
 }
 
-/// Bottom Zen Workspace Icon Strip (compact icon buttons; preserves `dino.space.switcher`).
+/// Bottom Zen Workspace Icon Strip (preserves `dino.space.switcher` and `dino.space.item.*`).
 struct SpaceRow: View {
     @ObservedObject var store: BrowserStore
     var isCollapsedRail: Bool = false
+
+    @State private var isShowingSpaces: Bool = false
     @State private var hoveredSpaceId: UUID? = nil
-    @State private var isShowingSpaces = false
 
     var body: some View {
         if isCollapsedRail {
@@ -75,70 +76,73 @@ struct SpaceRow: View {
                 isShowingSpaces.toggle()
             } label: {
                 let space = store.activeSpace
-                Image(systemName: space.icon)
+                let accent = Theme.spaceColor(space.colorHex)
+                Image(systemName: space.icon.isEmpty ? "folder" : space.icon)
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Theme.spaceColor(space.colorHex))
-                    .frame(width: 34, height: 34)
-                    .background(Theme.chromeFill, in: RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
+                    .foregroundStyle(accent)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Theme.chromeFill)
+                    )
+                    .contentShape(Rectangle())
             }
             .buttonStyle(ZenPressableButtonStyle())
             .accessibilityIdentifier("dino.space.switcher")
-            .help("Switch Space")
+            .help(store.activeSpace.name)
             .popover(isPresented: $isShowingSpaces, arrowEdge: .trailing) {
                 SpacesPopoverPanel(store: store, isPresented: $isShowingSpaces)
             }
         } else {
             HStack(spacing: 4) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 3) {
-                        ForEach(store.spaces) { space in
-                            let isActive = space.id == store.activeSpaceId
-                            let isHovered = hoveredSpaceId == space.id
-                            let tint = Theme.spaceColor(space.colorHex)
+                ForEach(store.spaces) { space in
+                    let isActive = space.id == store.activeSpaceId
+                    let isHovered = hoveredSpaceId == space.id
+                    let accent = Theme.spaceColor(space.colorHex)
 
-                            Button {
-                                if isActive {
-                                    isShowingSpaces.toggle()
-                                } else {
-                                    store.switchSpace(id: space.id)
-                                }
-                            } label: {
-                                Image(systemName: space.icon)
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(isActive ? tint : Theme.muted)
-                                    .frame(width: 28, height: 28)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(isActive ? Theme.chromeFill : (isHovered ? Theme.chromeHover : Color.clear))
-                                    )
-                                    .opacity(isActive || isHovered ? 1.0 : 0.65)
-                                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            }
-                            .buttonStyle(ZenPressableButtonStyle())
-                            .accessibilityIdentifier(isActive ? "dino.space.switcher" : "dino.space.item.\(space.name)")
-                            .onHover { hoveredSpaceId = $0 ? space.id : (hoveredSpaceId == space.id ? nil : hoveredSpaceId) }
-                            .animation(Theme.Motion.hover, value: isHovered)
-                            .help("\(space.name)\(isActive ? " (click for Space menu)" : "")")
-                            .contextMenu {
-                                Button("Switch to \(space.name)") {
-                                    store.switchSpace(id: space.id)
-                                }
-                                Button("Space Settings…", systemImage: "slider.horizontal.3") {
-                                    store.switchSpace(id: space.id)
-                                    store.openSettings(section: "Spaces")
-                                }
-                                if store.spaces.count > 1 {
-                                    Divider()
-                                    Button("Delete Space", systemImage: "trash", role: .destructive) {
-                                        store.deleteSpace(id: space.id)
-                                    }
-                                }
+                    Button {
+                        if isActive {
+                            isShowingSpaces.toggle()
+                        } else {
+                            store.switchSpace(id: space.id)
+                        }
+                    } label: {
+                        Image(systemName: space.icon.isEmpty ? "folder" : space.icon)
+                            .font(.system(size: 13.5, weight: isActive ? .semibold : .regular))
+                            .foregroundStyle(isActive ? accent : Theme.muted)
+                            .opacity(isActive ? 1.0 : (isHovered ? 0.92 : 0.65))
+                            .frame(width: 28, height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isHovered ? Theme.chromeHover : Color.clear)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ZenPressableButtonStyle())
+                    .accessibilityIdentifier(isActive ? "dino.space.switcher" : "dino.space.item.\(space.name)")
+                    .onHover { hovering in
+                        withAnimation(Theme.Motion.hover) {
+                            hoveredSpaceId = hovering ? space.id : (hoveredSpaceId == space.id ? nil : hoveredSpaceId)
+                        }
+                    }
+                    .help(space.name)
+                    .contextMenu {
+                        Button("Switch to \(space.name)") {
+                            store.switchSpace(id: space.id)
+                        }
+                        Button("Workspace Settings…", systemImage: "slider.horizontal.3") {
+                            store.switchSpace(id: space.id)
+                            SettingsWindowController.shared.show(section: "Spaces")
+                        }
+                        if store.spaces.count > 1 {
+                            Divider()
+                            Button("Delete Workspace", role: .destructive) {
+                                store.deleteSpace(id: space.id)
                             }
                         }
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .center)
             .popover(isPresented: $isShowingSpaces, arrowEdge: .top) {
                 SpacesPopoverPanel(store: store, isPresented: $isShowingSpaces)
             }
@@ -146,102 +150,97 @@ struct SpaceRow: View {
     }
 }
 
-struct SpacesPopoverPanel: View {
+private struct SpacesPopoverPanel: View {
     @ObservedObject var store: BrowserStore
     @Binding var isPresented: Bool
-    @State private var hoveredRowId: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach(Array(store.spaces.enumerated()), id: \.element.id) { index, s in
-                let isSelected = s.id == store.activeSpaceId
-                let rowId = s.id.uuidString
-                let tint = Theme.spaceColor(s.colorHex)
-                Button {
-                    store.switchSpace(id: s.id)
-                    isPresented = false
-                } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: s.icon)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(isSelected ? tint : Theme.muted)
-                            .frame(width: 22, height: 22)
-                            .background(tint.opacity(isSelected ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                        Text(s.name)
-                            .font(Theme.font(size: 12.5, weight: isSelected ? .semibold : .regular))
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1)
-
-                        Spacer(minLength: 16)
-
-                        if index < 9 {
-                            Text("⌃\(index + 1)")
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(Theme.faint)
-                        }
-
-                        if isSelected {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(tint)
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(isSelected ? Theme.chromeFill : (hoveredRowId == rowId ? Theme.chromeHover : Color.clear))
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(ZenPressableButtonStyle(scale: 0.985))
-                .onHover { hoveredRowId = $0 ? rowId : (hoveredRowId == rowId ? nil : hoveredRowId) }
-            }
-
-            Rectangle()
-                .fill(Theme.border)
-                .frame(height: 0.5)
-                .padding(.vertical, 4)
-
-            popoverAction(id: "new-space", icon: "plus", title: "New Space…") {
-                isPresented = false
-                store.isShowingNewSpaceSheet = true
-            }
-
-            popoverAction(id: "space-settings", icon: "slider.horizontal.3", title: "Space Settings…") {
-                isPresented = false
-                store.openSettings(section: "Spaces")
-            }
-        }
-        .padding(8)
-        .frame(width: 220)
-        .background(Theme.surface)
-    }
-
-    private func popoverAction(id: String, icon: String, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Theme.muted)
-                    .frame(width: 18)
-
-                Text(title)
-                    .font(Theme.font(size: 12.5, weight: .regular))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Workspaces")
+                    .font(Theme.groupHeaderFont)
                     .foregroundStyle(Theme.ink)
-
                 Spacer()
+                Button {
+                    isPresented = false
+                    store.isShowingNewSpaceSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Theme.chromeHover))
+                }
+                .buttonStyle(ZenPressableButtonStyle())
+                .help("New Workspace")
             }
-            .padding(.horizontal, 8)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(hoveredRowId == id ? Theme.chromeHover : Color.clear)
-            )
-            .contentShape(Rectangle())
+            .padding(.horizontal, 4)
+
+            Divider()
+
+            VStack(spacing: 3) {
+                ForEach(store.spaces) { s in
+                    let isSelected = s.id == store.activeSpaceId
+                    let accent = Theme.spaceColor(s.colorHex)
+                    Button {
+                        store.switchSpace(id: s.id)
+                        isPresented = false
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: s.icon.isEmpty ? "folder" : s.icon)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(isSelected ? accent : Theme.muted)
+                                .frame(width: 22, height: 22)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(accent.opacity(isSelected ? 0.18 : 0.08))
+                                )
+
+                            Text(s.name)
+                                .font(Theme.font(size: 12.5, weight: isSelected ? .medium : .regular))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+
+                            Spacer()
+
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(accent)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isSelected ? Theme.chromeHover : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Divider()
+
+            Button {
+                isPresented = false
+                SettingsWindowController.shared.show(section: "Spaces")
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 11))
+                    Text("Manage Workspaces…")
+                        .font(Theme.font(size: 12))
+                    Spacer()
+                }
+                .foregroundStyle(Theme.muted)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+            }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(ZenPressableButtonStyle(scale: 0.985))
-        .onHover { hoveredRowId = $0 ? id : (hoveredRowId == id ? nil : hoveredRowId) }
+        .padding(12)
+        .frame(width: 236)
     }
 }

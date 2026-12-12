@@ -871,19 +871,9 @@ final class BrowserStore: ObservableObject {
         isAddressBarFocused = true
     }
 
-    /// Opens or switches to the settings internal page (dino://settings).
+    /// Opens or focuses the dedicated floating Settings window.
     func openSettings(section: String? = nil) {
-        if let section = section {
-            SettingsStore.shared.activeSection = section
-        }
-        let settingsURL = URL(string: "dino://settings")!
-        if let existing = tabs.first(where: { $0.isInternalPage }) {
-            selectTab(id: existing.id)
-        } else if let current = activeTab, current.isBlank {
-            current.load(url: settingsURL)
-        } else {
-            newTab(url: settingsURL, select: true)
-        }
+        SettingsWindowController.shared.show(section: section)
     }
 
     /// Toggles bookmark state for the specified tab (defaults to active tab).

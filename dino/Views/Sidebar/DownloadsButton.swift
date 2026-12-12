@@ -61,7 +61,7 @@ struct DownloadsButton: View {
             }
         }
         .help("Downloads")
-        .popover(isPresented: $isShowingPopover, arrowEdge: .bottom) {
+        .popover(isPresented: $isShowingPopover, arrowEdge: .top) {
             DownloadsPopoverPanel(store: store, downloadManager: downloadManager)
         }
     }
@@ -143,12 +143,6 @@ private struct DownloadsPopoverPanel: View {
             }
         }
         .frame(width: 296)
-        .background {
-            CommandBarGlass(
-                shape: RoundedRectangle(cornerRadius: 12, style: .continuous),
-                color: Theme.spaceColor(store.activeSpace.colorHex)
-            )
-        }
     }
 }
 

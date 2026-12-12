@@ -39,9 +39,11 @@ struct NewSpaceSheetView: View {
                     isPresented = false
                 }
 
-            VStack(alignment: .leading, spacing: 18) {
-                // Header
-                HStack(spacing: 10) {
+            GeometryReader { geo in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        // Header
+                    HStack(spacing: 10) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .fill(accent.opacity(0.20))
@@ -208,7 +210,7 @@ struct NewSpaceSheetView: View {
                         finish()
                     }
                     .font(Theme.font(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccentInk(for: selectedColorHex))
                     .padding(.horizontal, 14)
                     .frame(height: 30)
                     .background(
@@ -218,14 +220,18 @@ struct NewSpaceSheetView: View {
                     .buttonStyle(ZenPressableButtonStyle())
                     .keyboardShortcut(.defaultAction)
                 }
+                }
+                .padding(22)
+                }
+                .frame(width: 392)
+                .frame(maxHeight: max(260, geo.size.height - 48))
+                .background {
+                    CommandBarGlass(shape: shape, color: accent)
+                }
+                .clipShape(shape)
+                .shadow(color: Theme.shadowPeek, radius: 26, y: 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(22)
-            .frame(width: 392)
-            .background {
-                CommandBarGlass(shape: shape, color: accent)
-            }
-            .clipShape(shape)
-            .shadow(color: Theme.shadowPeek, radius: 26, y: 10)
             .transition(.opacity.combined(with: .scale(scale: 0.97)))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

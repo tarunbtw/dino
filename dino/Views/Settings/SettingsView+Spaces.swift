@@ -2,377 +2,398 @@
 //  SettingsView+Spaces.swift
 //  dino
 //
-//  Zen-styled Space management: crisp SF icons, cookie containers, Oklab dual-stop ambient gradients & film grain.
+//  Zen-styled Workspaces pane: edits Spaces in-place without switching away from Settings,
+//  supports full text editing including clearing, crisp monochrome SF symbols, and contrast-safe swatches.
 //
 
 import SwiftUI
 
 extension SettingsView {
-    private static let spaceIconChoices: [String] = [
-        "sparkles", "folder.fill", "globe", "briefcase.fill",
-        "terminal.fill", "book.fill", "gamecontroller.fill", "bolt.fill",
-        "leaf.fill", "music.note", "film.fill", "cart.fill"
+    var spacesSection: some View {
+        SpacesSettingsContent(store: store)
+    }
+}
+
+private struct SpacesSettingsContent: View {
+    @ObservedObject var store: BrowserStore
+
+    @State private var selectedSpaceId: UUID? = nil
+    @State private var draftName: String = ""
+
+    private static let iconChoices: [String] = [
+        "folder", "globe", "briefcase", "terminal",
+        "sparkles", "book", "bolt", "leaf",
+        "music.note", "gamecontroller"
     ]
 
     private static let atmospherePresets: [(name: String, primary: String, secondary: String?, opacity: Double, grain: Double)] = [
-        ("Solitary Mist", "#8AB4F8", nil, 0.34, 0.06),
-        ("Twilight Rose", "#7A6CF6", "#EA6A9C", 0.42, 0.08),
-        ("Deep Forest", "#34A853", "#2E7D8C", 0.38, 0.06),
-        ("Sunset Amber", "#F97316", "#D946EF", 0.40, 0.08),
-        ("Arctic Slate", "#64748B", "#38BDF8", 0.32, 0.05)
+        ("Solitary", "#8AB4F8", nil, 0.34, 0.06),
+        ("Twilight", "#C58AF9", "#FF8BCB", 0.42, 0.08),
+        ("Forest", "#81C995", "#78D9EC", 0.38, 0.06),
+        ("Amber", "#FDD663", "#F28B82", 0.40, 0.08),
+        ("Slate", "#9AA0A6", "#8AB4F8", 0.32, 0.05)
     ]
 
-    var spacesSection: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            header(title: "Spaces", subtitle: "Organize contexts, isolated cookies, and Zen ambient gradients.")
+    private var editedSpace: Space {
+        let targetId = selectedSpaceId ?? store.activeSpaceId
+        return store.spaces.first(where: { $0.id == targetId }) ?? store.activeSpace
+    }
 
-            // Spaces List & Selection
-            card(title: "Your Workspaces") {
-                VStack(spacing: 6) {
-                    ForEach(store.spaces) { s in
-                        let isSelected = s.id == store.activeSpaceId
-                        let accent = Theme.spaceColor(s.colorHex)
+    var body: some View {
+        let target = editedSpace
 
-                        HStack(spacing: 11) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(accent.opacity(isSelected ? 0.24 : 0.14))
-                                    .frame(width: 28, height: 28)
-                                Image(systemName: s.icon.isEmpty ? "sparkles" : s.icon)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(accent)
-                            }
+        VStack(alignment: .leading, spacing: 22) {
+            ZenSettingsGroup(title: "Workspaces") {
+                ForEach(Array(store.spaces.enumerated()), id: \.element.id) { idx, space in
+                    if idx > 0 {
+                        ZenSettingsDivider()
+                    }
+                    let isEditing = space.id == target.id
+                    let accent = Theme.spaceColor(space.colorHex)
 
-                            VStack(alignment: .leading, spacing: 1.5) {
-                                Text(s.name)
-                                    .font(Theme.font(size: 13, weight: .medium))
+                    HStack(spacing: 12) {
+                        Image(systemName: space.icon.isEmpty ? "folder" : space.icon)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(isEditing ? accent : Theme.muted)
+                            .frame(width: 24, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(accent.opacity(isEditing ? 0.18 : 0.10))
+                            )
+
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            HStack(spacing: 6) {
+                                Text(space.name)
+                                    .font(.system(size: 13, weight: isEditing ? .medium : .regular))
                                     .foregroundStyle(Theme.ink)
+                                    .lineLimit(1)
 
-                                let containerSummary: String = {
-                                    if let sharedId = s.sharesWithId,
-                                       let target = store.spaces.first(where: { $0.id == sharedId }) {
-                                        return "Shares cookies with \(target.name)"
-                                    }
-                                    return "Isolated session container"
-                                }()
-                                Text(containerSummary)
-                                    .font(Theme.font(size: 11))
-                                    .foregroundStyle(Theme.muted)
+                                if space.id == store.activeSpaceId {
+                                    Text("Active")
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(accent)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1.5)
+                                        .background(accent.opacity(0.14), in: Capsule())
+                                }
                             }
 
-                            Spacer()
-
-                            if isSelected {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(accent)
-                            }
+                            let containerText: String = {
+                                if let sharedId = space.sharesWithId,
+                                   let host = store.spaces.first(where: { $0.id == sharedId }) {
+                                    return "Shares cookies with \(host.name)"
+                                }
+                                return "Isolated container"
+                            }()
+                            Text(containerText)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.muted)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(isSelected ? Theme.chromeHover : Theme.chromeFill.opacity(0.45))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(isSelected ? accent.opacity(0.45) : Theme.border, lineWidth: 1)
-                        )
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            store.switchSpace(id: s.id)
+
+                        Spacer()
+
+                        if space.id != store.activeSpaceId {
+                            ZenSettingsPillButton(title: "Switch") {
+                                store.switchSpace(id: space.id)
+                            }
                         }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 44)
+                    .background(isEditing ? Theme.chromeFill.opacity(0.6) : Color.clear)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        selectedSpaceId = space.id
+                        draftName = space.name
+                    }
+                }
 
+                ZenSettingsDivider()
+
+                HStack {
                     Button {
                         store.isShowingNewSpaceSheet = true
+                        SettingsWindowController.shared.bringBrowserWindowForward()
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 7) {
                             Image(systemName: "plus")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 12, weight: .medium))
                             Text("New Workspace…")
-                                .font(Theme.font(size: 13, weight: .medium))
-                            Spacer()
+                                .font(.system(size: 13, weight: .medium))
                         }
-                        .foregroundStyle(Theme.accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(Theme.chromeFill.opacity(0.4))
-                        )
-                        .contentShape(Rectangle())
+                        .foregroundStyle(Color.accentColor)
                     }
-                    .buttonStyle(ZenPressableButtonStyle())
-                    .padding(.top, 4)
+                    .buttonStyle(.plain)
+                    Spacer()
                 }
+                .padding(.horizontal, 14)
+                .frame(height: 40)
             }
 
-            // Edit Active Space + Zen Oklab Atmosphere
-            let activeSpace = store.activeSpace
-            let activeAccent = Theme.spaceColor(activeSpace.colorHex)
-
-            card(title: "Edit “\(activeSpace.name)”") {
-                VStack(alignment: .leading, spacing: 16) {
-                    // Name
-                    HStack {
-                        Text("Name")
-                            .font(Theme.font(size: 13, weight: .medium))
-                            .foregroundStyle(Theme.ink)
-                            .frame(width: 90, alignment: .leading)
-
-                        TextField("Workspace Name", text: Binding(
-                            get: { activeSpace.name },
-                            set: { newVal in
-                                let clean = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
-                                if !clean.isEmpty {
-                                    store.updateSpace(id: activeSpace.id) { $0.name = newVal }
-                                }
-                            }
-                        ))
+            ZenSettingsGroup(title: "Customize “\(target.name)”") {
+                ZenSettingsRow(title: "Name") {
+                    TextField("Workspace name", text: $draftName)
                         .textFieldStyle(.plain)
-                        .font(Theme.font(size: 13))
+                        .font(.system(size: 13))
                         .foregroundStyle(Theme.ink)
+                        .frame(width: 210)
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(Theme.chromeFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .frame(height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Theme.settingsButtonBg)
+                        )
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(Theme.border, lineWidth: 1)
+                                .strokeBorder(Theme.settingsDivider, lineWidth: 1)
                         )
-                    }
-
-                    Divider()
-
-                    // Symbol Icon
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Icon")
-                            .font(Theme.font(size: 13, weight: .medium))
-                            .foregroundStyle(Theme.ink)
-
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 34, maximum: 40), spacing: 8)], spacing: 8) {
-                            ForEach(Self.spaceIconChoices, id: \.self) { symbol in
-                                let picked = activeSpace.icon == symbol
-                                Button {
-                                    store.updateSpace(id: activeSpace.id) { $0.icon = symbol }
-                                } label: {
-                                    Image(systemName: symbol)
-                                        .font(.system(size: 13, weight: .medium))
-                                        .foregroundStyle(picked ? activeAccent : Theme.muted)
-                                        .frame(width: 34, height: 30)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .fill(picked ? activeAccent.opacity(0.18) : Theme.chromeFill)
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .strokeBorder(picked ? activeAccent.opacity(0.75) : Theme.border, lineWidth: 1)
-                                        )
-                                }
-                                .buttonStyle(ZenPressableButtonStyle())
+                        .onChange(of: draftName) { _, newValue in
+                            let clean = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !clean.isEmpty {
+                                store.updateSpace(id: target.id) { $0.name = newValue }
                             }
                         }
-                    }
-
-                    Divider()
-
-                    // Quick Atmosphere Presets
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Atmosphere Presets")
-                            .font(Theme.font(size: 13, weight: .medium))
-                            .foregroundStyle(Theme.ink)
-
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(Self.atmospherePresets, id: \.name) { preset in
-                                    let stops = preset.secondary.map { [preset.primary, $0] } ?? [preset.primary]
-                                    Button {
-                                        store.updateSpace(id: activeSpace.id) {
-                                            $0.colorHex = preset.primary
-                                            $0.gradientColors = stops
-                                            $0.gradientOpacity = preset.opacity
-                                            $0.grainIntensity = preset.grain
-                                        }
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Circle()
-                                                .fill(
-                                                    LinearGradient(
-                                                        colors: stops.map { Theme.spaceColor($0) },
-                                                        startPoint: .topLeading,
-                                                        endPoint: .bottomTrailing
-                                                    )
-                                                )
-                                                .frame(width: 14, height: 14)
-                                            Text(preset.name)
-                                                .font(Theme.font(size: 11.5, weight: .medium))
-                                                .foregroundStyle(Theme.ink)
-                                        }
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                        .background(Theme.chromeFill, in: Capsule())
-                                        .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
-                                    }
-                                    .buttonStyle(ZenPressableButtonStyle())
-                                }
+                        .onSubmit {
+                            let clean = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if clean.isEmpty {
+                                draftName = target.name
                             }
                         }
+                }
+
+                ZenSettingsDivider()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Icon")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.ink)
+
+                    HStack(spacing: 6) {
+                        ForEach(Self.iconChoices, id: \.self) { symbol in
+                            let picked = target.icon == symbol
+                            Button {
+                                store.updateSpace(id: target.id) { $0.icon = symbol }
+                            } label: {
+                                Image(systemName: symbol)
+                                    .font(.system(size: 13, weight: .regular))
+                                    .foregroundStyle(picked ? Color.white : Theme.muted)
+                                    .frame(width: 30, height: 28)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(picked ? Color.accentColor : Theme.settingsButtonBg)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+
+                ZenSettingsDivider()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Atmosphere presets")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.ink)
+                        Spacer()
+                        Button("Reset") {
+                            store.updateSpace(id: target.id) {
+                                $0.gradientColors = [$0.colorHex]
+                                $0.gradientOpacity = 0.34
+                                $0.grainIntensity = 0.06
+                            }
+                        }
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.muted)
+                        .buttonStyle(.plain)
                     }
 
-                    Divider()
-
-                    // Primary Accent Color
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Primary Tint")
-                            .font(Theme.font(size: 13, weight: .medium))
-                            .foregroundStyle(Theme.ink)
-
-                        HStack(spacing: 10) {
-                            ForEach(Theme.spaceColors, id: \.name) { item in
-                                let isPicked = activeSpace.colorHex.caseInsensitiveCompare(item.hex) == .orderedSame
-                                Button {
-                                    store.updateSpace(id: activeSpace.id) {
-                                        $0.colorHex = item.hex
-                                        if var existing = $0.gradientColors, !existing.isEmpty {
-                                            existing[0] = item.hex
-                                            $0.gradientColors = existing
-                                        } else {
-                                            $0.gradientColors = [item.hex]
-                                        }
-                                    }
-                                } label: {
+                    HStack(spacing: 8) {
+                        ForEach(Self.atmospherePresets, id: \.name) { preset in
+                            let stops = preset.secondary.map { [preset.primary, $0] } ?? [preset.primary]
+                            let isPresetActive = target.colorHex.caseInsensitiveCompare(preset.primary) == .orderedSame
+                                && (target.gradientColors ?? []) == stops
+                            Button {
+                                store.updateSpace(id: target.id) {
+                                    $0.colorHex = preset.primary
+                                    $0.gradientColors = stops
+                                    $0.gradientOpacity = preset.opacity
+                                    $0.grainIntensity = preset.grain
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
                                     Circle()
-                                        .fill(Theme.spaceColor(item.hex))
-                                        .frame(width: 24, height: 24)
-                                        .overlay(
-                                            Circle()
-                                                .strokeBorder(Color.white.opacity(isPicked ? 0.92 : 0), lineWidth: 2)
+                                        .fill(
+                                            LinearGradient(
+                                                colors: stops.map { Theme.spaceColor($0) },
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
                                         )
-                                        .scaleEffect(isPicked ? 1.1 : 1.0)
+                                        .frame(width: 12, height: 12)
+                                    Text(preset.name)
+                                        .font(.system(size: 11.5, weight: isPresetActive ? .medium : .regular))
+                                        .foregroundStyle(Theme.ink)
                                 }
-                                .buttonStyle(ZenPressableButtonStyle())
-                                .help(item.name.capitalized)
+                                .padding(.horizontal, 9)
+                                .frame(height: 26)
+                                .background(
+                                    Capsule().fill(isPresetActive ? Theme.chromeHover : Theme.settingsButtonBg)
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(isPresetActive ? Color.accentColor : Theme.settingsDivider, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+
+                ZenSettingsDivider()
+
+                ZenSettingsRow(title: "Primary tint") {
+                    HStack(spacing: 8) {
+                        ForEach(Theme.spaceColors, id: \.name) { item in
+                            let isPicked = target.colorHex.caseInsensitiveCompare(item.hex) == .orderedSame
+                            colorSwatchButton(hex: item.hex, isPicked: isPicked, name: item.name) {
+                                store.updateSpace(id: target.id) {
+                                    $0.colorHex = item.hex
+                                    if var existing = $0.gradientColors, !existing.isEmpty {
+                                        existing[0] = item.hex
+                                        $0.gradientColors = existing
+                                    } else {
+                                        $0.gradientColors = [item.hex]
+                                    }
+                                }
                             }
                         }
                     }
+                }
 
-                    // Secondary Gradient Stop
-                    VStack(alignment: .leading, spacing: 8) {
-                        let currentSecondary = activeSpace.gradientColors?.dropFirst().first
-                        HStack {
-                            Text("Secondary Glow Stop")
-                                .font(Theme.font(size: 13, weight: .medium))
-                                .foregroundStyle(Theme.ink)
-                            Spacer()
-                            if currentSecondary != nil {
-                                Button("Single Color") {
-                                    store.updateSpace(id: activeSpace.id) {
-                                        $0.gradientColors = [$0.colorHex]
-                                    }
-                                }
-                                .font(Theme.font(size: 11, weight: .medium))
-                                .foregroundStyle(Theme.muted)
-                                .buttonStyle(ZenPressableButtonStyle())
+                ZenSettingsDivider()
+
+                ZenSettingsRow(title: "Secondary glow") {
+                    let currentSecondary = target.gradientColors?.dropFirst().first
+                    HStack(spacing: 8) {
+                        if currentSecondary != nil {
+                            Button("Single") {
+                                store.updateSpace(id: target.id) { $0.gradientColors = [$0.colorHex] }
                             }
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.muted)
+                            .buttonStyle(.plain)
                         }
 
-                        HStack(spacing: 10) {
-                            ForEach(Theme.spaceColors, id: \.name) { item in
-                                let isPicked = currentSecondary?.caseInsensitiveCompare(item.hex) == .orderedSame
-                                Button {
-                                    store.updateSpace(id: activeSpace.id) {
-                                        $0.gradientColors = [$0.colorHex, item.hex]
-                                    }
-                                } label: {
-                                    Circle()
-                                        .fill(Theme.spaceColor(item.hex))
-                                        .frame(width: 22, height: 22)
-                                        .overlay(
-                                            Circle()
-                                                .strokeBorder(Color.white.opacity(isPicked ? 0.92 : 0), lineWidth: 2)
-                                        )
-                                        .scaleEffect(isPicked ? 1.1 : 1.0)
+                        ForEach(Theme.spaceColors, id: \.name) { item in
+                            let isPicked = currentSecondary?.caseInsensitiveCompare(item.hex) == .orderedSame
+                            colorSwatchButton(hex: item.hex, isPicked: isPicked, name: item.name) {
+                                store.updateSpace(id: target.id) {
+                                    $0.gradientColors = [$0.colorHex, item.hex]
                                 }
-                                .buttonStyle(ZenPressableButtonStyle())
-                                .help(item.name.capitalized)
                             }
                         }
                     }
+                }
 
-                    Divider()
+                ZenSettingsDivider()
 
-                    // Gradient Opacity & Film Grain Sliders
-                    VStack(spacing: 12) {
-                        HStack {
-                            Text("Gradient Opacity")
-                                .font(Theme.font(size: 12.5, weight: .medium))
-                                .foregroundStyle(Theme.ink)
-                                .frame(width: 120, alignment: .leading)
+                ZenSettingsRow(title: "Gradient intensity") {
+                    HStack(spacing: 10) {
+                        Slider(
+                            value: Binding(
+                                get: { target.gradientOpacity ?? 0.36 },
+                                set: { val in store.updateSpace(id: target.id) { $0.gradientOpacity = val } }
+                            ),
+                            in: 0.0...0.65
+                        )
+                        .frame(width: 150)
 
-                            Slider(
-                                value: Binding(
-                                    get: { activeSpace.gradientOpacity ?? 0.36 },
-                                    set: { val in
-                                        store.updateSpace(id: activeSpace.id) { $0.gradientOpacity = val }
-                                    }
-                                ),
-                                in: 0.0...0.65
-                            )
-                            .tint(activeAccent)
+                        Text("\(Int(round((target.gradientOpacity ?? 0.36) * 100)))%")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Theme.muted)
+                            .frame(width: 34, alignment: .trailing)
+                    }
+                }
 
-                            Text("\(Int(round((activeSpace.gradientOpacity ?? 0.36) * 100)))%")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(Theme.muted)
-                                .frame(width: 36, alignment: .trailing)
-                        }
+                ZenSettingsDivider()
 
-                        HStack {
-                            Text("Film Grain Texture")
-                                .font(Theme.font(size: 12.5, weight: .medium))
-                                .foregroundStyle(Theme.ink)
-                                .frame(width: 120, alignment: .leading)
+                ZenSettingsRow(title: "Film grain texture") {
+                    HStack(spacing: 10) {
+                        Slider(
+                            value: Binding(
+                                get: { target.grainIntensity ?? 0.07 },
+                                set: { val in store.updateSpace(id: target.id) { $0.grainIntensity = val } }
+                            ),
+                            in: 0.0...0.25
+                        )
+                        .frame(width: 150)
 
-                            Slider(
-                                value: Binding(
-                                    get: { activeSpace.grainIntensity ?? 0.07 },
-                                    set: { val in
-                                        store.updateSpace(id: activeSpace.id) { $0.grainIntensity = val }
-                                    }
-                                ),
-                                in: 0.0...0.25
-                            )
-                            .tint(activeAccent)
-
-                            Text("\(Int(round((activeSpace.grainIntensity ?? 0.07) * 100)))%")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(Theme.muted)
-                                .frame(width: 36, alignment: .trailing)
-                        }
+                        Text("\(Int(round((target.grainIntensity ?? 0.07) * 100)))%")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Theme.muted)
+                            .frame(width: 34, alignment: .trailing)
                     }
                 }
             }
 
-            // Delete Space
             if store.spaces.count > 1 {
-                card(title: "Delete Workspace") {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Delete “\(activeSpace.name)”")
-                                .font(Theme.font(size: 13, weight: .semibold))
-                                .foregroundStyle(Theme.ink)
-                            Text("Tabs move safely to your primary workspace.")
-                                .font(Theme.font(size: 11))
-                                .foregroundStyle(Theme.muted)
-                        }
-                        Spacer()
+                ZenSettingsGroup(title: "") {
+                    ZenSettingsRow(
+                        title: "Delete “\(target.name)”",
+                        subtitle: "Tabs move safely to your primary workspace."
+                    ) {
                         Button("Delete Workspace", role: .destructive) {
-                            store.deleteSpace(id: activeSpace.id)
+                            let idToDelete = target.id
+                            store.deleteSpace(id: idToDelete)
+                            selectedSpaceId = store.activeSpaceId
+                            draftName = store.activeSpace.name
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.red)
+                        .controlSize(.small)
                     }
                 }
             }
         }
+        .onAppear {
+            if selectedSpaceId == nil {
+                selectedSpaceId = store.activeSpaceId
+                draftName = store.activeSpace.name
+            }
+        }
+        .onChange(of: store.activeSpaceId) { _, newId in
+            if selectedSpaceId == nil || !store.spaces.contains(where: { $0.id == selectedSpaceId }) {
+                selectedSpaceId = newId
+                draftName = store.activeSpace.name
+            }
+        }
+    }
+
+    private func colorSwatchButton(hex: String, isPicked: Bool, name: String, action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(Theme.Motion.hover) { action() }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(Theme.spaceColor(hex))
+                    .frame(width: 20, height: 20)
+                if isPicked {
+                    Circle()
+                        .strokeBorder(Theme.onAccentInk(for: hex), lineWidth: 2)
+                        .frame(width: 16, height: 16)
+                    Circle()
+                        .strokeBorder(Color.accentColor, lineWidth: 1.5)
+                        .frame(width: 24, height: 24)
+                }
+            }
+            .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .help(name.capitalized)
     }
 }

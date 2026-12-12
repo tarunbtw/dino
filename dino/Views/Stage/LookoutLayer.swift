@@ -17,6 +17,7 @@ struct LookoutLayer: View {
     @State private var growth: CGFloat = 0
     @State private var isConfirmingClose: Bool = false
     @State private var confirmResetTask: Task<Void, Never>? = nil
+    @State private var keepWorkItem: DispatchWorkItem? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -105,27 +106,34 @@ struct LookoutLayer: View {
         .onDisappear {
             confirmResetTask?.cancel()
             confirmResetTask = nil
+            keepWorkItem?.cancel()
+            keepWorkItem = nil
         }
     }
 
     private func closeImmediately() {
         guard growth == 0 else { return }
         confirmResetTask?.cancel()
+        keepWorkItem?.cancel()
+        keepWorkItem = nil
         store.closePeek()
     }
 
     private func keep(beside: Bool) {
         guard growth == 0 else { return }
         confirmResetTask?.cancel()
+        keepWorkItem?.cancel()
         if reduceMotion {
             store.keepPeek(beside: beside)
         } else {
             withAnimation(Theme.Motion.compactSpring) {
                 growth = 1
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+            let item = DispatchWorkItem {
                 store.keepPeek(beside: beside)
             }
+            keepWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: item)
         }
     }
 }

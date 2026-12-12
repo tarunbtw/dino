@@ -2,7 +2,7 @@
 //  SettingsView+Downloads.swift
 //  dino
 //
-//  Created by tarun on 11/10/26.
+//  Zen-styled Downloads management pane inside the dedicated Settings window.
 //
 
 import SwiftUI
@@ -10,40 +10,36 @@ import AppKit
 
 extension SettingsView {
     var downloadsSection: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            header(title: "Downloads", subtitle: "")
-
-            // Downloads List Card
-            card(title: "Recent (\(downloadManager.downloads.count))") {
+        VStack(alignment: .leading, spacing: 20) {
+            ZenSettingsGroup(title: "Downloads (\(downloadManager.downloads.count))") {
                 if downloadManager.downloads.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "arrow.down.circle")
-                            .font(.system(size: 28))
-                            .foregroundStyle(Theme.faint)
-                            .padding(.top, 8)
-                        Text("No downloads yet.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.muted)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                } else {
-                    VStack(spacing: 0) {
-                        HStack {
-                            Spacer()
-                            Button("Clear All") {
-                                downloadManager.clearCompleted()
-                            }
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Theme.muted)
-                            .buttonStyle(.plain)
+                    ZenSettingsRow(
+                        title: "No recent downloads",
+                        subtitle: "Files you download appear here and in your Downloads folder."
+                    ) {
+                        ZenSettingsPillButton(title: "Open Folder") {
+                            downloadManager.openDownloadsFolder()
                         }
-                        .padding(.bottom, 8)
+                    }
+                } else {
+                    ForEach(Array(downloadManager.downloads.enumerated()), id: \.element.id) { idx, item in
+                        if idx > 0 {
+                            ZenSettingsDivider()
+                        }
+                        downloadSettingsRow(item: item)
+                    }
 
-                        ForEach(downloadManager.downloads) { item in
-                            downloadSettingsRow(item: item)
-                            if item.id != downloadManager.downloads.last?.id {
-                                Divider().opacity(0.1).padding(.vertical, 6)
+                    ZenSettingsDivider()
+
+                    ZenSettingsRow(title: "Manage downloads") {
+                        HStack(spacing: 8) {
+                            ZenSettingsPillButton(title: "Open Folder") {
+                                downloadManager.openDownloadsFolder()
+                            }
+                            if downloadManager.downloads.contains(where: { $0.state != .downloading }) {
+                                ZenSettingsPillButton(title: "Clear Completed") {
+                                    downloadManager.clearCompleted()
+                                }
                             }
                         }
                     }
@@ -55,15 +51,16 @@ extension SettingsView {
     private func downloadSettingsRow(item: DownloadItem) -> some View {
         HStack(spacing: 12) {
             Image(systemName: item.iconName)
-                .font(.system(size: 20))
+                .font(.system(size: 16))
                 .foregroundStyle(item.statusColor)
-                .frame(width: 28, height: 28)
+                .frame(width: 24, height: 24)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1.5) {
                 Text(item.suggestedFilename)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 13))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
+                    .truncationMode(.middle)
 
                 HStack(spacing: 6) {
                     Text(item.state.rawValue)
@@ -71,61 +68,52 @@ extension SettingsView {
                         .foregroundStyle(item.statusColor)
 
                     if !item.formattedSize.isEmpty {
-                        Text("•")
-                            .font(.system(size: 10))
-                            .foregroundStyle(Theme.muted)
-                        Text(item.formattedSize)
+                        Text("· \(item.formattedSize)")
                             .font(.system(size: 11))
                             .foregroundStyle(Theme.muted)
                     }
 
                     if let err = item.errorMessage {
                         Text("— \(err)")
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                             .foregroundStyle(.red)
                             .lineLimit(1)
                     }
                 }
             }
-
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if item.state == .downloading {
                 ProgressView(value: item.progress)
                     .progressViewStyle(.linear)
                     .frame(width: 80)
 
-                Button(action: { item.cancel() }) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
+                Button { item.cancel() } label: {
+                    Image(systemName: "xmark.circle")
+                        .font(.system(size: 13))
                         .foregroundStyle(Theme.muted)
                 }
                 .buttonStyle(.plain)
             } else if item.state == .completed {
-                Button("Open") {
+                ZenSettingsPillButton(title: "Open") {
                     downloadManager.openFile(item)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button("Finder") {
+                ZenSettingsPillButton(title: "Finder") {
                     downloadManager.showInFinder(item)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
 
-            Button(action: { downloadManager.removeDownload(item) }) {
+            Button { downloadManager.removeDownload(item) } label: {
                 Image(systemName: "trash")
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(Theme.muted)
+                    .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
             .help("Remove")
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .frame(minHeight: 44)
     }
-
-    // MARK: - General Section
-
 }

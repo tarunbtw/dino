@@ -118,6 +118,12 @@ extension BrowserStore {
         persistSession()
     }
 
+    /// Returns whether a tab is currently visible in either primary stage or active split pane.
+    func isVisibleOnScreen(tabId: UUID) -> Bool {
+        if activeTabId == tabId { return true }
+        return activeSplitPair?.contains(tabId) ?? false
+    }
+
     /// Returns the split pair containing this tab, if any.
     func split(of tab: Tab) -> SplitPair? {
         splitPairs.first { $0.contains(tab.id) }
