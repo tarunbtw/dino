@@ -177,7 +177,7 @@ struct BrowserView: View {
                     .zIndex(150)
 
                 if isSidebarPeeking {
-                    VerticalSidebarView(store: store, settings: settings)
+                    VerticalSidebarView(store: store, settings: settings, isPeeking: true)
                         .frame(width: currentSidebarWidth)
                         .shadow(color: Color.black.opacity(0.35), radius: 24, x: 8, y: 0)
                         .transition(.move(edge: .leading))
@@ -267,7 +267,17 @@ struct BrowserView: View {
                     .zIndex(450)
             }
         }
-        .background(Theme.frame.ignoresSafeArea())
+        .background {
+            if settings.isVibrancyEnabled {
+                ZStack {
+                    WindowVibrancyView(material: .underWindowBackground, blendingMode: .behindWindow)
+                    Color(hex: 0x141416, opacity: 0.48)
+                }
+                .ignoresSafeArea()
+            } else {
+                Theme.frame.ignoresSafeArea()
+            }
+        }
         .preferredColorScheme(.dark)
         .tint(settings.accentColor)
         .onExitCommand {

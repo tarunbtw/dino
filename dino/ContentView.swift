@@ -42,7 +42,7 @@ private struct BrowserMainView: View {
             }
         }
         .frame(minWidth: 640, minHeight: 420)
-        .background(WindowSetup(store: store))
+        .background(WindowSetup(store: store, isVibrancyEnabled: settings.isVibrancyEnabled))
         .preferredColorScheme(.dark)
         .tint(settings.accentColor)
         .onAppear {

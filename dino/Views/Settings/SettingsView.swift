@@ -502,6 +502,7 @@ struct SettingsView: View {
         SettingsSearchItem(id: "gen-downloads", title: "Download Location", subtitle: "View and open your downloads folder", section: .general, keywords: ["download", "folder", "files", "path"]),
         SettingsSearchItem(id: "gen-import", title: "Import from Arc & Bookmarks", subtitle: "Bring over spaces, pins, and bookmarks", section: .general, keywords: ["arc", "chrome", "safari", "import", "bookmarks"]),
         SettingsSearchItem(id: "gen-updates", title: "Software Updates", subtitle: "Automatic updates and version checks", section: .general, keywords: ["update", "version", "install", "relaunch"]),
+        SettingsSearchItem(id: "app-vibrancy", title: "Translucent Vibrancy", subtitle: "Soft frosted glass across sidebar and empty stage", section: .appearance, keywords: ["vibrancy", "transparency", "translucent", "glass", "blur"]),
         SettingsSearchItem(id: "app-sidebar", title: "Sidebar Width & Collapse", subtitle: "Adjust width or toggle compact mode", section: .appearance, keywords: ["sidebar", "width", "collapse", "appearance", "ui"]),
         SettingsSearchItem(id: "app-backdrop", title: "Empty Tab Backdrop", subtitle: "Solid theme or custom image / GIF", section: .appearance, keywords: ["wallpaper", "backdrop", "background", "gif", "theme"]),
         SettingsSearchItem(id: "src-engine", title: "Default Search Engine", subtitle: "DuckDuckGo, Google, Kagi, or Bing", section: .search, keywords: ["search", "duckduckgo", "google", "kagi", "bing", "omnibox"]),

@@ -32,32 +32,56 @@ final class DinoMainWindowDelegate: NSObject, NSWindowDelegate {
     }
 }
 
+struct WindowVibrancyView: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .underWindowBackground
+    var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
+    }
+}
+
 /// AppKit bridge configuring the window chrome:
 /// - Strips standard toolbar and hides real traffic lights
 /// - Measures window's actual `_cornerRadius` for concentric page nesting
 /// - Hooks fullscreen transitions and menu bar slide events to glide content smoothly
 struct WindowSetup: NSViewRepresentable {
     let store: BrowserStore
+    var isVibrancyEnabled: Bool = false
 
-    init(store: BrowserStore) {
+    init(store: BrowserStore, isVibrancyEnabled: Bool = false) {
         self.store = store
+        self.isVibrancyEnabled = isVibrancyEnabled
     }
 
     func makeNSView(context: Context) -> SetupView {
-        SetupView(store: store)
+        SetupView(store: store, isVibrancyEnabled: isVibrancyEnabled)
     }
 
-    func updateNSView(_ nsView: SetupView, context: Context) {}
+    func updateNSView(_ nsView: SetupView, context: Context) {
+        nsView.applyVibrancy(isVibrancyEnabled)
+    }
 
     final class SetupView: NSView {
         private let store: BrowserStore
+        private var isVibrancyEnabled: Bool
         nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
         nonisolated(unsafe) private var stripObserver: NSObjectProtocol?
         private var lastStripTop: CGFloat = 0
         private var menuBarHeight: CGFloat = 24
 
-        init(store: BrowserStore) {
+        init(store: BrowserStore, isVibrancyEnabled: Bool) {
             self.store = store
+            self.isVibrancyEnabled = isVibrancyEnabled
             super.init(frame: .zero)
         }
 
@@ -84,9 +108,8 @@ struct WindowSetup: NSViewRepresentable {
             window.styleMask.insert(.fullSizeContentView)
             window.isMovable = true
             window.isMovableByWindowBackground = false
-            window.isOpaque = true
             window.appearance = NSAppearance(named: .darkAqua)
-            window.backgroundColor = NSColor(hex: 0x1F1F1F)
+            applyVibrancy(isVibrancyEnabled)
 
             hideRealLights()
             readMenuBarHeight()
@@ -147,6 +170,19 @@ struct WindowSetup: NSViewRepresentable {
                     self.readCornerRadius()
                 }
             })
+        }
+
+        func applyVibrancy(_ enabled: Bool) {
+            isVibrancyEnabled = enabled
+            guard let window else { return }
+            let targetOpaque = !enabled
+            let targetBG: NSColor = enabled ? .clear : NSColor(hex: 0x1F1F1F)
+            if window.isOpaque != targetOpaque {
+                window.isOpaque = targetOpaque
+            }
+            if window.backgroundColor != targetBG {
+                window.backgroundColor = targetBG
+            }
         }
 
         private func readMenuBarHeight() {

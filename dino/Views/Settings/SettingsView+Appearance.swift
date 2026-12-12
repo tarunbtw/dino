@@ -12,6 +12,20 @@ extension SettingsView {
         VStack(alignment: .leading, spacing: 26) {
             header(title: "Appearance", subtitle: "")
 
+            // Window translucency / vibrancy
+            card(title: "Window") {
+                SettingsRow(
+                    title: "Translucent Vibrancy",
+                    subtitle: "Let desktop wallpaper softly blur through the sidebar and empty tabs.",
+                    icon: "rectangle.on.rectangle"
+                ) {
+                    Toggle("", isOn: $settings.isVibrancyEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+            }
+
             // Sidebar layout controls
             card(title: "Sidebar") {
                 VStack(spacing: 0) {

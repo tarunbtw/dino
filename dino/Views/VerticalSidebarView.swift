@@ -12,6 +12,7 @@ import AppKit
 struct VerticalSidebarView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var settings: SettingsStore
+    var isPeeking: Bool = false
 
     @State private var draggingTabId: UUID? = nil
     @State private var dragOffset: CGFloat = 0
@@ -124,7 +125,21 @@ struct VerticalSidebarView: View {
                 .padding(.horizontal, 10)
         }
         .frame(width: sidebarWidth)
-        .background(Theme.frame.ignoresSafeArea())
+        .background {
+            if settings.isVibrancyEnabled {
+                if isPeeking {
+                    ZStack {
+                        WindowVibrancyView(material: .popover, blendingMode: .withinWindow)
+                        Color(hex: 0x1A1A1C, opacity: 0.58)
+                    }
+                    .ignoresSafeArea()
+                } else {
+                    Color.clear
+                }
+            } else {
+                Theme.frame.ignoresSafeArea()
+            }
+        }
         .overlay(alignment: .trailing) {
             sidebarResizeHandle
         }

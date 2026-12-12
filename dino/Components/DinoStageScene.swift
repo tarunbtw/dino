@@ -15,7 +15,11 @@ struct DinoStageScene: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                Theme.page
+                if settings.isVibrancyEnabled {
+                    Color.white.opacity(0.03)
+                } else {
+                    Theme.page
+                }
 
                 if let image = settings.cachedBackdropImage {
                     let imgSize = image.size.width > 0 && image.size.height > 0 ? image.size : proxy.size
@@ -37,7 +41,7 @@ struct DinoStageScene: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .background(Theme.page)
+        .background(settings.isVibrancyEnabled && settings.cachedBackdropImage == nil ? Color.clear : Theme.page)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
