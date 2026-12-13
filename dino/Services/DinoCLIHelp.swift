@@ -71,9 +71,7 @@ extension DinoCLIManager {
           dialog [action]     Inspect, accept, dismiss, or configure dialog handling
           ext [subcommand]    Inspect and manage installed WebExtensions
           tabs                List open tabs in clean tabular format
-          tab new [url]       Open a new tab
-          tab switch <id|idx> Switch active tab by index (1-based) or ID
-          tab close [id|idx]  Close tab by index or ID (default: active)
+          tab <subcmd>        Manage tabs (new [url], focus, switch, tier, close)
           windows             List open browser windows
           window <subcmd>     Manage windows (new, focus <id|idx>, close [id|idx])
           eval <script>       Evaluate JavaScript and print result
@@ -86,7 +84,7 @@ extension DinoCLIManager {
           storage [op]        Inspect, set, or clear web storage & storageState
           console [level]     Inspect console entries (log, warn, error)
           network [filter]    Inspect HTTP/XHR network requests
-          downloads [subcmd]  List or wait for active file downloads
+          downloads [subcmd]  Manage downloads (list, last, dir, wait, delete)
           back, forward       Navigate history backward or forward
           reload              Reload the current page
           token [options]     Display agent authentication token (--header, --json)
@@ -113,7 +111,7 @@ extension DinoCLIManager {
           --url <pattern>     URL substring/regex pattern (for wait)
           --duration <ms>     Fixed wait duration in milliseconds (for wait)
           --state <state>     Filter by state (for wait: visible, enabled, checked)
-          --mode <mode>       Wait mode: auto, stability, selector, text, state, url, networkidle, navigation, timeout
+          --mode <mode>       Wait mode: auto, stability, selector, text, state, url, load, networkidle, navigation, timeout
           --tab <id|idx>      Target specific tab by index or ID
           -l, --labeled       Render element ID badges on screenshot (for shot)
           --crop              Auto-crop to active container/modal (for shot)

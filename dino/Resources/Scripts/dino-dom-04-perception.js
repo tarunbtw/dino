@@ -759,8 +759,11 @@
                             ldList.push(parsed);
                         } catch(e) {}
                     }
-                    if (ldList.length > 0 || mode === 'jsonld') {
+                    if (ldList.length > 0) {
                         return { success: true, mode: 'jsonld', count: ldList.length, data: ldList };
+                    }
+                    if (mode === 'jsonld') {
+                        return { success: false, code: 'NO_DATA_EXTRACTED', message: 'No extractable data found with selector: ' + (selector || 'jsonld') };
                     }
                 }
 

@@ -447,7 +447,7 @@ extension DinoAgentServer {
                 }
                 sendError(connection: connection, status: "408 Request Timeout", code: "TIMEOUT", message: "Exceeded max wait of \(timeoutMs)ms waiting for network idle", extra: ["reason": "timeout"], origin: origin)
 
-            case "navigation", "url":
+            case "navigation", "load", "url":
                 let expectedPattern = !urlPattern.isEmpty ? urlPattern : selector
                 let regex = !expectedPattern.isEmpty ? try? NSRegularExpression(pattern: expectedPattern, options: .caseInsensitive) : nil
                 let initialUrl = activeTab.url?.absoluteString ?? ""
@@ -480,7 +480,8 @@ extension DinoAgentServer {
                     } else {
                         let urlChanged = (!initialUrl.isEmpty && curUrl != initialUrl)
                         let finishedAfterStart = activeTab.lastNavigationFinishTime.map { $0 >= startTime } ?? false
-                        if (didStartNavigating || urlChanged || finishedAfterStart) && !activeTab.isLoading {
+                        let alreadyLoaded = (mode == "load" && !activeTab.isLoading && !curUrl.isEmpty)
+                        if (alreadyLoaded || didStartNavigating || urlChanged || finishedAfterStart) && !activeTab.isLoading {
                             sendJSON(connection: connection, object: ["success": true, "message": "Navigation finished", "url": curUrl], origin: origin)
                             return true
                         }

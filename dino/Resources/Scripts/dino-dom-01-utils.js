@@ -23,7 +23,7 @@
             return str
                 .replace(/<!--\s*(?:BEGIN|END)\s+UNTRUSTED\s+WEB\s+CONTENT[^>]*-->/gi, '')
                 .replace(/<\/?\s*untrusted_web_page[^>]*>/gi, '')
-                .replace(/<\|(?:im_start|im_end)\|>(?:\s*system)?|\[\/?INST\]/gi, '');
+                .replace(/<\|(?:im_start|im_end|system|user|assistant)\|>(?:\s*system)?|\[\/?INST\]|(?:^|\s)###\s*(?:System|Instruction):/gi, '');
         }
 
         function isVisibleIframe(ifr) {

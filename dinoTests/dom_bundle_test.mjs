@@ -804,4 +804,9 @@ test('snap -v followed by diff -v does not falsely report offscreen elements rem
   const emptyRec = createHarness([]).dino.extract(null, 'records');
   assert.equal(emptyRec.success, false);
   assert.ok(emptyRec.message.includes('records'), `expected mode in message, got: ${emptyRec.message}`);
+
+  const emptyLd = createHarness([]).dino.extract(null, 'jsonld');
+  assert.equal(emptyLd.success, false);
+  assert.equal(emptyLd.code, 'NO_DATA_EXTRACTED');
+  assert.ok(emptyLd.message.includes('jsonld'));
 });
