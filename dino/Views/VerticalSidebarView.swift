@@ -12,12 +12,12 @@ import AppKit
 struct VerticalSidebarView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var settings: SettingsStore
+    var isPeeking: Bool = false
 
     @State private var draggingTabId: UUID? = nil
     @State private var dragOffset: CGFloat = 0
     @State private var isSettling: Bool = false
     @State private var isHoveringNewTab: Bool = false
-    @State private var dragStartWidth: Double? = nil
     @State private var groupFrames: [UUID: CGRect] = [:]
 
     private let tabRowHeight: CGFloat = Theme.rowHeight
@@ -124,9 +124,20 @@ struct VerticalSidebarView: View {
                 .padding(.horizontal, 10)
         }
         .frame(width: sidebarWidth)
-        .background(Theme.frame.ignoresSafeArea())
-        .overlay(alignment: .trailing) {
-            sidebarResizeHandle
+        .background {
+            if settings.isVibrancyEnabled {
+                if isPeeking {
+                    ZStack {
+                        WindowVibrancyView(material: .popover, blendingMode: .withinWindow)
+                        Color(hex: 0x1A1A1C, opacity: 0.58)
+                    }
+                    .ignoresSafeArea()
+                } else {
+                    Color.clear
+                }
+            } else {
+                Theme.frame.ignoresSafeArea()
+            }
         }
     }
 
@@ -169,11 +180,15 @@ struct VerticalSidebarView: View {
     @ViewBuilder
     private var addressBarSection: some View {
         let isLookout = store.peekTab != nil
-        if let activeTab = store.peekTab ?? store.activeTab {
-            SidebarAddressBar(store: store, settings: settings, tab: activeTab, isLookout: isLookout)
-                .id(activeTab.id)
-        } else {
-            EmptyAddressBar(store: store)
+        VStack(alignment: .leading, spacing: 0) {
+            if let activeTab = store.peekTab ?? store.activeTab {
+                SidebarAddressBar(store: store, settings: settings, tab: activeTab, isLookout: isLookout)
+                    .id(activeTab.id)
+            } else {
+                EmptyAddressBar(store: store)
+            }
+
+            ExtensionActionBar(store: store)
         }
     }
 
@@ -222,33 +237,6 @@ struct VerticalSidebarView: View {
             OverflowButton(store: store)
         }
         .padding(.bottom, Theme.pageInset)
-    }
-
-    // MARK: - Sidebar Resize Handle
-    private var sidebarResizeHandle: some View {
-        Rectangle()
-            .fill(Color.clear)
-            .frame(width: 6)
-            .contentShape(Rectangle().inset(by: -3))
-            .systemCursor(.resizeLeftRight)
-            .gesture(
-                DragGesture(minimumDistance: 1)
-                    .onChanged { value in
-                        let startWidth = dragStartWidth ?? settings.sidebarWidth
-                        if dragStartWidth == nil {
-                            dragStartWidth = startWidth
-                        }
-                        settings.sidebarWidth = min(360, max(180, startWidth + Double(value.translation.width)))
-                    }
-                    .onEnded { _ in
-                        dragStartWidth = nil
-                    }
-            )
-            .onTapGesture(count: 2) {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-                    settings.sidebarWidth = 240
-                }
-            }
     }
 
     // MARK: - Loose Tab Items (Unified Split Rows)
@@ -391,20 +379,6 @@ struct VerticalTabRowView: View {
                 .truncationMode(.tail)
                 .foregroundStyle(isActive ? Theme.ink : Theme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
-
-            if isHovered {
-                Button(action: {
-                    store.closeTab(id: tab.id)
-                }) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Theme.faint)
-                        .frame(width: 18, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Close tab (⌘W)")
-            }
         }
         .padding(.horizontal, 10)
         .frame(height: Theme.rowHeight)
@@ -414,6 +388,32 @@ struct VerticalTabRowView: View {
             } else {
                 RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
                     .fill(isHovered ? Theme.hover : Color.clear)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if isHovered {
+                HStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [.clear, isActive ? Theme.activeTab : Theme.surfaceHover],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 14)
+
+                    Button(action: {
+                        store.closeTab(id: tab.id)
+                    }) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Theme.faint)
+                            .frame(width: 20, height: 20)
+                            .background(isActive ? Theme.activeTab : Theme.surfaceHover, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(TactilePressStyle(scale: 0.92))
+                    .help("Close tab (⌘W)")
+                }
+                .padding(.trailing, 7)
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
@@ -594,8 +594,6 @@ private struct SidebarAddressBar: View {
                 .buttonStyle(.plain)
                 .help("Reset Zoom (⌘0)")
             }
-
-            ExtensionActionBar(store: store)
 
             if (isHovering || isBookmarked) && canBookmark {
                 Button(action: {

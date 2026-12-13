@@ -218,12 +218,12 @@ final class SettingsStore: ObservableObject {
     @AppStorage("dino.settings.activeSection", store: SettingsStore.backingDefaults) var activeSection: String = "General" {
         didSet { objectWillChange.send() }
     }
+    @AppStorage("dino.appearance.vibrancy", store: SettingsStore.backingDefaults) var isVibrancyEnabled: Bool = false {
+        didSet { objectWillChange.send() }
+    }
 
     // MARK: - First-Run / Onboarding State
     @AppStorage("dino.hasCompletedOnboarding", store: SettingsStore.backingDefaults) var hasCompletedOnboarding: Bool = false {
-        didSet { objectWillChange.send() }
-    }
-    @AppStorage("dino.hasSeenQuickShortcutsCard", store: SettingsStore.backingDefaults) var hasSeenQuickShortcutsCard: Bool = false {
         didSet { objectWillChange.send() }
     }
 

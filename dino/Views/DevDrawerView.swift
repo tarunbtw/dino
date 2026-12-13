@@ -547,7 +547,7 @@ struct DevDrawerView: View {
                 // Semantic Tree or Screenshot Preview
                 if let summary = snapshotPreview {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Dense Semantic Tree for LLMs (~300 tokens):")
+                        Text("Semantic Tree")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Theme.muted)
 
@@ -562,7 +562,7 @@ struct DevDrawerView: View {
 
                 if let img = screenshotPreview {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Vision Grounded Screenshot with Element Badges:")
+                        Text("Annotated Screenshot")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Theme.muted)
 

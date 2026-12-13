@@ -391,9 +391,11 @@ final class DinoAgentRuntime: ObservableObject {
 
             switch toolName {
             case "complete":
-                let summary = (args["summary"] as? String) ?? stepResponse.thought
-                appendLog(step: stepCount, thought: stepResponse.thought, action: "Completed: \(summary)", isSuccess: true)
-                messages.append(AgentChatMessage(sender: .agent, text: summary))
+                let summary = ((args["summary"] as? String) ?? stepResponse.thought).trimmingCharacters(in: .whitespacesAndNewlines)
+                stepLogs.append(AgentStepLog(stepNumber: stepCount, thought: stepResponse.thought, actionDescription: summary, isSuccess: true))
+                if !summary.isEmpty {
+                    messages.append(AgentChatMessage(sender: .agent, text: summary))
+                }
                 syncCurrentSession()
                 _ = try? await drivingTab.webView.evaluateJavaScript("if (window.__dino && window.__dino.hideVirtualCursor) window.__dino.hideVirtualCursor();")
                 status = .completed(summary: summary)
@@ -420,7 +422,7 @@ final class DinoAgentRuntime: ObservableObject {
                     recordToolResult("Invalid URL: \(clean)", isError: true)
                     continue
                 }
-                appendLog(step: stepCount, thought: stepResponse.thought, action: "Opening new tab: \(targetURL.host ?? normalized)", isSuccess: true)
+                appendLog(step: stepCount, thought: stepResponse.thought, action: "Opened \(targetURL.host ?? normalized)", isSuccess: true)
 
                 let nextTab: Tab
                 if let store = self.browserStore {
@@ -454,7 +456,9 @@ final class DinoAgentRuntime: ObservableObject {
                     return
                 }
 
-                appendLog(step: stepCount, thought: stepResponse.thought, action: "Clicking [\(ref)]", isSuccess: true)
+                let targetLabel = domContext.trimmingCharacters(in: .whitespacesAndNewlines)
+                let clickSummary = targetLabel.isEmpty ? "Clicked element" : "Clicked \"\(targetLabel.prefix(28))\""
+                appendLog(step: stepCount, thought: stepResponse.thought, action: clickSummary, isSuccess: true)
                 let action = DinoAction(action: "click", target: ref)
                 var result = (try? await drivingTab.performAction(action)) ?? DinoActionResult(success: false, message: "Execution error")
                 // Automatic hardware fallback if synthetic DOM click failed or was unhandled
@@ -482,7 +486,7 @@ final class DinoAgentRuntime: ObservableObject {
                     ?? (args["enter"] as? Bool)
                     ?? false
 
-                appendLog(step: stepCount, thought: stepResponse.thought, action: "Typed \"\(text.prefix(30))\" into [\(ref)]\(pressEnter ? " and pressed Enter" : "")", isSuccess: true)
+                appendLog(step: stepCount, thought: stepResponse.thought, action: "Typed \"\(text.prefix(24))\"", isSuccess: true)
                 let action = DinoAction(action: "type", target: ref, text: text, submit: pressEnter)
                 let result = (try? await drivingTab.performAction(action)) ?? DinoActionResult(success: false, message: "Execution error")
                 if result.success {
@@ -497,7 +501,7 @@ final class DinoAgentRuntime: ObservableObject {
             case "scroll":
                 let direction = (args["direction"] as? String) ?? "down"
                 let amount = (args["amount"] as? Int) ?? 400
-                appendLog(step: stepCount, thought: stepResponse.thought, action: "Scrolling \(direction) \(amount)px", isSuccess: true)
+                appendLog(step: stepCount, thought: stepResponse.thought, action: "Scrolled \(direction)", isSuccess: true)
                 let action = DinoAction(action: "scroll", direction: direction, amount: CGFloat(amount))
                 let result = (try? await drivingTab.performAction(action)) ?? DinoActionResult(success: false, message: "Scroll failed")
                 let scrollFeedback = !result.success
@@ -518,7 +522,7 @@ final class DinoAgentRuntime: ObservableObject {
                     recordToolResult("Invalid URL: \(clean)", isError: true)
                     continue
                 }
-                appendLog(step: stepCount, thought: stepResponse.thought, action: "Navigating to \(targetURL.host ?? normalized)", isSuccess: true)
+                appendLog(step: stepCount, thought: stepResponse.thought, action: "Visited \(targetURL.host ?? normalized)", isSuccess: true)
                 drivingTab.load(url: targetURL)
                 recordToolResult("Navigated to \(normalized).")
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
@@ -529,7 +533,7 @@ final class DinoAgentRuntime: ObservableObject {
                     recordToolResult("Missing required 'key' argument.", isError: true)
                     continue
                 }
-                appendLog(step: stepCount, thought: stepResponse.thought, action: "Pressing key \(key)", isSuccess: true)
+                appendLog(step: stepCount, thought: stepResponse.thought, action: "Pressed \(key)", isSuccess: true)
                 let action = DinoAction(action: "press", key: key)
                 let result = (try? await drivingTab.performAction(action)) ?? DinoActionResult(success: false, message: "Key press failed")
                 if result.success {
@@ -546,7 +550,7 @@ final class DinoAgentRuntime: ObservableObject {
                     continue
                 }
                 let ref = rawRef.trimmingCharacters(in: CharacterSet(charactersIn: "[] \t\r\n"))
-                appendLog(step: stepCount, thought: stepResponse.thought, action: "Hovering over [\(ref)]", isSuccess: true)
+                appendLog(step: stepCount, thought: stepResponse.thought, action: "Hovered element", isSuccess: true)
                 let action = DinoAction(action: "hover", target: ref)
                 let result = (try? await drivingTab.performAction(action)) ?? DinoActionResult(success: false, message: "Hover failed")
                 if result.success {
@@ -559,7 +563,7 @@ final class DinoAgentRuntime: ObservableObject {
 
             case "wait":
                 let sec = (args["seconds"] as? Double) ?? (args["duration"] as? Double) ?? 2.0
-                appendLog(step: stepCount, thought: stepResponse.thought, action: "Waiting \(sec)s for content to update", isSuccess: true)
+                appendLog(step: stepCount, thought: stepResponse.thought, action: "Waited", isSuccess: true)
                 try? await Task.sleep(nanoseconds: UInt64(min(sec, 10.0) * 1_000_000_000))
                 recordToolResult("Waited \(sec)s.")
 
@@ -584,7 +588,7 @@ final class DinoAgentRuntime: ObservableObject {
         let entry = AgentStepLog(stepNumber: step, thought: thought, actionDescription: action, isSuccess: isSuccess)
         stepLogs.append(entry)
         if !action.isEmpty && !action.hasPrefix("Refining") {
-            messages.append(AgentChatMessage(sender: isSuccess ? .action : .error, text: action, details: thought.isEmpty ? nil : thought))
+            messages.append(AgentChatMessage(sender: isSuccess ? .action : .error, text: action, details: nil))
         }
         syncCurrentSession()
     }

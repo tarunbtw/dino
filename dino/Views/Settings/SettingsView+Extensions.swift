@@ -2,45 +2,41 @@
 //  SettingsView+Extensions.swift
 //  dino
 //
-//  Created by tarun on 11/10/26.
-//
 
-import SwiftUI
 import AppKit
+import SwiftUI
 import WebKit
 
 extension SettingsView {
     var extensionsSection: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 26) {
             header(title: "Extensions", subtitle: "")
 
             // Add from Chrome Web Store Card
             card(title: "Chrome Web Store") {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 10) {
                         TextField("Store URL or extension ID", text: $webStoreInput)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12))
+                            .font(.system(size: 12.5))
                             .onSubmit { installFromWebStore() }
 
                         Button(action: { installFromWebStore() }) {
                             if isInstallingExtension {
                                 ProgressView()
                                     .controlSize(.small)
-                                    .frame(width: 60)
                             } else {
                                 Text("Install")
-                                    .frame(width: 60)
                             }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(SettingsActionButtonStyle(prominent: true))
                         .disabled(isInstallingExtension || webStoreInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         Button("Open Store") {
                             let storeURL = URL(string: "https://chromewebstore.google.com")!
                             store.newTab(url: storeURL, select: true)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(SettingsActionButtonStyle())
                     }
 
                     if let errorMessage = extensionErrorMessage {
@@ -49,66 +45,68 @@ extension SettingsView {
                                 .font(.system(size: 11))
                                 .foregroundStyle(.red)
                             Text(errorMessage)
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.red)
                         }
                     }
                 }
+                .padding(14)
             }
 
             // Developer Mode Card
             card(title: "Developer Mode") {
-                HStack(spacing: 12) {
-                    Text("Load unpacked extension")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.ink)
-
-                    Spacer()
-
+                SettingsRow(
+                    title: "Load unpacked extension",
+                    subtitle: "Choose a local folder containing a manifest.json file.",
+                    icon: "folder"
+                ) {
                     Button("Choose Folder…") {
                         loadUnpackedFolder()
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SettingsActionButtonStyle())
                 }
             }
 
             // Installed Extensions List Card
             card(title: "Installed (\(extensionManager.installed.count))") {
                 if extensionManager.installed.isEmpty {
-                    Text("No extensions installed.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.muted)
-                        .padding(.vertical, 8)
+                    SettingsRow(
+                        title: "No extensions installed",
+                        subtitle: "Install an extension from the Chrome Web Store above or load an unpacked folder.",
+                        icon: "puzzlepiece.extension"
+                    ) {
+                        EmptyView()
+                    }
                 } else {
-                    VStack(spacing: 12) {
-                        ForEach(extensionManager.installed) { ext in
+                    VStack(spacing: 0) {
+                        ForEach(Array(extensionManager.installed.enumerated()), id: \.element.id) { index, ext in
                             HStack(spacing: 12) {
                                 Image(systemName: "puzzlepiece.extension")
-                                    .font(.system(size: 16))
-                                    .foregroundStyle(ext.enabled ? Theme.accent : Theme.muted)
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(ext.enabled ? Color.accentColor : Theme.muted)
                                     .frame(width: 28, height: 28)
-                                    .background(Theme.hover, in: RoundedRectangle(cornerRadius: 6))
+                                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
                                         Text(ext.name)
-                                            .font(.system(size: 13, weight: .semibold))
+                                            .font(.system(size: 13, weight: .medium))
                                             .foregroundStyle(Theme.ink)
                                         Text("v\(ext.version)")
-                                            .font(.system(size: 11, weight: .regular))
+                                            .font(.system(size: 11))
                                             .foregroundStyle(Theme.muted)
                                         if !ext.fromStore {
                                             Text("Unpacked")
-                                                .font(.system(size: 9, weight: .semibold))
-                                                .padding(.horizontal, 5)
+                                                .font(.system(size: 10, weight: .medium))
+                                                .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
-                                                .background(Theme.press, in: Capsule())
+                                                .background(Color.white.opacity(0.08), in: Capsule())
                                                 .foregroundStyle(Theme.muted)
                                         }
                                         if !ext.compatibilityWarnings.isEmpty {
                                             Label("Limited APIs", systemImage: "exclamationmark.triangle.fill")
-                                                .font(.system(size: 9, weight: .semibold))
-                                                .padding(.horizontal, 5)
+                                                .font(.system(size: 10, weight: .medium))
+                                                .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
                                                 .background(Color.orange.opacity(0.16), in: Capsule())
                                                 .foregroundStyle(Color.orange)
@@ -125,8 +123,8 @@ extension SettingsView {
                                         extensionManager.setAllHostPermissions(!allSites, for: ext.id)
                                     }) {
                                         Image(systemName: allSites ? "globe.badge.chevron.backward" : "globe")
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(allSites ? Theme.accent : Theme.muted)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(allSites ? Color.accentColor : Theme.muted)
                                     }
                                     .buttonStyle(.plain)
                                     .help(allSites ? "Website Access: Allowed on all requested sites (click to revoke)" : "Website Access: Not granted (click to allow)")
@@ -137,7 +135,7 @@ extension SettingsView {
                                         extensionManager.openOptionsPage(for: ext.id)
                                     }) {
                                         Image(systemName: "gearshape")
-                                            .font(.system(size: 12))
+                                            .font(.system(size: 13))
                                             .foregroundStyle(Theme.muted)
                                     }
                                     .buttonStyle(.plain)
@@ -148,8 +146,8 @@ extension SettingsView {
                                     extensionManager.togglePinned(id: ext.id)
                                 }) {
                                     Image(systemName: ext.pinned ? "pin.fill" : "pin")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(ext.pinned ? Theme.accent : Theme.muted)
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(ext.pinned ? Color.accentColor : Theme.muted)
                                 }
                                 .buttonStyle(.plain)
                                 .help(ext.pinned ? "Unpin from Toolbar" : "Pin to Toolbar")
@@ -161,22 +159,23 @@ extension SettingsView {
                                 .labelsHidden()
                                 .toggleStyle(.switch)
                                 .controlSize(.small)
-                                .tint(Theme.accent)
 
                                 Button(action: {
                                     extensionManager.remove(id: ext.id)
                                 }) {
                                     Image(systemName: "trash")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.red.opacity(0.8))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Color.red.opacity(0.8))
                                 }
                                 .buttonStyle(.plain)
                                 .help("Remove")
                             }
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .frame(minHeight: SettingsLayout.rowMinHeight)
 
-                            if ext.id != extensionManager.installed.last?.id {
-                                Divider().opacity(0.1)
+                            if index < extensionManager.installed.count - 1 {
+                                SettingsDivider()
                             }
                         }
                     }

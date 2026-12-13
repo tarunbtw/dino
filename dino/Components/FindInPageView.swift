@@ -69,14 +69,14 @@ struct FindInPageView: View {
         .padding(.trailing, 6)
         .frame(width: 320, height: Theme.rowHeight)
         .background {
-            shape.fill(Theme.page)
+            shape.fill(Theme.floatingSurface.opacity(0.98))
         }
         .clipShape(shape)
         .overlay {
-            shape.strokeBorder(Theme.activeTabHairline, lineWidth: 0.5)
+            shape.strokeBorder(Theme.floatingBorder, lineWidth: 0.75)
         }
-        .shadow(color: Color.black.opacity(0.25), radius: 16, y: 6)
-        .shadow(color: Color.black.opacity(0.12), radius: 3, y: 1)
+        .shadow(color: Color.black.opacity(0.35), radius: 18, y: 8)
+        .shadow(color: Color.black.opacity(0.16), radius: 3, y: 1)
         .onAppear {
             isFieldFocused = true
         }
@@ -101,7 +101,7 @@ private struct FindIconButton: View {
                 .background(isHovered && isEnabled ? Theme.hover : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactilePressStyle(scale: 0.94))
         .onHover { isHovered = $0 }
         .help(help)
     }

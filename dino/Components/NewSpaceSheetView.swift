@@ -37,8 +37,8 @@ struct NewSpaceSheetView: View {
             VStack(alignment: .leading, spacing: Theme.sectionSpacing) {
                 // Header
                 HStack(spacing: 10) {
-                    BlobatarAvatar(
-                        seed: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "New Space" : name,
+                    SpaceGlyphBadge(
+                        icon: "folder.fill",
                         colorHex: selectedColorHex,
                         size: 30
                     )

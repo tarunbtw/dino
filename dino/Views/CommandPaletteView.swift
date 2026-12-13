@@ -204,7 +204,7 @@ struct CommandPaletteView: View {
 
     var body: some View {
         let items = filteredItems
-        let cardShape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: Theme.floatingRadius, style: .continuous)
 
         ZStack {
             Theme.commandDim
@@ -342,12 +342,12 @@ struct CommandPaletteView: View {
                     }
                 }
             }
-            .frame(width: 520)
-            .background(cardShape.fill(Theme.surface))
-            .overlay(cardShape.strokeBorder(Theme.borderHover, lineWidth: 1))
+            .frame(width: 560)
+            .background(cardShape.fill(Theme.floatingSurface.opacity(0.98)))
+            .overlay(cardShape.strokeBorder(Theme.floatingBorder, lineWidth: 0.75))
             .clipShape(cardShape)
-            .shadow(color: Theme.shadowPeek, radius: 24, y: 10)
-            .shadow(color: Theme.shadowSoft, radius: 4, y: 2)
+            .shadow(color: Color.black.opacity(0.45), radius: 28, y: 12)
+            .shadow(color: Color.black.opacity(0.22), radius: 4, y: 2)
         }
         .background {
             ArrowCatcher(

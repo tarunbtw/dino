@@ -72,7 +72,7 @@ enum DinoAgentHarness {
         8. EXTRACTING & REPORTING INFORMATION:
            When you reach the target section with the requested information (e.g. attendance percentage, subject breakdown, post titles/summaries):
            - Read the exact numbers and text directly from the page elements.
-           - Summarize the answer clearly and call complete(summary: "<detailed summary>").
+           - Call complete(summary: "<concise answer>") with a direct, brief result — no preamble or filler.
 
         9. NEVER LOOP OR REPEAT FAILED ACTIONS:
            Never type into or click the same element repeatedly. If an action does not produce the expected result, change strategy (e.g. click the button instead of typing again, or navigate directly to the target URL).
@@ -80,8 +80,8 @@ enum DinoAgentHarness {
         10. REFS:
            Use only bare element IDs like "e1", "e2", "e4". Never include brackets or quotes in the ref argument.
 
-        11. CONCISE REASONING:
-           Provide exactly 1 short sentence of reasoning before invoking a tool call.
+        11. CONCISE OUTPUT:
+           Do not narrate every step or emit conversational filler. When calling tools, keep reasoning brief; keep complete(summary:) direct and concise.
         """
     }
 }

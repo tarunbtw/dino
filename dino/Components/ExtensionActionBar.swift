@@ -17,12 +17,14 @@ struct ExtensionActionBar: View {
         let pinned = manager.installed.filter { $0.enabled && $0.pinned }
         
         if !pinned.isEmpty {
-            HStack(spacing: 2) {
+            HStack(spacing: 4) {
                 ForEach(pinned) { ext in
                     ExtensionActionButton(extensionItem: ext, manager: manager, windowId: store.windowId)
                 }
+                Spacer(minLength: 0)
             }
-            .padding(.trailing, 2)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
         }
     }
 }

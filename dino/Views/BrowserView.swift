@@ -93,20 +93,14 @@ struct BrowserView: View {
                 } else if let split = store.activeSplitPair,
                    let leftTab = store.tabs.first(where: { $0.id == split.leftTabId }),
                    let rightTab = store.tabs.first(where: { $0.id == split.rightTabId }) {
-                    SplitStageView(store: store, split: split, leftTab: leftTab, rightTab: rightTab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
+                    SplitStageView(store: store, split: split, leftTab: leftTab, rightTab: rightTab, settings: settings, pageRadius: pageRadius, isCommandPaletteVisible: isCommandPaletteVisible)
                         .id(split.id)
                 } else if let activeTab = store.activeTab {
                     TabStageView(store: store, tab: activeTab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
                         .id(activeTab.id)
                 } else {
-                    ZStack {
-                        DinoStageScene()
-
-                        if !store.isAddressBarFocused && !isCommandPaletteVisible {
-                            OmniboxModalView(store: store, isPresented: .constant(true), isEmbeddedStage: true, isSuppressed: isCommandPaletteVisible)
-                        }
-                    }
-                    .transition(.opacity)
+                    DinoStageScene()
+                        .transition(.opacity)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
@@ -116,13 +110,16 @@ struct BrowserView: View {
                         .strokeBorder(Theme.accent.opacity(0.85), lineWidth: 2.0)
                         .shadow(color: Theme.accent.opacity(0.35), radius: 8)
                         .allowsHitTesting(false)
+                } else if settings.isVibrancyEnabled {
+                    RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
+                        .strokeBorder(Theme.activeTabHairline, lineWidth: 0.5)
+                        .allowsHitTesting(false)
                 }
             }
             .padding(.top, Theme.pageInset + store.menuBarDrop)
             .padding([.trailing, .bottom], Theme.pageInset)
             .padding(.leading, leadingPad)
             .animation(.spring(response: 0.24, dampingFraction: 0.88), value: settings.isSidebarCollapsed)
-            .animation(.spring(response: 0.24, dampingFraction: 0.88), value: settings.sidebarWidth)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .zIndex(0)
 
@@ -141,6 +138,16 @@ struct BrowserView: View {
                     .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
                     .zIndex(160)
                 } else {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(Theme.glide) {
+                                store.isAutopilotMinimized = true
+                            }
+                        }
+                        .zIndex(159)
+
                     VStack {
                         Spacer()
                         HStack {
@@ -165,6 +172,15 @@ struct BrowserView: View {
                     .frame(width: currentSidebarWidth)
                     .transition(.move(edge: .leading))
                     .zIndex(50)
+
+                SidebarResizeDivider(
+                    settings: settings,
+                    topInset: Theme.pageInset + store.menuBarDrop + pageRadius,
+                    bottomInset: Theme.pageInset + pageRadius
+                )
+                .padding(.leading, currentSidebarWidth - 1)
+                .ignoresSafeArea()
+                .zIndex(120)
             }
 
             // Auto-hide hover peek overlay (when sidebar is collapsed)
@@ -183,14 +199,31 @@ struct BrowserView: View {
                     .zIndex(150)
 
                 if isSidebarPeeking {
-                    VerticalSidebarView(store: store, settings: settings)
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(Theme.glide) {
+                                isSidebarPeeking = false
+                            }
+                        }
+                        .zIndex(199)
+
+                    VerticalSidebarView(store: store, settings: settings, isPeeking: true)
                         .frame(width: currentSidebarWidth)
-                        .shadow(color: Color.black.opacity(0.35), radius: 24, x: 8, y: 0)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Theme.floatingBorder, lineWidth: 0.75)
+                        )
+                        .shadow(color: Color.black.opacity(0.42), radius: 24, x: 8, y: 0)
+                        .padding(.leading, Theme.pageInset)
+                        .padding(.vertical, Theme.pageInset)
                         .transition(.move(edge: .leading))
                         .zIndex(200)
                         .onHover { inside in
                             if !inside {
-                                withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                                withAnimation(Theme.glide) {
                                     isSidebarPeeking = false
                                 }
                             }
@@ -200,16 +233,26 @@ struct BrowserView: View {
 
             if isCommandPaletteVisible {
                 CommandPaletteView(store: store, settings: settings, onDismiss: {
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
-                        isCommandPaletteVisible = false
-                    }
+                    isCommandPaletteVisible = false
                 })
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 .zIndex(300)
             }
 
             // Modal Centered Floating Omnibox / Command Bar
             if store.isAddressBarFocused {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        store.isEditingCurrentURL = false
+                        if store.isPickingSplit {
+                            store.commitSplitPickWithNewTab(selectAnchor: false)
+                        } else {
+                            store.isAddressBarFocused = false
+                        }
+                    }
+                    .zIndex(349)
+
                 OmniboxModalView(store: store, isPresented: $store.isAddressBarFocused)
                     .padding(.leading, leadingPad)
                     .padding(.top, Theme.pageInset + store.menuBarDrop)
@@ -221,17 +264,6 @@ struct BrowserView: View {
             if store.isShowingNewSpaceSheet {
                 NewSpaceSheetView(store: store, isPresented: $store.isShowingNewSpaceSheet)
                     .zIndex(360)
-            }
-
-            // One-time Keybinds Card shown once after onboarding completes
-            if !DinoApp.isUITesting && settings.hasCompletedOnboarding && !settings.hasSeenQuickShortcutsCard {
-                QuickShortcutsCardView {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        settings.hasSeenQuickShortcutsCard = true
-                    }
-                }
-                .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                .zIndex(358)
             }
 
             // Modal Arc Import Sheet
@@ -256,11 +288,21 @@ struct BrowserView: View {
             // Visual ⌃Tab Quick Switcher Panel
             if store.isQuickSwitcherVisible {
                 QuickSwitcherPanel(store: store)
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     .zIndex(450)
             }
         }
-        .background(Theme.frame.ignoresSafeArea())
+        .background {
+            if settings.isVibrancyEnabled {
+                ZStack {
+                    WindowVibrancyView(material: .underWindowBackground, blendingMode: .behindWindow)
+                    Color(hex: 0x141416, opacity: 0.48)
+                }
+                .ignoresSafeArea()
+            } else {
+                Theme.frame.ignoresSafeArea()
+            }
+        }
+        .coordinateSpace(name: "BrowserWindowSpace")
         .preferredColorScheme(.dark)
         .tint(settings.accentColor)
         .onExitCommand {
@@ -274,8 +316,6 @@ struct BrowserView: View {
                 store.isShowingArcImportModal = false
             } else if store.isShowingNewSpaceSheet {
                 store.isShowingNewSpaceSheet = false
-            } else if !DinoApp.isUITesting && settings.hasCompletedOnboarding && !settings.hasSeenQuickShortcutsCard {
-                settings.hasSeenQuickShortcutsCard = true
             } else if store.isPickingSplit {
                 store.cancelSplitPick()
             } else if store.isAddressBarFocused {
@@ -323,7 +363,7 @@ struct BrowserView: View {
             Button("Find") { toggleFindBar() }.keyboardShortcut("f", modifiers: .command)
             Button("Print") { store.activeTab?.printPage() }.keyboardShortcut("p", modifiers: .command)
             Button("Dev Drawer") { toggleDevDrawer() }.keyboardShortcut("i", modifiers: [.command, .option])
-            Button("Command Palette") { withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) { isCommandPaletteVisible.toggle() } }.keyboardShortcut("k", modifiers: .command)
+            Button("Command Palette") { isCommandPaletteVisible.toggle() }.keyboardShortcut("k", modifiers: .command)
             Button("Element Zapper") { store.activeTab?.toggleElementZapper() }.keyboardShortcut("h", modifiers: [.command, .shift])
             Button("Reader Mode") { store.activeTab?.toggleReaderMode() }.keyboardShortcut("r", modifiers: [.command, .shift])
             Button("Picture in Picture") { store.activeTab?.togglePictureInPicture() }.keyboardShortcut("p", modifiers: [.command, .shift])
@@ -388,6 +428,7 @@ private struct TabStageView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var tab: Tab
     @ObservedObject var settings: SettingsStore
+    var pageRadius: CGFloat = 10
     var isCommandPaletteVisible: Bool = false
 
     var body: some View {
@@ -415,13 +456,7 @@ private struct TabStageView: View {
                                 .font(.system(size: 12))
                                 .foregroundStyle(Theme.muted)
                         }
-                    } else if !store.isAddressBarFocused {
-                        OmniboxModalView(store: store, isPresented: .constant(true), isEmbeddedStage: true, isSuppressed: isCommandPaletteVisible)
                     }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    store.openNewTabOmnibox()
                 }
                 .transition(.opacity)
             } else {
@@ -533,8 +568,8 @@ private struct TabStageView: View {
                             .truncationMode(.middle)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(Theme.surface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
+                            .background(Theme.floatingSurface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.floatingBorder, lineWidth: 0.75))
                             .shadow(color: .black.opacity(0.1), radius: 8, y: 2)
                             .frame(maxWidth: 480, alignment: .leading)
                         Spacer()
@@ -558,6 +593,7 @@ private struct SplitStageView: View {
     @ObservedObject var leftTab: Tab
     @ObservedObject var rightTab: Tab
     @ObservedObject var settings: SettingsStore
+    var pageRadius: CGFloat = 10
     var isCommandPaletteVisible: Bool = false
 
     private let dividerWidth: CGFloat = 8
@@ -591,37 +627,19 @@ private struct SplitStageView: View {
     @ViewBuilder
     private func paneView(for tab: Tab, width: CGFloat) -> some View {
         let isFocused = store.activeTabId == tab.id
-        ZStack(alignment: .topTrailing) {
+        let paneShape = RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
+        ZStack {
             TabStageView(store: store, tab: tab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
                 .frame(width: width)
 
-            // Pane Active Highlight
             if isFocused {
-                RoundedRectangle(cornerRadius: 0)
+                paneShape
                     .strokeBorder(settings.accentColor.opacity(0.35), lineWidth: 1.5)
                     .allowsHitTesting(false)
             }
-
-            // Quick Separate / Ungroup button in top-trailing corner of each pane (hide when Find bar is visible to prevent overlap)
-            if !tab.isFindBarVisible {
-                Button(action: {
-                    store.closeSplit(for: tab.id)
-                }) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(Theme.muted)
-                        .padding(5)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 8)
-                .padding(.trailing, 8)
-                .help("Separate Tabs (Ungroup)")
-            }
         }
         .frame(width: width)
-        .clipped()
+        .clipShape(paneShape)
     }
 }
 
@@ -821,21 +839,24 @@ private struct ZapperFloatingBar: View {
                         .font(.system(size: 11, weight: .semibold))
                     Text("Esc")
                         .font(.system(size: 9.5, weight: .medium))
-                        .padding(.horizontal, 3.5)
+                        .padding(.horizontal, 4)
                         .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.white.opacity(0.25)))
+                        .background(Capsule().fill(Color.white.opacity(0.12)))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.red.opacity(0.92))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4.5)
                 .background(
                     Capsule()
-                        .fill(isDoneHovered ? Color.red.opacity(0.95) : Color.red.opacity(0.85))
-                        .shadow(color: Color.red.opacity(0.35), radius: 4, y: 1.5)
+                        .fill(Color.red.opacity(isDoneHovered ? 0.22 : 0.14))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.red.opacity(0.32), lineWidth: 0.75)
                 )
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactilePressStyle())
             .systemCursor(.pointingHand)
             .keyboardShortcut(.escape, modifiers: [])
             .onHover { isDoneHovered = $0 }
@@ -845,13 +866,13 @@ private struct ZapperFloatingBar: View {
         .padding(.vertical, 6)
         .background(
             Capsule()
-                .fill(Theme.surface)
-                .shadow(color: .black.opacity(0.22), radius: 14, x: 0, y: 6)
-                .shadow(color: .black.opacity(0.10), radius: 3, x: 0, y: 1)
+                .fill(Theme.floatingSurface)
+                .shadow(color: .black.opacity(0.35), radius: 16, x: 0, y: 6)
+                .shadow(color: .black.opacity(0.15), radius: 3, x: 0, y: 1)
         )
         .overlay(
             Capsule()
-                .strokeBorder(Theme.border, lineWidth: 1)
+                .strokeBorder(Theme.floatingBorder, lineWidth: 0.75)
         )
         .systemCursor(.arrow)
     }
@@ -877,8 +898,41 @@ struct CursorRectView: NSViewRepresentable {
 
 final class CursorNSView: NSView {
     var cursor: NSCursor = .arrow
+    private var trackingArea: NSTrackingArea?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.cursorUpdate, .mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        cursor.set()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        cursor.set()
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        cursor.set()
+    }
 
     override func resetCursorRects() {
         discardCursorRects()
@@ -889,6 +943,82 @@ final class CursorNSView: NSView {
 extension View {
     func systemCursor(_ cursor: NSCursor) -> some View {
         background(CursorRectView(cursor: cursor))
+    }
+}
+
+private struct SidebarResizeDivider: View {
+    @ObservedObject var settings: SettingsStore
+    var topInset: CGFloat = 18
+    var bottomInset: CGFloat = 18
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+    @State private var dragStartWidth: Double? = nil
+    @State private var cursorPushed = false
+
+    private var isDragging: Bool { dragStartWidth != nil }
+    private var isActive: Bool { isHovering || isDragging }
+
+    var body: some View {
+        let lineColor = isDragging ? Color.accentColor.opacity(0.75) : Color.white.opacity(0.20)
+
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: lineColor, location: 0.08),
+                .init(color: lineColor, location: 0.92),
+                .init(color: .clear, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(width: isDragging ? 2 : 1.5)
+        .padding(.top, topInset)
+        .padding(.bottom, bottomInset)
+        .opacity(isActive ? 1 : 0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isDragging)
+        .frame(width: 10)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+            .systemCursor(.resizeLeftRight)
+            .onHover { hovering in
+                isHovering = hovering
+            }
+            .onChange(of: isActive) { _, active in
+                updateCursor(active)
+            }
+            .onDisappear {
+                updateCursor(false)
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .named("BrowserWindowSpace"))
+                    .onChanged { value in
+                        if dragStartWidth == nil {
+                            dragStartWidth = settings.sidebarWidth
+                        }
+                        let startWidth = dragStartWidth ?? settings.sidebarWidth
+                        settings.sidebarWidth = min(360, max(180, startWidth + Double(value.translation.width)))
+                    }
+                    .onEnded { _ in
+                        dragStartWidth = nil
+                    }
+            )
+            .onTapGesture(count: 2) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.88)) {
+                    settings.sidebarWidth = 240
+                }
+            }
+            .help("Drag to resize sidebar (double-click to reset)")
+    }
+
+    private func updateCursor(_ active: Bool) {
+        if active && !cursorPushed {
+            NSCursor.resizeLeftRight.push()
+            cursorPushed = true
+        } else if !active && cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
     }
 }
 

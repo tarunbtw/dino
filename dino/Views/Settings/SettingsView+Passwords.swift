@@ -38,9 +38,7 @@ private struct PasswordsSectionView: View {
         VStack(alignment: .leading, spacing: 20) {
             // Header
             HStack(alignment: .center) {
-                Text("Passwords")
-                    .font(Theme.panelTitleFont)
-                    .foregroundStyle(Theme.ink)
+                SettingsSectionHeader(title: "Passwords", subtitle: "")
 
                 Spacer()
 
@@ -90,8 +88,8 @@ private struct PasswordsSectionView: View {
                     }
                 }
                 .padding(14)
-                .background(Theme.hover, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border, lineWidth: 1))
+                .background(SettingsLayout.cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(SettingsLayout.cardBorder, lineWidth: 0.5))
             }
 
             // Search Filter
@@ -188,8 +186,8 @@ private struct PasswordsSectionView: View {
                     }
                 }
                 .padding(10)
-                .background(Theme.hover, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border, lineWidth: 1))
+                .background(SettingsLayout.cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(SettingsLayout.cardBorder, lineWidth: 0.5))
             }
         }
         .onAppear {

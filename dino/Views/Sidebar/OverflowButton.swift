@@ -42,7 +42,7 @@ struct OverflowButton: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactilePressStyle())
             .onHover { isHovering = $0 }
             .help("Tidied tabs (\(drifted.count))")
             .popover(isPresented: $showsPopover, arrowEdge: .top) {
@@ -170,7 +170,7 @@ private struct OverflowPanel: View {
         }
         .padding(14)
         .frame(width: 290)
-        .background(Theme.frame)
+        .background(Theme.floatingSurface)
         .onAppear {
             store.markTidiedSeen()
         }

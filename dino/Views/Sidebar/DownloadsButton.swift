@@ -70,7 +70,7 @@ struct DownloadsButton: View {
                     .frame(width: 30, height: 30)
                     .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactilePressStyle())
                 .onHover { isHovering = $0 }
                 .help("Downloads")
                 .popover(isPresented: $isShowingPopover, arrowEdge: .top) {
@@ -89,7 +89,7 @@ private struct DownloadsPopoverPanel: View {
 
     var body: some View {
         let downloads = downloadManager.downloads.prefix(15)
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.floatingRadius, style: .continuous)
 
         VStack(alignment: .leading, spacing: 0) {
             // Header
@@ -140,7 +140,7 @@ private struct DownloadsPopoverPanel: View {
         }
         .frame(width: 300)
         .background {
-            shape.fill(Theme.page)
+            shape.fill(Theme.floatingSurface)
         }
         .clipShape(shape)
     }

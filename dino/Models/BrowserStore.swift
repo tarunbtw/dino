@@ -405,6 +405,12 @@ final class BrowserStore: ObservableObject {
         if isPrivateWindow && tabs.isEmpty {
             _ = newTab(url: nil, isIncognito: true, select: true)
         }
+        if !isHeadlessMode,
+           !DinoApp.isUITesting,
+           SettingsStore.shared.hasCompletedOnboarding,
+           activeTab == nil || activeTab?.isBlank == true {
+            isAddressBarFocused = true
+        }
         ExtensionManager.shared.start(with: self)
 
         themeObserver = NotificationCenter.default.addObserver(

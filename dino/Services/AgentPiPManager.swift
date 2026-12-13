@@ -133,17 +133,17 @@ struct AgentPiPHostView: View {
 
             // Header Overlay Toolbar
             HStack(spacing: 6) {
-                HStack(spacing: 4) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.purple)
-                    Text("Agent Active")
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 6, height: 6)
+                    Text("Agent")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Theme.ink)
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(.ultraThinMaterial, in: Capsule())
+                .background(Theme.floatingSurface.opacity(0.9), in: Capsule())
 
                 let title = tab.title.isEmpty ? (tab.url?.host ?? "Automating...") : tab.title
                 Text(title)

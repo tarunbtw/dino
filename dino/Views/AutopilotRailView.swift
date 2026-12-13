@@ -2,73 +2,70 @@
 //  AutopilotRailView.swift
 //  dino
 //
-//  Floating Agent chat rail styled in Chromium Dark Mode + HeroUI tokens.
-//
 
-import SwiftUI
 import AppKit
+import SwiftUI
 
 struct AutopilotRailView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject private var runtime = DinoAgentRuntime.shared
-    @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var vault = DinoModelVault.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var instructionInput: String = ""
     @State private var hitlInput: String = ""
+    @FocusState private var isComposerFocused: Bool
 
     private static let alertCoral = Color(hex: 0xF28B82)
+    private static let cardFill = Color(hex: 0x1D1D1F)
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         VStack(spacing: 0) {
             topHeaderBar
 
             Rectangle()
-                .fill(Theme.border)
-                .frame(height: 1)
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 0.5)
 
-            if runtime.messages.isEmpty {
+            if runtime.messages.isEmpty && !runtime.status.isRunning {
                 restingCanvasState
             } else {
                 conversationFeedView
             }
 
             Rectangle()
-                .fill(Theme.border)
-                .frame(height: 1)
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 0.5)
 
             bottomComposerBar
         }
-        .frame(width: 372, height: 468)
-        .background(shape.fill(Theme.surface))
+        .frame(width: 316, height: 376)
+        .background(shape.fill(Self.cardFill.opacity(0.98)))
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Theme.borderHover, lineWidth: 1))
-        .shadow(color: Theme.shadowPeek, radius: 24, y: 10)
-        .shadow(color: Theme.shadowSoft, radius: 4, y: 2)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75))
+        .shadow(color: Color.black.opacity(0.45), radius: 24, y: 10)
+        .shadow(color: Color.black.opacity(0.22), radius: 4, y: 2)
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                isComposerFocused = true
+            }
+        }
     }
 
     // MARK: - Top Header Bar
 
     private var topHeaderBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Menu {
-                Button(action: {
-                    withAnimation(Theme.glide) {
-                        runtime.newSession()
-                    }
-                }) {
+                Button(action: { runtime.newSession() }) {
                     Label("New Chat", systemImage: "plus")
                 }
 
                 if !runtime.sessions.isEmpty {
                     Divider()
                     ForEach(runtime.sessions) { session in
-                        Button(action: {
-                            withAnimation(Theme.glide) {
-                                runtime.selectSession(session)
-                            }
-                        }) {
+                        Button(action: { runtime.selectSession(session) }) {
                             HStack {
                                 Text(session.title)
                                 if runtime.activeSessionId == session.id {
@@ -80,106 +77,71 @@ struct AutopilotRailView: View {
 
                     Divider()
                     Button(role: .destructive, action: {
-                        withAnimation(Theme.glide) {
-                            if let activeId = runtime.activeSessionId {
-                                runtime.deleteSession(id: activeId)
-                            } else {
-                                runtime.clearSession()
-                            }
+                        if let activeId = runtime.activeSessionId {
+                            runtime.deleteSession(id: activeId)
+                        } else {
+                            runtime.clearSession()
                         }
                     }) {
                         Label("Delete Chat", systemImage: "trash")
                     }
 
                     Button(role: .destructive, action: {
-                        withAnimation(Theme.glide) {
-                            runtime.clearAllSessions()
-                        }
+                        runtime.clearAllSessions()
                     }) {
                         Label("Clear All", systemImage: "trash.fill")
                     }
                 }
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "cpu")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Theme.accent)
-
+                HStack(spacing: 5) {
                     Text(currentSessionLabel)
-                        .font(Theme.font(size: 12, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Theme.ink)
                         .lineLimit(1)
 
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
+                        .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(Theme.muted)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(Theme.surfaceHover, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(Theme.border, lineWidth: 1)
-                )
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .menuStyle(.borderlessButton)
-            .help("Chat history")
-
-            if runtime.status.isRunning {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(Theme.accent)
-                        .frame(width: 5, height: 5)
-                    Text("Step \(runtime.stepCount)")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Theme.ink)
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(Theme.accentFaint, in: Capsule())
-            }
+            .menuIndicator(.hidden)
+            .help("Chats")
 
             Spacer()
 
-            headerIconButton(icon: "plus", help: "New chat") {
-                withAnimation(Theme.glide) {
-                    runtime.newSession()
-                }
+            headerIconButton(icon: "gearshape", help: "Agent Settings") {
+                store.openSettings(section: "Agent")
             }
 
             headerIconButton(icon: "minus", help: "Minimize") {
-                withAnimation(Theme.glide) {
+                withAnimation(reduceMotion ? nil : Theme.glide) {
                     store.isAutopilotMinimized = true
                 }
             }
 
             headerIconButton(icon: "xmark", help: "Close (⌘⇧A)") {
-                withAnimation(Theme.glide) {
+                withAnimation(reduceMotion ? nil : Theme.glide) {
                     store.isAutopilotRailVisible = false
                     store.isAutopilotMinimized = false
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
     }
 
     private func headerIconButton(icon: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Theme.muted)
-                .frame(width: 24, height: 24)
-                .background(Theme.hover, in: Circle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
+        AutopilotHeaderIconButton(icon: icon, help: help, reduceMotion: reduceMotion, action: action)
     }
 
     private var currentSessionLabel: String {
         if let id = runtime.activeSessionId,
            let session = runtime.sessions.first(where: { $0.id == id }) {
-            return session.title.isEmpty ? "Chat" : String(session.title.prefix(18))
+            return session.title.isEmpty ? "Chat" : String(session.title.prefix(16))
         }
         return "New chat"
     }
@@ -187,38 +149,31 @@ struct AutopilotRailView: View {
     // MARK: - Resting State
 
     private var restingCanvasState: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 10) {
             Spacer()
 
-            VStack(spacing: 8) {
-                ZStack {
-                    Circle()
-                        .fill(Theme.accentFaint)
-                        .frame(width: 44, height: 44)
-
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
-                }
-
-                Text("Dino Copilot")
-                    .font(Theme.font(size: 16, weight: .semibold))
+            VStack(spacing: 5) {
+                Text("Agent")
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Theme.ink)
 
                 Text("\(vault.activeProvider.displayName) · \(vault.selectedModel)")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 20)
 
                 if vault.activeProvider.requiresAPIKey && !vault.hasKey(for: vault.activeProvider) {
-                    Button(action: {
+                    Button {
                         store.openSettings(section: "Agent")
-                    }) {
+                    } label: {
                         HStack(spacing: 5) {
                             Circle()
                                 .fill(Self.alertCoral)
                                 .frame(width: 5, height: 5)
-                            Text(vault.isLocked ? "Unlock API vault" : "Configure \(vault.activeProvider.displayName) key")
-                                .font(Theme.font(size: 11, weight: .medium))
+                            Text(vault.isLocked ? "Unlock API vault" : "Add \(vault.activeProvider.displayName) key")
+                                .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(Self.alertCoral)
                         }
                         .padding(.horizontal, 10)
@@ -230,47 +185,9 @@ struct AutopilotRailView: View {
                 }
             }
 
-            // Minimal, clean suggestion pills
-            HStack(spacing: 8) {
-                let isBlank = store.activeTab?.isBlank ?? true
-                if isBlank {
-                    suggestionChip(title: "Search web", prompt: "Search the web for ", isTemplate: true)
-                    suggestionChip(title: "Navigate", prompt: "Navigate to ", isTemplate: true)
-                } else {
-                    suggestionChip(title: "Summarize", prompt: "Summarize the key information and takeaways on this page", isTemplate: false)
-                    suggestionChip(title: "Extract Table", prompt: "Extract the primary table or list from this page into structured text", isTemplate: false)
-                }
-            }
-            .padding(.top, 4)
-
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func suggestionChip(title: String, prompt: String, isTemplate: Bool = false) -> some View {
-        Button(action: {
-            if isTemplate {
-                instructionInput = prompt
-            } else {
-                if vault.activeProvider.requiresAPIKey && !vault.hasKey(for: vault.activeProvider) {
-                    instructionInput = prompt
-                    runtime.messages.append(AgentChatMessage(sender: .error, text: vault.isLocked ? "API vault locked: Please unlock your vault in Settings (⌘,) to run Agent tasks." : "API key required: Please configure your \(vault.activeProvider.displayName) API key in Settings (⌘,) to run Agent tasks."))
-                    return
-                }
-                submitInstruction(prompt)
-            }
-        }) {
-            Text(title)
-                .font(Theme.font(size: 11.5, weight: .medium))
-                .foregroundStyle(Theme.muted)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Theme.surfaceHover, in: Capsule())
-                .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Conversation Feed
@@ -336,7 +253,8 @@ struct AutopilotRailView: View {
                         case .actionGroup(let id, let actions):
                             CollapsibleStepGroupView(
                                 actions: actions,
-                                isRunning: runtime.status.isRunning && runtime.messages.last?.sender == .action
+                                isRunning: runtime.status.isRunning && runtime.messages.last?.sender == .action,
+                                reduceMotion: reduceMotion
                             )
                             .id(id)
                         case .agent(let message):
@@ -349,31 +267,15 @@ struct AutopilotRailView: View {
                     }
 
                     if runtime.status.isRunning && (runtime.messages.last?.sender != .action) {
-                        HStack(alignment: .top, spacing: 8) {
+                        HStack(spacing: 7) {
                             ProgressView()
                                 .controlSize(.mini)
-                                .padding(.top, 2)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Thinking…")
-                                    .font(Theme.font(size: 11, weight: .medium))
-                                    .foregroundStyle(Theme.muted)
-
-                                if !runtime.currentThought.isEmpty {
-                                    Text(runtime.currentThought)
-                                        .font(Theme.font(size: 11))
-                                        .foregroundStyle(Theme.faint)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
+                            Text(runtime.stepCount > 0 ? "Working (step \(runtime.stepCount))…" : "Working…")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Theme.muted)
                         }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.page, in: RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
-                                .strokeBorder(Theme.border, lineWidth: 1)
-                        )
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 4)
                         .id("thinking_indicator")
                     }
 
@@ -386,72 +288,61 @@ struct AutopilotRailView: View {
             }
             .onChange(of: runtime.messages.count) { _, _ in
                 if let last = runtime.messages.last {
-                    withAnimation(Theme.glide) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                         proxy.scrollTo(last.id, anchor: .bottom)
                     }
-                }
-            }
-            .onChange(of: runtime.currentThought) { _, _ in
-                withAnimation(.easeOut(duration: 0.15)) {
-                    proxy.scrollTo("thinking_indicator", anchor: .bottom)
                 }
             }
         }
     }
 
     private func userChatBubble(message: AgentChatMessage) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Spacer(minLength: 32)
+        HStack(alignment: .top) {
+            Spacer(minLength: 36)
 
             Text(message.text)
-                .font(Theme.font(size: 12.5))
+                .font(.system(size: 12.5))
                 .foregroundStyle(Theme.ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
                 .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Theme.surfaceHover)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Color.white.opacity(0.09))
                 )
                 .textSelection(.enabled)
         }
     }
 
     private func agentChatBubble(message: AgentChatMessage) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(message.text)
-                .font(Theme.font(size: 12.5))
-                .foregroundStyle(Theme.ink)
-                .lineSpacing(3.5)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Theme.page)
-        )
+        Text(message.text)
+            .font(.system(size: 12.5))
+            .foregroundStyle(Theme.ink.opacity(0.95))
+            .lineSpacing(3)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
     }
 
     private func errorChatBubble(message: AgentChatMessage) -> some View {
-        HStack(alignment: .top, spacing: 7) {
+        HStack(alignment: .top, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
+                .font(.system(size: 10.5))
                 .foregroundStyle(Self.alertCoral)
                 .padding(.top, 2)
 
             Text(message.text)
-                .font(Theme.font(size: 11.5))
+                .font(.system(size: 11.5))
                 .foregroundStyle(Self.alertCoral)
 
             Spacer()
         }
-        .padding(9)
+        .padding(8)
         .background(Self.alertCoral.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Self.alertCoral.opacity(0.3), lineWidth: 1)
+                .strokeBorder(Self.alertCoral.opacity(0.25), lineWidth: 0.75)
         )
     }
 
@@ -461,59 +352,45 @@ struct AutopilotRailView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "hand.raised.fill")
-                    .font(.system(size: 11))
+                    .font(.system(size: 10.5))
                     .foregroundStyle(Self.alertCoral)
                 Text("Confirmation Required")
-                    .font(Theme.font(size: 11.5, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Self.alertCoral)
             }
 
             Text(question ?? reason)
-                .font(Theme.font(size: 11.5))
+                .font(.system(size: 11.5))
                 .foregroundStyle(Theme.ink)
 
             if question != nil {
                 HStack(spacing: 6) {
                     TextField("Response…", text: $hitlInput)
                         .textFieldStyle(.plain)
-                        .font(Theme.font(size: 11.5))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(Theme.ink)
                         .padding(6)
-                        .background(Theme.page, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
-                        .onSubmit {
-                            submitHITL()
-                        }
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .onSubmit { submitHITL() }
 
-                    Button("Submit") {
-                        submitHITL()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.accent)
-                    .controlSize(.small)
+                    Button("Send") { submitHITL() }
+                        .buttonStyle(SettingsActionButtonStyle(prominent: true))
                 }
             } else {
                 HStack(spacing: 8) {
-                    Button("Approve") {
-                        runtime.resolveHITL()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.accent)
-                    .controlSize(.small)
+                    Button("Approve") { runtime.resolveHITL() }
+                        .buttonStyle(SettingsActionButtonStyle(prominent: true))
 
-                    Button("Abort") {
-                        runtime.abort()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    Button("Cancel") { runtime.abort() }
+                        .buttonStyle(SettingsActionButtonStyle())
                 }
             }
         }
         .padding(10)
-        .background(Self.alertCoral.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
+        .background(Self.alertCoral.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
-                .strokeBorder(Self.alertCoral.opacity(0.35), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Self.alertCoral.opacity(0.3), lineWidth: 0.75)
         )
     }
 
@@ -527,44 +404,41 @@ struct AutopilotRailView: View {
 
     private var bottomComposerBar: some View {
         HStack(spacing: 8) {
-            TextField("Ask Agent to browse, search, or summarize…", text: $instructionInput)
+            TextField("Ask…", text: $instructionInput)
                 .textFieldStyle(.plain)
-                .font(Theme.font(size: 12.5))
+                .font(.system(size: 12.5))
                 .foregroundStyle(Theme.ink)
+                .focused($isComposerFocused)
                 .disabled(runtime.status.isRunning)
                 .onSubmit {
                     submitInstruction()
                 }
 
             if runtime.status.isRunning {
-                Button(action: {
-                    runtime.abort()
-                }) {
+                Button(action: { runtime.abort() }) {
                     ZStack {
                         Circle()
                             .fill(Self.alertCoral)
-                            .frame(width: 24, height: 24)
+                            .frame(width: 22, height: 22)
 
                         Image(systemName: "stop.fill")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(Theme.frame)
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(Self.cardFill)
                     }
                 }
                 .buttonStyle(.plain)
                 .help("Stop")
             } else {
                 let canSend = !instructionInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                Button(action: {
-                    submitInstruction()
-                }) {
+                Button(action: { submitInstruction() }) {
                     ZStack {
                         Circle()
-                            .fill(canSend ? Theme.accent : Theme.surfaceActive)
-                            .frame(width: 24, height: 24)
+                            .fill(canSend ? Color.accentColor : Color.white.opacity(0.12))
+                            .frame(width: 22, height: 22)
 
                         Image(systemName: "arrow.up")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(canSend ? Theme.frame : Theme.muted)
+                            .foregroundStyle(canSend ? Color.white : Theme.muted)
                     }
                 }
                 .buttonStyle(.plain)
@@ -572,18 +446,18 @@ struct AutopilotRailView: View {
                 .help("Send")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Theme.page)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(0.06))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Theme.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.5)
         )
         .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
     }
 
     // MARK: - Mission Dispatch
@@ -600,7 +474,7 @@ struct AutopilotRailView: View {
         }
 
         if vault.activeProvider.requiresAPIKey && !vault.hasKey(for: vault.activeProvider) {
-            runtime.messages.append(AgentChatMessage(sender: .error, text: vault.isLocked ? "API vault locked: Please unlock your vault in Settings (⌘,) to run Agent tasks." : "API key required: Please configure your \(vault.activeProvider.displayName) API key in Settings (⌘,) to run Agent tasks."))
+            runtime.messages.append(AgentChatMessage(sender: .error, text: vault.isLocked ? "Unlock API vault in Settings → Agent." : "Add \(vault.activeProvider.displayName) API key in Settings → Agent."))
             return
         }
 
@@ -609,18 +483,57 @@ struct AutopilotRailView: View {
     }
 }
 
+// MARK: - Header Icon Button
+
+private struct AutopilotHeaderIconButton: View {
+    let icon: String
+    let help: String
+    let reduceMotion: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(isHovered ? Theme.ink : Theme.muted)
+                .frame(width: 24, height: 24)
+                .background(
+                    Circle()
+                        .fill(isHovered ? Color.white.opacity(0.10) : Color.clear)
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(IconPressStyle(reduceMotion: reduceMotion))
+        .onHover { isHovered = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+        .help(help)
+    }
+}
+
+private struct IconPressStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
 // MARK: - Collapsible Step Group
 
 struct CollapsibleStepGroupView: View {
     let actions: [AgentChatMessage]
     let isRunning: Bool
+    var reduceMotion: Bool = false
     @State private var isExpanded: Bool = false
     @State private var isHovered: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 2) {
             Button(action: {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                     isExpanded.toggle()
                 }
             }) {
@@ -629,74 +542,49 @@ struct CollapsibleStepGroupView: View {
                         ProgressView()
                             .controlSize(.mini)
                     } else {
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(Theme.accent)
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Theme.muted)
                     }
 
-                    let stepLabel = actions.count == 1 ? "1 step" : "\(actions.count) steps"
-                    Text(isRunning ? "Step \(actions.count)…" : stepLabel)
-                        .font(Theme.font(size: 11.5, weight: .medium))
-                        .foregroundStyle(Theme.muted)
-
-                    Spacer()
+                    let stepLabel = actions.count == 1 ? "1 action" : "\(actions.count) actions"
+                    Text(isRunning ? "Working…" : stepLabel)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isHovered ? Theme.ink.opacity(0.85) : Theme.muted)
 
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
+                        .font(.system(size: 8, weight: .semibold))
                         .foregroundStyle(Theme.faint)
+
+                    Spacer()
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 3)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .onHover { isHovered = $0 }
 
             if isExpanded {
-                Rectangle()
-                    .fill(Theme.border)
-                    .frame(height: 1)
-
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
                         HStack(alignment: .top, spacing: 6) {
                             Text("\(index + 1).")
-                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .font(.system(size: 10.5, design: .monospaced))
                                 .foregroundStyle(Theme.faint)
                                 .frame(width: 14, alignment: .trailing)
-                                .padding(.top, 1)
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(action.text)
-                                    .font(Theme.font(size: 11, weight: .medium))
-                                    .foregroundStyle(Theme.ink)
-                                    .fixedSize(horizontal: false, vertical: true)
-
-                                if let details = action.details, !details.isEmpty {
-                                    Text(details)
-                                        .font(Theme.font(size: 10))
-                                        .foregroundStyle(Theme.faint)
-                                        .lineSpacing(2)
-                                        .textSelection(.enabled)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
+                            Text(action.text)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .padding(.leading, 18)
+                .padding(.bottom, 4)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
-                .fill(isHovered ? Theme.surfaceHover : Theme.page)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
-                .strokeBorder(Theme.border, lineWidth: 1)
-        )
     }
 }
 
@@ -705,46 +593,44 @@ struct CollapsibleStepGroupView: View {
 struct AutopilotMinimizedButton: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject private var runtime = DinoAgentRuntime.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered: Bool = false
 
     var body: some View {
         Button(action: {
-            withAnimation(Theme.glide) {
+            withAnimation(reduceMotion ? nil : Theme.glide) {
                 store.isAutopilotMinimized = false
             }
         }) {
             ZStack(alignment: .topTrailing) {
                 Circle()
-                    .fill(isHovered ? Theme.surfaceHover : Theme.surface)
-                    .frame(width: 40, height: 40)
+                    .fill(isHovered ? Color(hex: 0x262629) : Color(hex: 0x1D1D1F))
+                    .frame(width: 34, height: 34)
                     .overlay(
                         Circle()
-                            .strokeBorder(isHovered ? Theme.borderHover : Theme.border, lineWidth: 1)
+                            .strokeBorder(Color.white.opacity(isHovered ? 0.18 : 0.11), lineWidth: 0.75)
                     )
-                    .shadow(color: Theme.shadowPeek, radius: 10, y: 4)
-                    .shadow(color: Theme.shadowSoft, radius: 2, y: 1)
+                    .shadow(color: Color.black.opacity(0.4), radius: 10, y: 4)
 
                 Image(systemName: "cpu")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(runtime.status.isRunning ? Theme.accent : Theme.ink)
-                    .frame(width: 40, height: 40)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(runtime.status.isRunning ? Color.accentColor : Theme.ink)
+                    .frame(width: 34, height: 34)
 
                 if runtime.status.isRunning {
                     Circle()
-                        .fill(Theme.accent)
-                        .frame(width: 8, height: 8)
+                        .fill(Color.accentColor)
+                        .frame(width: 7, height: 7)
                         .overlay(
                             Circle()
-                                .stroke(Theme.surface, lineWidth: 1.5)
+                                .stroke(Color(hex: 0x1D1D1F), lineWidth: 1.5)
                         )
-                        .offset(x: -1, y: 1)
                 }
             }
         }
-        .buttonStyle(.plain)
-        .scaleEffect(isHovered ? 1.04 : 1.0)
-        .animation(.easeOut(duration: 0.14), value: isHovered)
+        .buttonStyle(IconPressStyle(reduceMotion: reduceMotion))
         .onHover { isHovered = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .help(runtime.status.isRunning ? "Agent running (Step \(runtime.stepCount))" : "Agent (⌘⇧A)")
     }
 }
