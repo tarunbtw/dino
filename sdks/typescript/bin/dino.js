@@ -12,7 +12,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 
-const DINO_VERSION = '0.75';
+const DINO_VERSION = '0.76';
 const GITHUB_REPO = 'tarunbtw/dino';
 
 // Known release archive SHA-256 checksums to guard against unverified execution (CWE-494)
@@ -26,7 +26,8 @@ const RELEASE_CHECKSUMS = {
   '0.72': '9c388cc1a8297e4de81155f93708b90745596478b691d409626e36b6b16e839f',
   '0.73': 'd9533c302c1798924d8a7cb19c92b68527a83ff12af4742051d3a9317e08c26e',
   '0.74': 'b1125eb7f0a4b12ac35290aa01a4df12adf84e5f4d4924e5ce3c97d775e1a422',
-  '0.75': '1c6b9834d5e5da5b9daf1025ae9504992048ac38cc1219e806a8b65a2f18aeab'
+  '0.75': '1c6b9834d5e5da5b9daf1025ae9504992048ac38cc1219e806a8b65a2f18aeab',
+  '0.76': 'a8084495bd1a591008ce633b8c7642520be782460183029cac4acd9097085723'
 };
 
 function verifyChecksum(filePath, expectedSha256) {
