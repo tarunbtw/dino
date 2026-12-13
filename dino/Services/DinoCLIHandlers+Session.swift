@@ -85,15 +85,7 @@ extension DinoCLIClient {
 
             // Compound --wait support (e.g. dino tab new https://example.com --wait)
             let followUp = resolveFollowUpEndpoint(port: port, socketPath: socketPath)
-            let waitMode = args.stringOption(["--wait", "-w"]) ?? (args.boolFlag(["--wait", "-w"]) ? "auto" : nil)
-            if let waitArg = waitMode {
-                var waitBody: [String: Any] = ["mode": waitArg]
-                if !tabId.isEmpty { waitBody["tabId"] = tabId }
-                if let wData = try? JSONSerialization.data(withJSONObject: waitBody) {
-                    let waitResp = try request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: followUp.socketPath, port: followUp.port)
-                    _ = try validateActionResponse(waitResp, command: "wait")
-                }
-            }
+            try performCompoundWaitIfRequested(args: args, tabId: tabId, port: followUp.port, socketPath: followUp.socketPath)
 
             emitOutput("Created tab: \(tabId) (\(url.isEmpty ? "about:blank" : url))")
             return
@@ -412,33 +404,6 @@ extension DinoCLIClient {
         let qStr = queryParts.isEmpty ? "" : "?" + queryParts.joined(separator: "&")
 
         switch sub {
-        case "get", "list":
-            let resp = try request(method: "GET", path: "/cookies\(qStr)", socketPath: socketPath, port: port)
-            let json = try validateActionResponse(resp, command: "cookies get")
-            if args.boolFlag(["--json", "-j"]) {
-                if let data = try? JSONSerialization.data(withJSONObject: json, options: .prettyPrinted),
-                   let str = String(data: data, encoding: .utf8) {
-                    emitOutput(str)
-                } else {
-                    emitOutput(resp.bodyString)
-                }
-                return
-            }
-            guard let cookies = json["cookies"] as? [[String: Any]], !cookies.isEmpty else {
-                emitOutput("No cookies found")
-                return
-            }
-            for c in cookies {
-                let name = c["name"] as? String ?? ""
-                let val = c["value"] as? String ?? ""
-                let domain = c["domain"] as? String ?? ""
-                let path = c["path"] as? String ?? "/"
-                let secure = (c["isSecure"] as? Bool) == true ? " [secure]" : ""
-                let httpOnly = (c["isHTTPOnly"] as? Bool) == true ? " [httpOnly]" : ""
-                emitOutput("\(domain)\(path) : \(name)=\(val)\(secure)\(httpOnly)")
-            }
-            return
-
         case "set":
             let nonSubPositionals = args.positionals.dropFirst()
             guard nonSubPositionals.count >= 2 else {
@@ -467,7 +432,7 @@ extension DinoCLIClient {
 
         default:
             let resp = try request(method: "GET", path: "/cookies\(qStr)", socketPath: socketPath, port: port)
-            let json = try validateActionResponse(resp, command: "cookies")
+            let json = try validateActionResponse(resp, command: sub == "get" || sub == "list" ? "cookies get" : "cookies")
             if args.boolFlag(["--json", "-j"]) {
                 if let data = try? JSONSerialization.data(withJSONObject: json, options: .prettyPrinted),
                    let str = String(data: data, encoding: .utf8) {

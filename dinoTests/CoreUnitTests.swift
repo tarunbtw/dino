@@ -784,4 +784,36 @@ final class CoreUnitTests: XCTestCase {
         let workerEndpoint = DinoCLIManager.resolveTargetEndpoint(preferWorker: true)
         XCTAssertEqual(workerEndpoint.targetType, "worker")
     }
+
+    func testHTTPFramingPrunedCLIOptionsAndSplitSwap() {
+        // 1. Shared incremental framing scanner handles partial chunks, complete payloads, and protocol errors
+        XCTAssertEqual(HTTPRequestParser.scanFraming(in: Data("POST /action HTTP/1.1\r\nContent-Length: 4".utf8)), .incomplete)
+        XCTAssertEqual(HTTPRequestParser.scanFraming(in: Data("POST /action HTTP/1.1\r\nContent-Length: 4\r\n\r\nab".utf8)), .incomplete)
+        XCTAssertEqual(HTTPRequestParser.scanFraming(in: Data("POST /action HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd".utf8)), .complete)
+        XCTAssertEqual(HTTPRequestParser.scanFraming(in: Data("GET /status HTTP/1.1\r\n\r\n".utf8)), .complete)
+        XCTAssertEqual(HTTPRequestParser.scanFraming(in: Data("POST /action HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n".utf8)), .error(.chunkedUnsupported))
+        XCTAssertEqual(HTTPRequestParser.scanFraming(in: Data("POST /action HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n".utf8)), .error(.duplicateContentLength))
+
+        let hugeBuffer = Data(repeating: UInt8(ascii: "a"), count: HTTPRequestParser.maxBodyBytes + 65537)
+        XCTAssertEqual(HTTPRequestParser.scanFraming(in: hugeBuffer), .error(.payloadTooLarge))
+        XCTAssertEqual(try? HTTPRequestParser.parse(hugeBuffer).get().method, nil)
+
+        // Response expected byte calculation
+        let respHdr = Data("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhe".utf8)
+        XCTAssertEqual(HTTPRequestParser.expectedHTTPResponseBytes(in: respHdr), "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n".utf8.count + 5)
+        XCTAssertNil(HTTPRequestParser.expectedHTTPResponseBytes(in: Data("HTTP/1.1 200 OK\r\n\r\nno-len".utf8)))
+
+        // 2. Pruned dead CLI options are rejected as unknown
+        XCTAssertEqual(DinoCLIClient.validateOptions(for: "click", args: DinoCLIClient.parseArguments(["e1", "--middle"], command: "click")), "dino click: unknown option '--middle'")
+        XCTAssertEqual(DinoCLIClient.validateOptions(for: "shot", args: DinoCLIClient.parseArguments(["--output", "a.png"], command: "shot")), "dino shot: unknown option '--output'")
+        XCTAssertEqual(DinoCLIClient.validateOptions(for: "tab", args: DinoCLIClient.parseArguments(["--close"], command: "tab")), "dino tab: unknown option '--close'")
+
+        // 3. SplitPair.swap swaps pane tab IDs in place
+        let leftId = UUID()
+        let rightId = UUID()
+        var pair = SplitPair(leftTabId: leftId, rightTabId: rightId)
+        pair.swap()
+        XCTAssertEqual(pair.leftTabId, rightId)
+        XCTAssertEqual(pair.rightTabId, leftId)
+    }
 }

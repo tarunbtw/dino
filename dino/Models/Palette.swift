@@ -12,7 +12,6 @@ import AppKit
 enum Theme {
     // MARK: - Chromium Dark Mode Surfaces
     static let frame = Color(hex: 0x1F1F1F)
-    static let frameWash = Color(hex: 0x1F1F1F, opacity: 0.65)
     static let page = Color(hex: 0x28292A)
     static let surface = Color(hex: 0x2D2E31)
     static let surfaceHover = Color(hex: 0x35363A)
@@ -39,7 +38,6 @@ enum Theme {
     static let activeTab = Color(hex: 0x35363A)
     static let activeTabHairline = Color(hex: 0xFFFFFF, opacity: 0.08)
     static let commandDim = Color(hex: 0x000000, opacity: 0.52)
-    static let commandVeil = Color(hex: 0x202124, opacity: 0.78)
     static let shadowPeek = Color(hex: 0x000000, opacity: 0.48)
 
     static let pageInset: CGFloat = 8
@@ -57,7 +55,6 @@ enum Theme {
     static let panelRadius: CGFloat = 14
     static let trafficLightsWidth: CGFloat = 85
     static let rowSpacing: CGFloat = 3
-    static let rowPadding: CGFloat = 12
     static let sectionSpacing: CGFloat = 16
 
     static func font(size: CGFloat, weight: Font.Weight = .regular) -> Font {
@@ -70,10 +67,7 @@ enum Theme {
     static let hintFont = Font.system(size: 11)
     static let panelTitleFont = Font.system(size: 22, weight: .medium)
 
-    static let tileRimTop = Color(hex: 0xFFFFFF, opacity: 0.12)
-    static let tileRimBottom = Color(hex: 0xFFFFFF, opacity: 0.03)
     static let shadowSoft = Color(hex: 0x000000, opacity: 0.18)
-    static let shadowLift = Color(hex: 0x000000, opacity: 0.24)
 
     static let glide = Animation.spring(response: 0.24, dampingFraction: 0.88)
 
@@ -90,26 +84,6 @@ enum Theme {
 
     static func spaceColor(_ hex: String) -> Color {
         Color(hex: hex)
-    }
-
-    // MARK: - Ambient Tint Helper
-    enum FirstLight {
-        static func spaceHex(_ nameOrHex: String) -> UInt32 {
-            switch nameOrHex.lowercased() {
-            case "blue": return 0x8AB4F8
-            case "mint": return 0x81C995
-            case "lavender": return 0xC58AF9
-            case "coral": return 0xF28B82
-            case "amber": return 0xFDD663
-            case "cyan": return 0x78D9EC
-            case "rose": return 0xFF8BCB
-            case "slate": return 0x9AA0A6
-            default:
-                let clean = nameOrHex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-                if let val = UInt32(clean, radix: 16) { return val }
-                return 0x8AB4F8
-            }
-        }
     }
 }
 

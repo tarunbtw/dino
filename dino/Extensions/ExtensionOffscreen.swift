@@ -2,7 +2,6 @@ import WebKit
 
 /// A DOM owned by an extension, never a browser tab. Creation, discovery and
 /// teardown use the same record, including while its first page is loading.
-@available(macOS 15.4, *)
 @MainActor
 final class ExtensionOffscreen: NSObject, WKNavigationDelegate, WKUIDelegate, WKWebExtensionTab {
     private static var documents: [String: ExtensionOffscreen] = [:]

@@ -8,7 +8,6 @@
 import SwiftUI
 import WebKit
 import Combine
-import UniformTypeIdentifiers
 
 /// Lightweight console message entry captured from the page.
 struct ConsoleEntry: Identifiable, Sendable {
@@ -294,7 +293,6 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     @Published var lastFailedNavigationSeq: Int = 0
     @Published var lastNavigationStartTime: Date? = nil
     @Published var lastNavigationFinishTime: Date? = nil
-    @Published var lastActionTime: Date? = nil
     var openerTabId: UUID? = nil
     
     // MARK: - Automation Driver
@@ -418,30 +416,12 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         }
         let ucc = effectiveConfig.userContentController
 
-        let webView = BrowserWebView(frame: NSRect(x: 0, y: 0, width: 1180, height: 730), configuration: effectiveConfig)
-        webView.appearance = SettingsStore.shared.currentAppearance
-        webView.customUserAgent = WebKitPool.customUserAgent
-        webView.allowsBackForwardNavigationGestures = false
-        webView.allowsMagnification = false
-        webView.setMagnification(1.0, centeredAt: .zero)
-        webView.pageZoom = 1.0
-        if #available(macOS 13.3, *) {
-            webView.isInspectable = true
-        }
+        let webView = Self.makeConfiguredWebView(configuration: effectiveConfig)
         self.webView = webView
         
         super.init()
         
-        webView.tab = self
-        self.webView.navigationDelegate = self
-        self.webView.uiDelegate = self
-        attachContentHandlers(to: ucc)
-
-        setupObservers()
-
-        if DinoHeadlessManager.isHeadless {
-            DinoHeadlessManager.shared.attachTabWebView(webView)
-        }
+        bindWebView(webView, userContentController: ucc)
         
         if let initialURL = initialURL {
             if lazy {
@@ -452,6 +432,29 @@ final class Tab: NSObject, Identifiable, ObservableObject {
             }
         } else {
             self.hasLoaded = true
+        }
+    }
+
+    static func makeConfiguredWebView(configuration: WKWebViewConfiguration) -> BrowserWebView {
+        let webView = BrowserWebView(frame: NSRect(x: 0, y: 0, width: 1180, height: 730), configuration: configuration)
+        webView.appearance = SettingsStore.shared.currentAppearance
+        webView.customUserAgent = WebKitPool.customUserAgent
+        webView.allowsBackForwardNavigationGestures = false
+        webView.allowsMagnification = false
+        webView.setMagnification(1.0, centeredAt: .zero)
+        webView.pageZoom = 1.0
+        webView.isInspectable = true
+        return webView
+    }
+
+    func bindWebView(_ webView: BrowserWebView, userContentController: WKUserContentController) {
+        webView.tab = self
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        attachContentHandlers(to: userContentController)
+        setupObservers()
+        if DinoHeadlessManager.isHeadless {
+            DinoHeadlessManager.shared.attachTabWebView(webView)
         }
     }
 

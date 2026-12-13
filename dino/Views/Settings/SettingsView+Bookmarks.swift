@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import UniformTypeIdentifiers
 
 extension SettingsView {
     var bookmarksSection: some View {

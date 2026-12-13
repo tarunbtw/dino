@@ -28,15 +28,6 @@ enum AgentRuntimeStatus: Equatable {
     }
 }
 
-struct AgentStepLog: Identifiable, Hashable {
-    let id = UUID()
-    let timestamp = Date()
-    let stepNumber: Int
-    let thought: String
-    let actionDescription: String
-    let isSuccess: Bool
-}
-
 struct AgentChatMessage: Identifiable, Hashable {
     enum Sender {
         case user
@@ -57,7 +48,6 @@ struct AgentChatSession: Identifiable, Hashable {
     var title: String
     let createdAt: Date
     var messages: [AgentChatMessage]
-    var stepLogs: [AgentStepLog]
 }
 
 @MainActor
@@ -65,8 +55,6 @@ final class DinoAgentRuntime: ObservableObject {
     static let shared = DinoAgentRuntime()
 
     @Published var status: AgentRuntimeStatus = .idle
-    @Published var currentThought: String = ""
-    @Published var stepLogs: [AgentStepLog] = []
     @Published var messages: [AgentChatMessage] = []
     @Published var sessions: [AgentChatSession] = []
     @Published var activeSessionId: UUID? = nil
@@ -99,7 +87,7 @@ final class DinoAgentRuntime: ObservableObject {
             }
         } else {
             let initialTitle = String(cleanGoal.prefix(28))
-            let session = AgentChatSession(id: UUID(), title: initialTitle, createdAt: Date(), messages: [], stepLogs: [])
+            let session = AgentChatSession(id: UUID(), title: initialTitle, createdAt: Date(), messages: [])
             sessions.insert(session, at: 0)
             activeSessionId = session.id
         }
@@ -107,7 +95,6 @@ final class DinoAgentRuntime: ObservableObject {
         self.activeGoal = cleanGoal
         self.currentTab = tab
         self.stepCount = 0
-        self.stepLogs = []
         self.history = []
         self.lastActionSignature = ""
         self.repeatActionCount = 0
@@ -116,7 +103,6 @@ final class DinoAgentRuntime: ObservableObject {
         self.messages.append(userMsg)
         self.syncCurrentSession()
 
-        self.currentThought = "Analyzing page context and user goal..."
         self.status = .running(goal: cleanGoal, step: 0)
 
         tab.isAgentDriving = true
@@ -130,14 +116,9 @@ final class DinoAgentRuntime: ObservableObject {
         syncCurrentSession()
         abort()
         messages.removeAll()
-        stepLogs.removeAll()
         history.removeAll()
         activeGoal = ""
         activeSessionId = nil
-    }
-
-    func clearSession() {
-        newSession()
     }
 
     func selectSession(_ session: AgentChatSession) {
@@ -146,7 +127,6 @@ final class DinoAgentRuntime: ObservableObject {
         abort()
         activeSessionId = session.id
         messages = session.messages
-        stepLogs = session.stepLogs
         activeGoal = session.messages.first(where: { $0.sender == .user })?.text ?? ""
         history.removeAll()
     }
@@ -162,7 +142,6 @@ final class DinoAgentRuntime: ObservableObject {
         abort()
         sessions.removeAll()
         messages.removeAll()
-        stepLogs.removeAll()
         history.removeAll()
         activeGoal = ""
         activeSessionId = nil
@@ -171,7 +150,6 @@ final class DinoAgentRuntime: ObservableObject {
     func syncCurrentSession() {
         guard let id = activeSessionId, let idx = sessions.firstIndex(where: { $0.id == id }) else { return }
         sessions[idx].messages = messages
-        sessions[idx].stepLogs = stepLogs
     }
 
     func pause() {
@@ -179,7 +157,6 @@ final class DinoAgentRuntime: ObservableObject {
         activeTask?.cancel()
         activeTask = nil
         status = .paused(reason: "Paused by user")
-        currentThought = "Execution paused."
         currentTab?.isAgentDriving = false
     }
 
@@ -202,7 +179,6 @@ final class DinoAgentRuntime: ObservableObject {
             }
         }
         status = .idle
-        currentThought = ""
     }
 
     func resolveHITL(with response: String? = nil) {
@@ -235,7 +211,6 @@ final class DinoAgentRuntime: ObservableObject {
             let botStatus = await drivingTab.checkHitlStatus()
             if botStatus.detected && !botStatus.resolved {
                 status = .waitingHITL(reason: "Security challenge detected (\(botStatus.type ?? "Verification")). Please clear it in the page.", question: nil)
-                currentThought = "Waiting for human to complete security check..."
                 drivingTab.isAgentDriving = false
                 self.currentTab?.isAgentDriving = false
                 return
@@ -284,7 +259,6 @@ final class DinoAgentRuntime: ObservableObject {
             let pageTitle = drivingTab.title
 
             // 4. Request reasoning & next tool call from LLM Client
-            currentThought = "Evaluating actions for step \(stepCount)..."
             let stepResponse: AgentStepResponse
             do {
                 stepResponse = try await DinoLLMClient.shared.nextStep(
@@ -312,8 +286,6 @@ final class DinoAgentRuntime: ObservableObject {
                 self.currentTab?.isAgentDriving = false
                 return
             }
-
-            self.currentThought = stepResponse.thought
 
             // 5. Execute Tool Call
             guard let toolCall = stepResponse.toolCall else {
@@ -392,7 +364,6 @@ final class DinoAgentRuntime: ObservableObject {
             switch toolName {
             case "complete":
                 let summary = ((args["summary"] as? String) ?? stepResponse.thought).trimmingCharacters(in: .whitespacesAndNewlines)
-                stepLogs.append(AgentStepLog(stepNumber: stepCount, thought: stepResponse.thought, actionDescription: summary, isSuccess: true))
                 if !summary.isEmpty {
                     messages.append(AgentChatMessage(sender: .agent, text: summary))
                 }
@@ -585,8 +556,6 @@ final class DinoAgentRuntime: ObservableObject {
     }
 
     private func appendLog(step: Int, thought: String, action: String, isSuccess: Bool) {
-        let entry = AgentStepLog(stepNumber: step, thought: thought, actionDescription: action, isSuccess: isSuccess)
-        stepLogs.append(entry)
         if !action.isEmpty && !action.hasPrefix("Refining") {
             messages.append(AgentChatMessage(sender: isSuccess ? .action : .error, text: action, details: nil))
         }

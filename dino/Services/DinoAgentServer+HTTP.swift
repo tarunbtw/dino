@@ -244,8 +244,76 @@ nonisolated enum HTTPRequestParser {
         }
     }
 
+    enum FramingState: Equatable {
+        case incomplete
+        case complete
+        case error(ParseError)
+    }
+
+    private static let headerSeparator = Data("\r\n\r\n".utf8)
+
+    private static func validateContentHeaders(in headerLines: [String]) -> Result<Int, ParseError> {
+        var expectedContentLength = 0
+        var seenContentLength = false
+        for line in headerLines {
+            let lower = line.lowercased()
+            if lower.hasPrefix("transfer-encoding:") && lower.contains("chunked") {
+                return .failure(.chunkedUnsupported)
+            }
+            if lower.hasPrefix("content-length:") {
+                if seenContentLength {
+                    return .failure(.duplicateContentLength)
+                }
+                seenContentLength = true
+                let valStr = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
+                guard let parsed = Int(valStr), parsed >= 0 else {
+                    return .failure(.invalidContentLength)
+                }
+                if parsed > maxBodyBytes {
+                    return .failure(.payloadTooLarge)
+                }
+                expectedContentLength = parsed
+            }
+        }
+        return .success(expectedContentLength)
+    }
+
+    static func scanFraming(in data: Data) -> FramingState {
+        if data.count > maxBodyBytes + 65536 {
+            return .error(.payloadTooLarge)
+        }
+        guard let headerEndRange = data.range(of: headerSeparator) else {
+            return .incomplete
+        }
+        let headerData = data.subdata(in: 0..<headerEndRange.lowerBound)
+        let bodyCount = data.count - headerEndRange.upperBound
+        guard let headerStr = String(data: headerData, encoding: .utf8) else {
+            return .complete
+        }
+        switch validateContentHeaders(in: headerStr.components(separatedBy: "\r\n")) {
+        case .failure(let err):
+            return .error(err)
+        case .success(let expectedContentLength):
+            return bodyCount >= expectedContentLength ? .complete : .incomplete
+        }
+    }
+
+    static func expectedHTTPResponseBytes(in data: Data) -> Int? {
+        guard let headerEndRange = data.range(of: headerSeparator) else { return nil }
+        let headerData = data.subdata(in: 0..<headerEndRange.lowerBound)
+        guard let headerStr = String(data: headerData, encoding: .utf8) else { return nil }
+        guard case .success(let cl) = validateContentHeaders(in: headerStr.components(separatedBy: "\r\n")),
+              headerStr.lowercased().contains("content-length:") else {
+            return nil
+        }
+        return headerEndRange.upperBound + cl
+    }
+
     static func parse(_ data: Data) -> Result<ParsedRequest, ParseError> {
-        guard let headerEndRange = data.range(of: Data("\r\n\r\n".utf8)) else {
+        if data.count > maxBodyBytes + 65536 {
+            return .failure(.payloadTooLarge)
+        }
+        guard let headerEndRange = data.range(of: headerSeparator) else {
             return .failure(.malformedRequest)
         }
 
@@ -271,44 +339,36 @@ nonisolated enum HTTPRequestParser {
         let path = fullPath.components(separatedBy: "?").first ?? fullPath
         let queryString = fullPath.contains("?") ? String(fullPath.split(separator: "?", maxSplits: 1).last ?? "") : ""
 
+        let headerLines = Array(lines.dropFirst())
+        let expectedContentLength: Int
+        switch validateContentHeaders(in: headerLines) {
+        case .failure(let err):
+            return .failure(err)
+        case .success(let cl):
+            expectedContentLength = cl
+        }
+
         var headers: [String: String] = [:]
-        var seenContentLength = false
-        for line in lines.dropFirst() {
+        for line in headerLines {
             if line.isEmpty { break }
             if let colonIdx = line.firstIndex(of: ":") {
                 let key = line[..<colonIdx].trimmingCharacters(in: .whitespaces).lowercased()
                 let val = line[line.index(after: colonIdx)...].trimmingCharacters(in: .whitespaces)
-                if key == "content-length" {
-                    if seenContentLength {
-                        return .failure(.duplicateContentLength)
-                    }
-                    seenContentLength = true
-                }
                 headers[key] = val
             }
         }
 
-        if let te = headers["transfer-encoding"]?.lowercased(), te.contains("chunked") {
-            return .failure(.chunkedUnsupported)
-        }
-
         var bodyData = rawBodyData
-        if let clRaw = headers["content-length"] {
-            guard let cl = Int(clRaw), cl >= 0 else {
-                return .failure(.invalidContentLength)
-            }
-            if cl > maxBodyBytes {
-                return .failure(.payloadTooLarge)
-            }
-            if cl == 0 {
+        if headers["content-length"] != nil {
+            if expectedContentLength == 0 {
                 bodyData = nil
             } else {
                 let actualCount = rawBodyData?.count ?? 0
-                if actualCount < cl {
+                if actualCount < expectedContentLength {
                     return .failure(.incompleteBody)
                 }
-                if let rawBody = rawBodyData, rawBody.count > cl {
-                    bodyData = rawBody.prefix(cl)
+                if let rawBody = rawBodyData, rawBody.count > expectedContentLength {
+                    bodyData = rawBody.prefix(expectedContentLength)
                 }
             }
         }
@@ -379,52 +439,13 @@ extension DinoAgentServer {
             var current = accumulatedData
             current.append(data)
 
-            if current.count > HTTPRequestParser.maxBodyBytes + 65536 {
-                self.sendResponse(connection: wrapped, status: "413 Payload Too Large", body: HTTPRequestParser.ParseError.payloadTooLarge.errorJSON)
-                return
-            }
-
-            if let headerEndRange = current.range(of: Data("\r\n\r\n".utf8)) {
-                let headerData = current.subdata(in: 0..<headerEndRange.lowerBound)
-                let bodyCount = current.count - headerEndRange.upperBound
-
-                var expectedContentLength = 0
-                var seenContentLength = false
-                if let headerStr = String(data: headerData, encoding: .utf8) {
-                    for line in headerStr.components(separatedBy: "\r\n") {
-                        let lower = line.lowercased()
-                        if lower.hasPrefix("transfer-encoding:") && lower.contains("chunked") {
-                            self.sendResponse(connection: wrapped, status: "501 Not Implemented", body: HTTPRequestParser.ParseError.chunkedUnsupported.errorJSON)
-                            return
-                        }
-                        if lower.hasPrefix("content-length:") {
-                            if seenContentLength {
-                                self.sendResponse(connection: wrapped, status: "400 Bad Request", body: HTTPRequestParser.ParseError.duplicateContentLength.errorJSON)
-                                return
-                            }
-                            seenContentLength = true
-                            let valStr = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                            guard let parsed = Int(valStr), parsed >= 0 else {
-                                self.sendResponse(connection: wrapped, status: "400 Bad Request", body: HTTPRequestParser.ParseError.invalidContentLength.errorJSON)
-                                return
-                            }
-                            if parsed > HTTPRequestParser.maxBodyBytes {
-                                self.sendResponse(connection: wrapped, status: "413 Payload Too Large", body: HTTPRequestParser.ParseError.payloadTooLarge.errorJSON)
-                                return
-                            }
-                            expectedContentLength = parsed
-                        }
-                    }
-                }
-
-                if bodyCount < expectedContentLength {
-                    self.receiveRequest(nwConnection: nwConnection, wrapped: wrapped, accumulatedData: current)
-                    return
-                }
-
-                self.processRequest(data: current, connection: wrapped)
-            } else {
+            switch HTTPRequestParser.scanFraming(in: current) {
+            case .error(let err):
+                self.sendResponse(connection: wrapped, status: err.httpStatus, body: err.errorJSON)
+            case .incomplete:
                 self.receiveRequest(nwConnection: nwConnection, wrapped: wrapped, accumulatedData: current)
+            case .complete:
+                self.processRequest(data: current, connection: wrapped)
             }
         }
     }

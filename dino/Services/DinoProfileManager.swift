@@ -31,11 +31,7 @@ enum DinoProfileManager {
         case .ephemeral:
             return WKWebsiteDataStore.nonPersistent()
         case .agent:
-            if #available(macOS 14.0, *) {
-                return WKWebsiteDataStore(forIdentifier: agentProfileUUID)
-            } else {
-                return WKWebsiteDataStore.default()
-            }
+            return WKWebsiteDataStore(forIdentifier: agentProfileUUID)
         }
     }
 }

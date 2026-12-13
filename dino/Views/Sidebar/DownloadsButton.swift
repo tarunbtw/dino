@@ -10,7 +10,6 @@ import AppKit
 
 /// Frosted Downloads button with circular progress ring and popover file inspector.
 struct DownloadsButton: View {
-    @ObservedObject var store: BrowserStore
     @ObservedObject var downloadManager = DownloadManager.shared
 
     @State private var isShowingPopover = false
@@ -74,7 +73,7 @@ struct DownloadsButton: View {
                 .onHover { isHovering = $0 }
                 .help("Downloads")
                 .popover(isPresented: $isShowingPopover, arrowEdge: .top) {
-                    DownloadsPopoverPanel(store: store, downloadManager: downloadManager)
+                    DownloadsPopoverPanel(downloadManager: downloadManager)
                 }
                 .transition(.opacity)
             }
@@ -84,7 +83,6 @@ struct DownloadsButton: View {
 
 /// Glass popover panel displaying recently downloaded files with open, reveal, and clear controls.
 private struct DownloadsPopoverPanel: View {
-    @ObservedObject var store: BrowserStore
     @ObservedObject var downloadManager: DownloadManager
 
     var body: some View {

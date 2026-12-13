@@ -93,15 +93,7 @@ extension DinoCLIClient {
         let json = try validateActionResponse(resp, command: "click")
 
         // Compound --wait support (e.g. dino click e5 --wait auto or dino click e5 --wait)
-        let waitMode = args.stringOption(["--wait", "-w"]) ?? (args.boolFlag(["--wait", "-w"]) ? "auto" : nil)
-        if let waitArg = waitMode {
-            var waitBody: [String: Any] = ["mode": waitArg]
-            if let tid = resolvedTid { waitBody["tabId"] = tid }
-            if let wData = try? JSONSerialization.data(withJSONObject: waitBody) {
-                let waitResp = try request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: socketPath, port: port)
-                _ = try validateActionResponse(waitResp, command: "wait")
-            }
-        }
+        try performCompoundWaitIfRequested(args: args, tabId: resolvedTid, port: port, socketPath: socketPath)
 
         var desc = isRight ? "Right-clicked" : (isDouble ? "Double-clicked" : "Clicked")
         if let obs = json["obscured"] as? Bool, obs {

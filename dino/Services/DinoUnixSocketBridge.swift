@@ -379,26 +379,11 @@ nonisolated final class DinoUnixSocketBridge: @unchecked Sendable {
                 let n = Darwin.read(clientFd, &buffer, buffer.count)
                 if n > 0 {
                     requestData.append(buffer, count: n)
-                    if requestData.count > HTTPRequestParser.maxBodyBytes + 65536 {
+                    switch HTTPRequestParser.scanFraming(in: requestData) {
+                    case .complete, .error:
                         break readLoop
-                    }
-                    if let headerEndRange = requestData.range(of: Data("\r\n\r\n".utf8)) {
-                        let headerData = requestData.subdata(in: 0..<headerEndRange.lowerBound)
-                        let bodyCount = requestData.count - headerEndRange.upperBound
-                        var expectedContentLength = 0
-                        if let headerStr = String(data: headerData, encoding: .utf8) {
-                            for line in headerStr.components(separatedBy: "\r\n") {
-                                let lower = line.lowercased()
-                                if lower.hasPrefix("content-length:") {
-                                    let valStr = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                                    expectedContentLength = max(0, Int(valStr) ?? 0)
-                                    break
-                                }
-                            }
-                        }
-                        if bodyCount >= expectedContentLength {
-                            break readLoop
-                        }
+                    case .incomplete:
+                        break
                     }
                 } else if n == 0 {
                     break readLoop

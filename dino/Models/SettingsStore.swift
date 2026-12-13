@@ -10,10 +10,6 @@ import Combine
 import AppKit
 import UniformTypeIdentifiers
 
-extension Notification.Name {
-    static let dinoThemeDidChange = Notification.Name("dinoThemeDidChange")
-}
-
 /// Central store for app preferences, appearance customizations, and bookmarks.
 @MainActor
 final class SettingsStore: ObservableObject {
@@ -176,14 +172,7 @@ final class SettingsStore: ObservableObject {
         customBackdropPath = ""
     }
 
-    // MARK: - Appearance Preferences
-    @AppStorage("dino.theme", store: SettingsStore.backingDefaults) var theme: String = "dark" {
-        didSet {
-            applyTheme()
-            objectWillChange.send()
-        }
-    }
-
+    // MARK: - Search & Navigation Preferences
     @AppStorage("dino.searchEngine", store: SettingsStore.backingDefaults) var searchEngine: String = "duckduckgo" {
         didSet { objectWillChange.send() }
     }
@@ -204,14 +193,6 @@ final class SettingsStore: ObservableObject {
         withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
             isSidebarCollapsed.toggle()
         }
-    }
-
-    @AppStorage("dino.profileColorHex", store: SettingsStore.backingDefaults) var profileColorHex: String = "#007AFF" {
-        didSet { objectWillChange.send() }
-    }
-
-    @AppStorage("dino.profileName", store: SettingsStore.backingDefaults) var profileName: String = "Personal" {
-        didSet { objectWillChange.send() }
     }
 
     // MARK: - Navigation State
@@ -235,25 +216,11 @@ final class SettingsStore: ObservableObject {
     init() {
         loadBookmarks()
         reloadBackdropImage()
-        applyTheme()
+        NSApp?.appearance = currentAppearance
     }
 
     var currentAppearance: NSAppearance? {
         NSAppearance(named: .darkAqua)
-    }
-
-    func applyTheme() {
-        let appAppearance = NSAppearance(named: .darkAqua)
-        NSApp.appearance = appAppearance
-        for window in NSApp.windows {
-            window.appearance = appAppearance
-        }
-        NotificationCenter.default.post(name: .dinoThemeDidChange, object: appAppearance)
-    }
-
-    // MARK: - Color & Theme Resolvers
-    var colorScheme: ColorScheme? {
-        .dark
     }
 
     var accentColor: Color {
@@ -330,14 +297,6 @@ final class SettingsStore: ObservableObject {
             try? Data(contentsOf: fileURL)
         }.value
         guard let data else { return 0 }
-        return importBookmarksData(data)
-    }
-
-    /// Imports bookmarks from an HTML export (Chrome/Firefox/Safari) or Chrome JSON file.
-    /// Returns the number of newly added bookmarks.
-    @discardableResult
-    func importBookmarks(from fileURL: URL) -> Int {
-        guard let data = try? Data(contentsOf: fileURL) else { return 0 }
         return importBookmarksData(data)
     }
 

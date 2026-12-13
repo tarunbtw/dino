@@ -37,7 +37,7 @@ struct VerticalSidebarView: View {
 
             // Basecamp Pinned Tiles (if any)
             if !store.basecampTabs.isEmpty {
-                BasecampGrid(store: store, sidebarWidth: sidebarWidth)
+                BasecampGrid(store: store)
 
                 Rectangle()
                     .fill(Theme.activeTabHairline)
@@ -243,7 +243,7 @@ struct VerticalSidebarView: View {
         HStack(spacing: 6) {
             SpaceRow(store: store)
 
-            DownloadsButton(store: store)
+            DownloadsButton()
 
             OverflowButton(store: store)
         }

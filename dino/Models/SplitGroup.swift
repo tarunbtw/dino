@@ -42,9 +42,7 @@ public struct SplitPair: Identifiable, Codable, Equatable, Sendable {
     }
 
     public mutating func swap() {
-        let temp = leftTabId
-        leftTabId = rightTabId
-        rightTabId = temp
+        Swift.swap(&leftTabId, &rightTabId)
     }
 }
 

@@ -101,34 +101,34 @@ enum DinoCLIClient {
         let open = spec(["--allow-local-files", "--local", "-l", "--wait", "-w", "--tab", "--snap", "-s", "--all", "-v", "--viewport"],
                         values: ["--wait", "-w"])
         let nav = spec(["--wait", "-w", "--tab"], values: ["--wait", "-w"])
-        let click = spec(["--native", "--right", "-r", "--middle", "--double", "-d", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y", "--context-menu"],
+        let click = spec(["--native", "--right", "-r", "--double", "-d", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y", "--context-menu"],
                          values: ["--wait", "-w", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
         let dblclick = spec(["--native", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"],
                             values: ["--wait", "-w", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
         let typeSpec = spec(["--press", "-p", "--press-enter", "--enter", "--return", "--submit", "--clear", "--native", "--wait", "-w", "--tab"],
                             values: ["--press", "-p", "--wait", "-w"])
-        let press = spec(["--native", "--modifiers", "--wait", "-w", "--tab"],
-                         values: ["--modifiers", "--wait", "-w"])
-        let drag = spec(["--native", "--to-target", "--to-selector", "--to-x", "--to-y", "--wait", "-w", "--tab", "--coords", "-c", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"],
-                        values: ["--to-target", "--to-selector", "--to-x", "--to-y", "--wait", "-w", "--coords", "-c", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
+        let press = spec(["--native", "--wait", "-w", "--tab"],
+                         values: ["--wait", "-w"])
+        let drag = spec(["--native", "--wait", "-w", "--tab", "--coords", "-c", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"],
+                        values: ["--wait", "-w", "--coords", "-c", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
         let hover = spec(["--tab", "--native", "--wait", "-w", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"],
                          values: ["--wait", "-w", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
-        let select = spec(["--text", "--value", "--wait", "-w", "--tab"],
-                          values: ["--text", "--value", "--wait", "-w"])
-        let scroll = spec(["--up", "--down", "--left", "--right", "--top", "--bottom", "--pixels", "--tab", "--native", "-n", "--target", "-t", "--selector", "-s", "--to"],
-                          values: ["--pixels", "--target", "-t", "--selector", "-s", "--to"])
+        let select = spec(["--text", "--wait", "-w", "--tab"],
+                          values: ["--text", "--wait", "-w"])
+        let scroll = spec(["--tab", "--native", "-n", "--target", "-t", "--selector", "-s", "--to"],
+                          values: ["--target", "-t", "--selector", "-s", "--to"])
         let waitSpec = spec(["--mode", "-m", "--duration", "--timeout", "--selector", "-s", "--target", "-t", "--url", "--text", "--state", "--tab"],
                             values: ["--mode", "-m", "--duration", "--timeout", "--selector", "-s", "--target", "-t", "--url", "--text", "--state"])
         let findSpec = spec(["--role", "-r", "--text", "--selector", "-s", "--viewport", "-v", "--viewportOnly", "--ref-only", "--tab"],
                             values: ["--role", "-r", "--text", "--selector", "-s"])
         let dialog = spec(["--policy", "--response", "--tab"], values: ["--policy", "--response"])
         let ext = spec(["--tab"])
-        let tabs = spec(["--close", "--new", "--switch", "--wait", "-w", "--incognito"])
+        let tabs = spec(["--wait", "-w"])
         let evalSpec = spec(["--world", "--tab"], values: ["--world"])
-        let shot = spec(["--clip", "-c", "--element", "-e", "--labeled", "-l", "--output", "-o", "--tab", "--crop", "--som-crop", "--scale", "--full-page", "--fullpage"],
-                        values: ["--clip", "-c", "--element", "-e", "--output", "-o", "--scale"])
-        let pdf = spec(["--clip", "-c", "--output", "-o", "--tab", "--json", "-j"],
-                       values: ["--clip", "-c", "--output", "-o"])
+        let shot = spec(["--clip", "-c", "--element", "-e", "--labeled", "-l", "--tab", "--crop", "--som-crop", "--scale", "--full-page", "--fullpage"],
+                        values: ["--clip", "-c", "--element", "-e", "--scale"])
+        let pdf = spec(["--clip", "-c", "--tab", "--json", "-j"],
+                       values: ["--clip", "-c"])
         let session = spec(["--tab", "--json", "-j"])
         let extract = spec(["--mode", "-m", "--tab", "--json", "-j"], values: ["--mode", "-m"])
         let upload = spec(["--tab"])
@@ -139,7 +139,7 @@ enum DinoCLIClient {
         let downloads = spec(["--wait", "-w", "--timeout", "-t", "--delete", "-d", "--clear", "--json", "-j", "--filename", "-f"], values: ["--timeout", "-t", "--delete", "-d", "--filename", "-f"])
         let token = spec(["--header", "-H", "--json", "-j"])
         let playbook = spec(["--tab", "--wait", "-w", "--name", "--var", "-V", "--param"], values: ["--name", "--wait", "-w", "--var", "-V", "--param"])
-        let route = spec(["--tab", "--status", "--body", "--header", "--exact", "--method"], values: ["--status", "--body", "--header", "--method"])
+        let route = spec(["--tab", "--status", "--body", "--header"], values: ["--status", "--body", "--header"])
         let hitl = spec(["--tab"])
 
         return [

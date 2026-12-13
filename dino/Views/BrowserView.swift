@@ -93,10 +93,10 @@ struct BrowserView: View {
                 } else if let split = store.activeSplitPair,
                    let leftTab = store.tabs.first(where: { $0.id == split.leftTabId }),
                    let rightTab = store.tabs.first(where: { $0.id == split.rightTabId }) {
-                    SplitStageView(store: store, split: split, leftTab: leftTab, rightTab: rightTab, settings: settings, pageRadius: pageRadius, isCommandPaletteVisible: isCommandPaletteVisible)
+                    SplitStageView(store: store, split: split, leftTab: leftTab, rightTab: rightTab, settings: settings, pageRadius: pageRadius)
                         .id(split.id)
                 } else if let activeTab = store.activeTab {
-                    TabStageView(store: store, tab: activeTab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
+                    TabStageView(store: store, tab: activeTab, settings: settings)
                         .id(activeTab.id)
                 } else {
                     DinoStageScene()
@@ -280,7 +280,7 @@ struct BrowserView: View {
 
             // Lookout Link Preview Overlay (Shift-click on links or eye action)
             if let peekTab = store.peekTab {
-                LookoutLayer(store: store, settings: settings, tab: peekTab)
+                LookoutLayer(store: store, tab: peekTab)
                     .transition(.opacity)
                     .zIndex(400)
             }
@@ -428,8 +428,6 @@ private struct TabStageView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var tab: Tab
     @ObservedObject var settings: SettingsStore
-    var pageRadius: CGFloat = 10
-    var isCommandPaletteVisible: Bool = false
 
     var body: some View {
         ZStack {
@@ -594,7 +592,6 @@ private struct SplitStageView: View {
     @ObservedObject var rightTab: Tab
     @ObservedObject var settings: SettingsStore
     var pageRadius: CGFloat = 10
-    var isCommandPaletteVisible: Bool = false
 
     private let dividerWidth: CGFloat = 8
 
@@ -629,7 +626,7 @@ private struct SplitStageView: View {
         let isFocused = store.activeTabId == tab.id
         let paneShape = RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
         ZStack {
-            TabStageView(store: store, tab: tab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
+            TabStageView(store: store, tab: tab, settings: settings)
                 .frame(width: width)
 
             if isFocused {

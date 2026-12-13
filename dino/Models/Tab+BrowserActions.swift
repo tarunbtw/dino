@@ -121,28 +121,11 @@ extension Tab {
         let clonedConfig = (targetConfig.copy() as? WKWebViewConfiguration) ?? targetConfig
         let newUCC = clonedConfig.userContentController
 
-        let newWebView = BrowserWebView(frame: NSRect(x: 0, y: 0, width: 1180, height: 730), configuration: clonedConfig)
-        newWebView.appearance = SettingsStore.shared.currentAppearance
-        newWebView.customUserAgent = WebKitPool.customUserAgent
-        newWebView.allowsBackForwardNavigationGestures = false
-        newWebView.allowsMagnification = false
-        newWebView.setMagnification(1.0, centeredAt: .zero)
-        newWebView.pageZoom = 1.0
-        if #available(macOS 13.3, *) {
-            newWebView.isInspectable = true
-        }
-        newWebView.tab = self
-        newWebView.navigationDelegate = self
-        newWebView.uiDelegate = self
-        attachContentHandlers(to: newUCC)
+        let newWebView = Tab.makeConfiguredWebView(configuration: clonedConfig)
         self.activeExtensionHost = host
         objectWillChange.send()
         self.webView = newWebView
-        setupObservers()
-
-        if DinoHeadlessManager.isHeadless {
-            DinoHeadlessManager.shared.attachTabWebView(webView)
-        }
+        bindWebView(newWebView, userContentController: newUCC)
     }
 
     func goBack() {

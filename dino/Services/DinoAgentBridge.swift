@@ -167,7 +167,7 @@ struct DinoAction: Codable {
         case submit, blur, change, clear, force, native, isNative, hardware, x, y, toX, toY
         case scrollDeltaY, deltaY, scrollDeltaX, deltaX, optionValue, optionText, modifiers
         case paths, path, files, file
-        case dialogPolicy, policy, dialogAction, dialogResponse, promptResponse
+        case dialogPolicy, policy, dialogResponse, promptResponse
     }
 
     init(from decoder: Decoder) throws {
@@ -360,8 +360,7 @@ enum DinoDOMScript {
     /// performs occlusion hit-testing, formats a dense LLM-friendly semantic summary (~300 tokens),
     /// and executes reliable native-like actions (React 16+ prototype setters, hover, clear, key chords).
     public static var core: String {
-        let loaded = ScriptLoader.load(named: "dino-dom-core")
-        return loaded.isEmpty ? ScriptLoader.load(named: "dino-dom-core") : loaded
+        ScriptLoader.load(named: "dino-dom-core")
     }
 }
 

@@ -80,7 +80,7 @@ struct AutopilotRailView: View {
                         if let activeId = runtime.activeSessionId {
                             runtime.deleteSession(id: activeId)
                         } else {
-                            runtime.clearSession()
+                            runtime.newSession()
                         }
                     }) {
                         Label("Delete Chat", systemImage: "trash")

@@ -16,26 +16,6 @@ nonisolated extension DinoMCPServer {
         return Int(DinoAgentServer.defaultPort)
     }
 
-    static func loadToken() -> String? {
-        if let envToken = ProcessInfo.processInfo.environment["DINO_TOKEN"], !envToken.isEmpty {
-            return envToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        let home = DinoVersion.homeDirectoryURL
-        let tokenFile = home.appendingPathComponent(".dino/agent-token")
-        if let token = try? String(contentsOf: tokenFile, encoding: .utf8) {
-            let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { return trimmed }
-        }
-        return nil
-    }
-
-    static func encodeQuery(_ value: String) -> String {
-        var allowed = CharacterSet.urlQueryAllowed
-        allowed.remove(charactersIn: "&=+?#")
-        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
-    }
-
-
     static func requestKey(for id: Any?) -> String? {
         guard let id = id else { return nil }
         if let s = id as? String { return "s:\(s)" }

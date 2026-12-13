@@ -58,15 +58,7 @@ extension DinoCLIClient {
         let followUp = resolveFollowUpEndpoint(port: port, socketPath: socketPath)
 
         // Compound --wait support for open (e.g. dino open https://example.com --wait auto)
-        let waitMode = args.stringOption(["--wait", "-w"]) ?? (args.boolFlag(["--wait", "-w"]) ? "auto" : nil)
-        if let waitArg = waitMode {
-            var waitBody: [String: Any] = ["mode": waitArg]
-            if let tid = resolvedTid { waitBody["tabId"] = tid }
-            if let wData = try? JSONSerialization.data(withJSONObject: waitBody) {
-                let waitResp = try request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: followUp.socketPath, port: followUp.port)
-                _ = try validateActionResponse(waitResp, command: "wait")
-            }
-        }
+        try performCompoundWaitIfRequested(args: args, tabId: resolvedTid, port: followUp.port, socketPath: followUp.socketPath)
 
         let shouldSnap = args.boolFlag(["--snap", "-s"])
         if shouldSnap {
@@ -115,15 +107,7 @@ extension DinoCLIClient {
         }
 
         // Compound --wait support (e.g. dino back --wait auto or dino reload -w)
-        let waitMode = args.stringOption(["--wait", "-w"]) ?? (args.boolFlag(["--wait", "-w"]) ? "auto" : nil)
-        if let waitArg = waitMode {
-            var waitBody: [String: Any] = ["mode": waitArg]
-            if let tid = bodyObj["tabId"] as? String { waitBody["tabId"] = tid }
-            if let wData = try? JSONSerialization.data(withJSONObject: waitBody) {
-                let waitResp = try request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: socketPath, port: port)
-                _ = try validateActionResponse(waitResp, command: "wait")
-            }
-        }
+        try performCompoundWaitIfRequested(args: args, tabId: bodyObj["tabId"] as? String, port: port, socketPath: socketPath)
 
         switch action {
         case "back": emitOutput("Navigated back")
@@ -134,6 +118,18 @@ extension DinoCLIClient {
         return
     }
 
+
+    static func performCompoundWaitIfRequested(args: ParsedArgs, tabId: String?, port: UInt16?, socketPath: String?) throws {
+        guard let waitArg = args.stringOption(["--wait", "-w"]) ?? (args.boolFlag(["--wait", "-w"]) ? "auto" : nil) else {
+            return
+        }
+        var waitBody: [String: Any] = ["mode": waitArg]
+        if let tid = tabId, !tid.isEmpty { waitBody["tabId"] = tid }
+        if let wData = try? JSONSerialization.data(withJSONObject: waitBody) {
+            let waitResp = try request(method: "POST", path: "/wait", body: wData, timeoutSeconds: 15, socketPath: socketPath, port: port)
+            _ = try validateActionResponse(waitResp, command: "wait")
+        }
+    }
 
     static func handleWait(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var timeoutMs = 5000

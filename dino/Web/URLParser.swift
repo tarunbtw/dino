@@ -69,7 +69,7 @@ enum URLParser {
 
     /// Percent-encodes a user query string for inclusion in a search engine URL query parameter,
     /// escaping characters like '+', '&', '=', '?', and '#' to prevent query parameter corruption.
-    static func encodeQueryComponent(_ query: String) -> String {
+    nonisolated static func encodeQueryComponent(_ query: String) -> String {
         var allowed = CharacterSet.urlQueryAllowed
         allowed.remove(charactersIn: "+&=?#/")
         return query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query

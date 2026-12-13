@@ -6,7 +6,6 @@ import UserNotifications
 import CryptoKit
 
 // Chrome API shims and native message bridge for WebExtensions running inside WKWebExtensionController.
-@available(macOS 15.4, *)
 @MainActor
 enum ExtensionShims {
     /// Native message application identifier handled by Dino.

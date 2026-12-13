@@ -161,20 +161,8 @@ extension DinoCLIClient {
             let n = Darwin.read(fd, &buf, buf.count)
             if n > 0 {
                 respData.append(buf, count: n)
-                if expectedTotalBytes == nil, let headerEndRange = respData.range(of: Data("\r\n\r\n".utf8)) {
-                    let headerData = respData.subdata(in: 0..<headerEndRange.lowerBound)
-                    if let headerStr = String(data: headerData, encoding: .utf8) {
-                        for line in headerStr.components(separatedBy: "\r\n") {
-                            let lower = line.lowercased()
-                            if lower.hasPrefix("content-length:") {
-                                let valStr = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                                if let len = Int(valStr) {
-                                    expectedTotalBytes = headerEndRange.upperBound + len
-                                }
-                                break
-                            }
-                        }
-                    }
+                if expectedTotalBytes == nil {
+                    expectedTotalBytes = HTTPRequestParser.expectedHTTPResponseBytes(in: respData)
                 }
                 if let exp = expectedTotalBytes, respData.count >= exp {
                     break

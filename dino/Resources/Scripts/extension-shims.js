@@ -160,13 +160,6 @@
     }
   };
 
-  const resolve = (value) => (...args) => {
-    const callback = args.length && typeof args[args.length - 1] === "function" ? args.pop() : null;
-    const v = typeof value === "function" ? value(...args) : value;
-    if (!callback) return Promise.resolve(v);
-    setTimeout(() => callback(v));
-  };
-
   // WASM streaming compilation fallback when WebKit serves extension assets without application/wasm MIME type.
   if (root.WebAssembly && typeof WebAssembly.instantiateStreaming === "function") {
     const isExtAsset = (r) => r && typeof r.url === "string" && /^(chrome|webkit)-extension:/.test(r.url);
