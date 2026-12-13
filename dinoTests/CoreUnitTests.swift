@@ -868,5 +868,11 @@ final class CoreUnitTests: XCTestCase {
         let dlDeleteArgs = DinoCLIClient.parseArguments(["--delete", "report.pdf"], command: "downloads")
         XCTAssertEqual(dlDeleteArgs.stringOption(["--delete", "-d"]), "report.pdf")
         XCTAssertNil(DinoCLIClient.validateOptions(for: "downloads", args: dlDeleteArgs))
+
+        // 4. Eval top-level boolean formatting distinguishes CFBoolean from integers
+        XCTAssertEqual(DinoCLIClient.formatEvalResult(kCFBooleanTrue as NSNumber), "true")
+        XCTAssertEqual(DinoCLIClient.formatEvalResult(kCFBooleanFalse as NSNumber), "false")
+        XCTAssertEqual(DinoCLIClient.formatEvalResult(NSNumber(value: 1)), "1")
+        XCTAssertEqual(DinoCLIClient.formatEvalResult(NSNumber(value: 0)), "0")
     }
 }

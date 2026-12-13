@@ -64,23 +64,29 @@ extension DinoCLIClient {
         }
 
         if let resultVal = json["result"] {
-            if let s = resultVal as? String {
-                emitOutput(s)
-            } else if let num = resultVal as? NSNumber {
-                emitOutput(num.stringValue)
-            } else if JSONSerialization.isValidJSONObject(resultVal),
-                      let d = try? JSONSerialization.data(withJSONObject: resultVal, options: [.prettyPrinted]),
-                      let pretty = String(data: d, encoding: .utf8) {
-                emitOutput(pretty)
-            } else if resultVal is NSNull {
-                emitOutput("null")
-            } else {
-                emitOutput("\(resultVal)")
-            }
+            emitOutput(Self.formatEvalResult(resultVal))
         }
         return
     }
 
+    /// Formats a decoded JSON `/evaluate` result value without conflating NSNumber booleans with 1/0.
+    static func formatEvalResult(_ resultVal: Any) -> String {
+        if let s = resultVal as? String {
+            return s
+        } else if let num = resultVal as? NSNumber {
+            if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                return num.boolValue ? "true" : "false"
+            }
+            return num.stringValue
+        } else if JSONSerialization.isValidJSONObject(resultVal),
+                  let d = try? JSONSerialization.data(withJSONObject: resultVal, options: [.prettyPrinted]),
+                  let pretty = String(data: d, encoding: .utf8) {
+            return pretty
+        } else if resultVal is NSNull {
+            return "null"
+        }
+        return "\(resultVal)"
+    }
 
     static func handleConsole(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var queryParts: [String] = []

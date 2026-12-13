@@ -25,10 +25,10 @@ All commands run via `dino <command> [options]`. Global driver flags: `--tab <id
 
 | Command | Syntax | Description | Token Footprint |
 | :--- | :--- | :--- | :--- |
-| **Lifecycle** | `dino start \| stop \| status` | Start headless worker (`--profile agent\|ephemeral\|user`, `--no-reap`), stop (`--workers\|--gui\|--all`), or inspect ports/sockets | Minimal |
+| **Lifecycle** | `dino start \| stop \| status` | Start headless worker (`--profile agent\|ephemeral\|user`, `--proxy <url>`, `--no-reap`), stop (`--workers\|--gui\|--all`), or inspect ports/sockets | Minimal |
 | **Navigate** | `dino goto <url> [-s] [-w [mode]]` | Navigates active tab (`open`/`nav` aliases; `-s` snapshots immediately; `--allow-local-files` for `file://`) | Minimal |
 | **History** | `dino back \| forward \| reload [-w]` | Browser history traversal or reload (`--wait` optional) | Minimal |
-| **Perception** | `dino snap [-v] [--all] [--coords]` | Semantic AST with `[eN]` refs (`-v` viewport only, `--limit 50` default, `--all` full page, `--offset N`, `--json`) | ~400–900 tokens |
+| **Perception** | `dino snap [-v] [--all] [--coords]` | Semantic AST with `[eN]` refs (`-v` viewport only, `--limit 50` default, `--all` full page, `--offset N`, `--track`, `-u/--unrestricted`, `--json`) | ~400–900 tokens |
 | **Subtree Scan**| `dino snap -t <ref\|sel> [-r <role>]` | Scopes scan strictly to target subtree (e.g. `#main`, `e5`) or filters by role/`--text`/`--depth` | ~100–300 tokens |
 | **Differential** | `dino diff [-v] [--json]` | Returns only added/removed/changed DOM elements since last turn | **26–45 tokens** |
 | **Find** | `dino find -r <role> --text <q> [--ref-only]`| Fast element lookup (`--selector`, `-v`; `--ref-only` prints bare ID) | ~15 tokens |
@@ -51,7 +51,7 @@ All commands run via `dino <command> [options]`. Global driver flags: `--tab <id
 | **Storage** | `dino storage [get\|set\|clear] [k v] [--raw]`| Inspect (`--raw` unmasked), set (`--session` for sessionStorage), or clear storage | Minimal |
 | **Console** | `dino console [log\|warn\|error] [--clear]` | Inspect or clear page console entries (`--json`) | Minimal |
 | **Network** | `dino network [status] [--body [idx\|url]]` | Inspect in-flight & completed HTTP requests (`--body <filter>` narrows to matches, `--clear`, `--json`) | Minimal |
-| **Downloads** | `dino downloads [list\|last\|dir\|wait\|delete <f>]` | Track, wait (`wait [--filename f] [--timeout ms]`), or delete files | Minimal |
+| **Downloads** | `dino downloads [list\|last\|dir\|wait\|delete <f>]` | Track, wait (`wait [--filename f] [--timeout ms]`), or delete (`delete <f>` / `--delete <f>`) files | Minimal |
 | **Tabs** | `dino tabs` | Lists open tabs (`* [idx] uuid url - "title"`) and popup `openerTabId` in JSON | Minimal |
 | **Tab Actions**| `dino tab <new [url]\|focus\|switch <id\|idx>\|close [id\|idx]>` | Open (`-w`), focus/switch, or close tabs | Minimal |
 | **Windows** | `dino windows` / `dino window <new\|focus\|close>` | List windows, or open/focus/close multi-windows (GUI mode) | Minimal |

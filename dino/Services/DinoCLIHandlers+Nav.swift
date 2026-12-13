@@ -205,8 +205,11 @@ extension DinoCLIClient {
         var bodyObj: [String: Any] = [:]
 
         if let act = action, ["accept", "dismiss", "wait"].contains(act) {
-            bodyObj["policy"] = act
-            if act != "wait" { bodyObj["action"] = act }
+            if act == "wait" {
+                bodyObj["policy"] = "wait"
+            } else {
+                bodyObj["action"] = act
+            }
         }
         if let pol = args.stringOption(["--policy"]) {
             bodyObj["policy"] = pol

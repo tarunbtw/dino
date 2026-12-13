@@ -228,19 +228,32 @@ extension DinoAgentServer {
                 });
                 var elements = (snap && snap.elements) ? snap.elements : [];
 
+                var IMPLICIT_ROLES = {
+                    a: 'link', button: 'button', textarea: 'textbox', select: 'combobox',
+                    img: 'img', h1: 'heading', h2: 'heading', h3: 'heading',
+                    h4: 'heading', h5: 'heading', h6: 'heading', li: 'listitem',
+                    p: 'paragraph', td: 'cell', th: 'columnheader', tr: 'row',
+                    table: 'table', summary: 'button'
+                };
+                function inferRole(item) {
+                    if (item.role) return String(item.role).toLowerCase();
+                    var tagName = (item.tag || '').toLowerCase();
+                    if (tagName === 'input') {
+                        var itp = (item.type || 'text').toLowerCase();
+                        if (itp === 'button' || itp === 'submit' || itp === 'reset' || itp === 'image') return 'button';
+                        if (itp === 'checkbox' || itp === 'radio' || itp === 'search') return itp === 'search' ? 'searchbox' : itp;
+                        return 'textbox';
+                    }
+                    return IMPLICIT_ROLES[tagName] || 'generic';
+                }
+
                 var bestCandidate = null;
                 var bestScore = -999999;
 
                 for (var i = 0; i < elements.length; i++) {
                     var el = elements[i];
                     if (vpOnly && !el.inViewport) continue;
-                    if (role) {
-                        var elRole = (el.role || '').toLowerCase();
-                        var targetRole = role.toLowerCase();
-                        if (elRole !== targetRole) {
-                            if (!(targetRole === 'textbox' && elRole === 'searchbox')) continue;
-                        }
-                    }
+                    var inferredRole = inferRole(el);
                     if (text) {
                         var combined = ((el.text || '') + ' ' + (el.value || '')).toLowerCase();
                         if (combined.indexOf(text.toLowerCase()) === -1) continue;
@@ -255,8 +268,8 @@ extension DinoAgentServer {
                     // Heuristic relevance scoring:
                     var score = 0;
                     var t = (el.tag || '').toLowerCase();
-                    var r = (el.role || '').toLowerCase();
-                    var isActionable = (t === 'a' || t === 'button' || t === 'input' || t === 'textarea' || t === 'select' || r === 'button' || r === 'link' || r === 'checkbox' || r === 'radio' || r === 'tab' || r === 'menuitem');
+                    var r = inferredRole;
+                    var isActionable = (t === 'a' || t === 'button' || t === 'input' || t === 'textarea' || t === 'select' || r === 'button' || r === 'link' || r === 'checkbox' || r === 'radio' || r === 'tab' || r === 'menuitem' || r === 'textbox' || r === 'searchbox');
                     if (isActionable) score += 100;
                     if (t === 'td' || t === 'th' || t === 'tr' || t === 'table') score -= 50;
 
@@ -282,7 +295,7 @@ extension DinoAgentServer {
                     return {
                         success: true,
                         ref: bestCandidate.id,
-                        role: bestCandidate.role,
+                        role: inferRole(bestCandidate),
                         tag: bestCandidate.tag,
                         text: bestCandidate.text || bestCandidate.value || '',
                         inViewport: bestCandidate.inViewport,
@@ -415,13 +428,12 @@ extension DinoAgentServer {
                     activeTab.dialogPromptResponse = response
                 }
 
-                // 4. If a dialog is waiting and an action or non-wait policy was specified, resolve it!
+                // 4. If a dialog is waiting and an action or non-wait policy was specified, resolve it without overwriting 'wait' policy.
                 let effectiveAction = actionToResolve ?? (activeTab.dialogPolicy == "wait" ? nil : activeTab.dialogPolicy)
                 if let resolveAct = effectiveAction, activeTab.pendingDialog != nil {
                     activeTab.resolvePendingDialog(action: resolveAct, responseText: activeTab.dialogPromptResponse)
-                    if rawPolicy == nil && activeTab.dialogPolicy == "wait" {
-                        activeTab.dialogPolicy = "dismiss"
-                    }
+                } else if rawPolicy == nil, let actionAsPolicy = actionToResolve, activeTab.pendingDialog == nil {
+                    activeTab.dialogPolicy = actionAsPolicy
                 }
             }
 

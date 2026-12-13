@@ -117,15 +117,24 @@
                    aria.indexOf('drop') !== -1 || aria.indexOf('upload') !== -1;
         }
 
-        // Checks if an element is a meaningful leaf text container (div/span/article without block children)
+        // Checks if an element is a meaningful leaf text container (div/span/article without block or redundant wrapper children)
         function isMeaningfulTextLeaf(node) {
             if (!node || !node.tagName) return false;
             var tag = node.tagName.toLowerCase();
             if (tag !== 'div' && tag !== 'span' && tag !== 'article' && tag !== 'section') return false;
             if (node.querySelector && node.querySelector('a, button, input, textarea, select, details, canvas, iframe')) return false;
             if (node.querySelector && node.querySelector('div, p, ul, ol, table, form, h1, h2, h3, h4, h5, h6')) return false;
+            if (tag === 'div' && node.children && node.children.length === 1 && node.children[0].tagName === 'SPAN') return false;
             var txt = (node.innerText || node.textContent || '').trim();
-            return txt.length > 0 && txt.length <= 400;
+            if (txt.length === 0 || txt.length > 400) return false;
+            if (tag === 'span' && node.parentElement) {
+                var pTag = node.parentElement.tagName ? node.parentElement.tagName.toLowerCase() : '';
+                if ((pTag === 'td' || pTag === 'th' || pTag === 'p' || pTag === 'li' || pTag === 'div') &&
+                    ((node.parentElement.innerText || node.parentElement.textContent || '').trim() === txt)) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         // Luhn algorithm check for payment cards

@@ -615,4 +615,12 @@ test('extract expands container card children, snap strips untrusted_web_page ta
   const nestedRes = await dino.performAction({ type: 'click', elementId: 'f2.1:e1' });
   assert.equal(nestedRes.success, true);
   assert.equal(nestedRes.elementId, 'e1');
+
+  const nestedHover = await dino.performAction({ type: 'hover', elementId: 'f2.1:e1' });
+  assert.equal(nestedHover.success, true);
+  assert.equal(nestedHover.elementId, 'e1');
+
+  // Role filtering resolves native controls even when sparse JSON omits implicit role
+  const btnSnap = dino.getSemanticTree({ role: 'button', limit: 50 });
+  assert.ok(btnSnap.elements.some((el) => el.tag === 'button'));
 });

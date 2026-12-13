@@ -333,10 +333,21 @@
                         var rText = rItem.text ? ' "' + rItem.text.substring(0, 40) + '"' : '';
                         lines.push('[-] [' + rItem.id + '] <' + rItem.tag + rText + '>');
                     }
+                    function diffSnippet(fromStr, toStr) {
+                        var a = String(fromStr || ''), b = String(toStr || '');
+                        if (a.length <= 50 && b.length <= 50) return '"' + a + '" -> "' + b + '"';
+                        var diffIdx = 0;
+                        while (diffIdx < a.length && diffIdx < b.length && a.charCodeAt(diffIdx) === b.charCodeAt(diffIdx)) diffIdx++;
+                        var start = Math.max(0, diffIdx - 18);
+                        var pre = start > 0 ? '...' : '';
+                        var subA = a.substring(start, start + 48);
+                        var subB = b.substring(start, start + 48);
+                        return '"' + pre + subA + (a.length > start + 48 ? '...' : '') + '" -> "' + pre + subB + (b.length > start + 48 ? '...' : '') + '"';
+                    }
                     for (var c = 0; c < changed.length; c++) {
                         var cItem = changed[c];
                         var details = [];
-                        if (cItem.changes.text) details.push('text: "' + cItem.changes.text.from.substring(0, 30) + '" -> "' + cItem.changes.text.to.substring(0, 30) + '"');
+                        if (cItem.changes.text) details.push('text: ' + diffSnippet(cItem.changes.text.from, cItem.changes.text.to));
                         if (cItem.changes.value) details.push('value: "' + cItem.changes.value.from.substring(0, 20) + '" -> "' + cItem.changes.value.to.substring(0, 20) + '"');
                         if (cItem.changes.disabled !== null) details.push(cItem.changes.disabled ? 'disabled' : 'enabled');
                         if (cItem.changes.checked !== null) details.push(cItem.changes.checked ? 'checked' : 'unchecked');
@@ -783,18 +794,33 @@
                     if (!targetTable) targetTable = pickBestDataTable();
                     if (targetTable) {
                         var headers = [];
+                        var hasExplicitHeaders = Boolean(targetTable.tHead || targetTable.querySelector('tr:first-child th'));
+                        var firstRow = targetTable.querySelector('tr:first-child');
                         var ths = targetTable.tHead
                             ? targetTable.tHead.querySelectorAll('th, td')
-                            : targetTable.querySelectorAll('tr:first-child th, tr:first-child td');
-                        for (var h = 0; h < ths.length; h++) {
-                            var hText = stripBreakoutTokens(scrubSensitiveText((ths[h].innerText || ths[h].textContent || '').trim()));
-                            headers.push(hText || ('col_' + (h + 1)));
+                            : (firstRow ? firstRow.querySelectorAll('th, td') : []);
+                        var treatFirstRowAsHeaders = hasExplicitHeaders;
+                        if (!treatFirstRowAsHeaders && firstRow && !firstRow.querySelector('a, button, input, select, textarea')) {
+                            treatFirstRowAsHeaders = true;
+                            for (var hChk = 0; hChk < ths.length; hChk++) {
+                                var chkTxt = (ths[hChk].innerText || ths[hChk].textContent || '').trim();
+                                if (chkTxt.length > 35 || /^\d+\.?$/.test(chkTxt)) {
+                                    treatFirstRowAsHeaders = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if (treatFirstRowAsHeaders) {
+                            for (var h = 0; h < ths.length; h++) {
+                                var hText = stripBreakoutTokens(scrubSensitiveText((ths[h].innerText || ths[h].textContent || '').trim()));
+                                headers.push(hText || ('col_' + (h + 1)));
+                            }
                         }
                         var rows = [];
                         var trs = targetTable.querySelectorAll('tbody tr, tr');
                         for (var r = 0; r < trs.length; r++) {
                             var tr = trs[r];
-                            if (tr.querySelector('th') && r === 0) continue;
+                            if (treatFirstRowAsHeaders && r === 0 && (tr.querySelector('th') || !targetTable.tHead)) continue;
                             var cells = tr.querySelectorAll('td');
                             if (cells.length === 0) continue;
                             var rowObj = {};

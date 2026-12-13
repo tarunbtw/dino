@@ -362,7 +362,29 @@ enum DinoCLIClient {
                 try handleRoute(args: args, port: activePort, socketPath: activeSocket)
             case "hitl":
                 try handleHitl(args: args, port: activePort, socketPath: activeSocket)
-            default:
+            case "headless":
+            emitOutput("""
+            Usage: dino headless [options]
+
+            Run Dino in the foreground without Dock UI while streaming worker logs.
+
+            Options:
+              --profile <type>         Profile partition: agent (default), ephemeral, user
+              --proxy <url>            HTTP or SOCKS5 proxy URL
+              --idle-timeout <s>       Auto-reap idle countdown in seconds (default: 60)
+              --no-reap                Disable auto-reaping idle shutdown
+              --port <port>            Explicit loopback HTTP port
+              --socket <path>          Explicit Unix domain socket path
+            """)
+
+        case "version":
+            emitOutput("""
+            Usage: dino version
+
+            Print the installed Dino version and build number.
+            """)
+
+        default:
                 return nil
             }
             return 0
@@ -391,6 +413,7 @@ enum DinoCLIClient {
               --depth <n>              Limit traversal depth relative to target root
               --limit <n>              Maximum elements to return (default: 50)
               --offset <n>             Starting index offset for element pagination
+              --coords                 Include bounding coordinates and normalized [top,left,bottom,right] boxes
               --track                  Track element mutations across snapshots (tags [NEW] and returns +/- counts)
               -u, --unrestricted       Bypass 250-element limit in JSON mode
               -j, --json               Output raw JSON AST instead of markdown accessibility text
@@ -432,6 +455,7 @@ enum DinoCLIClient {
             Navigate browser history or reload the tab.
 
             Options:
+              -w, --wait [mode]        Wait after navigation (auto, networkidle, navigation, stability)
               --tab <id|idx>           Target specific tab by index or ID (default: active tab)
             """)
 
@@ -752,7 +776,7 @@ enum DinoCLIClient {
 
             Options:
               -d, --domain <domain>    Filter or target specific domain
-              -a, --all-domains        Include cookies across all domains
+              -a, --all, --all-domains Include cookies across all domains
               --path <path>            Cookie path (default: /)
               --secure                 Mark cookie as secure
               -j, --json               Output raw JSON
@@ -818,6 +842,7 @@ enum DinoCLIClient {
 
             Subcommands:
               (no args)                List all completed downloads
+              list                     List all completed downloads
               last                     Inspect most recent download
               dir, path                Print downloads directory path
               wait                     Wait for in-progress download to complete
@@ -944,6 +969,28 @@ enum DinoCLIClient {
               --claude                 Target Claude Desktop for install
               --cursor                 Target Cursor for install
               --windsurf               Target Windsurf for install
+            """)
+
+        case "headless":
+            emitOutput("""
+            Usage: dino headless [options]
+
+            Run Dino in the foreground without Dock UI while streaming worker logs.
+
+            Options:
+              --profile <type>         Profile partition: agent (default), ephemeral, user
+              --proxy <url>            HTTP or SOCKS5 proxy URL
+              --idle-timeout <s>       Auto-reap idle countdown in seconds (default: 60)
+              --no-reap                Disable auto-reaping idle shutdown
+              --port <port>            Explicit loopback HTTP port
+              --socket <path>          Explicit Unix domain socket path
+            """)
+
+        case "version":
+            emitOutput("""
+            Usage: dino version
+
+            Print the installed Dino version and build number.
             """)
 
         default:

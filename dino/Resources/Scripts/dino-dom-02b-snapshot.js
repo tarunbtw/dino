@@ -159,12 +159,28 @@
                     }
                     if (isTextNode) {
                         if (!includeText || (!text && !val)) continue;
-                        // Skip parent container if an interactive child already has identical text
-                        var childControl = el.querySelector('a, button, input, textarea, select');
-                        if (childControl) {
-                            var cTxt = (childControl.innerText || childControl.textContent || '').trim();
-                            var pTxt = (el.innerText || el.textContent || '').trim();
-                            if (cTxt && pTxt === cTxt) continue;
+                        if ((tag === 'td' || tag === 'th' || tag === 'div' || tag === 'article' || tag === 'section') &&
+                            el.querySelector && el.querySelector('table, tr, td')) {
+                            continue;
+                        }
+                        if (el.querySelector) {
+                            var childControl = el.querySelector('a, button, input, textarea, select, [role="button"], [role="link"]');
+                            if (childControl) {
+                                var cTxt = (childControl.innerText || childControl.textContent || '').trim();
+                                var pTxt = (el.innerText || el.textContent || '').trim();
+                                if (cTxt && pTxt === cTxt) continue;
+                                if (tag === 'td' || tag === 'th' || tag === 'div' || tag === 'span') {
+                                    var ownClone = el.cloneNode ? el.cloneNode(true) : null;
+                                    if (ownClone) {
+                                        if (ownClone.querySelectorAll) {
+                                            var nestedControls = ownClone.querySelectorAll('a, button, input, textarea, select, [role="button"], [role="link"], span');
+                                            for (var nci = 0; nci < nestedControls.length; nci++) nestedControls[nci].remove();
+                                        }
+                                        var ownText = (ownClone.innerText || ownClone.textContent || '').replace(/\s+/g, ' ').trim();
+                                        if (ownText.length <= 15) continue;
+                                    }
+                                }
+                            }
                         }
                     }
                     var src = isImg ? (el.currentSrc || el.src || el.getAttribute('src') || null) : null;

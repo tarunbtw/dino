@@ -793,6 +793,21 @@ enum WebKitPool {
                                 targetEl.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
                             }
                             reportToTop(window.__dino_frame_id);
+                        } else if (act === 'hover') {
+                            var rH = targetEl.getBoundingClientRect ? targetEl.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+                            var cxH = Math.round(rH.left + (rH.width ? rH.width / 2 : 0));
+                            var cyH = Math.round(rH.top + (rH.height ? rH.height / 2 : 0));
+                            var pH = { bubbles: true, cancelable: true, view: window, clientX: cxH, clientY: cyH, screenX: cxH, screenY: cyH, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+                            var eH = { bubbles: false, cancelable: false, view: window, clientX: cxH, clientY: cyH, screenX: cxH, screenY: cyH, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+                            try {
+                                targetEl.dispatchEvent(new PointerEvent('pointerover', pH));
+                                targetEl.dispatchEvent(new PointerEvent('pointerenter', eH));
+                                targetEl.dispatchEvent(new PointerEvent('pointermove', pH));
+                            } catch(err) {}
+                            targetEl.dispatchEvent(new MouseEvent('mouseover', pH));
+                            targetEl.dispatchEvent(new MouseEvent('mouseenter', eH));
+                            targetEl.dispatchEvent(new MouseEvent('mousemove', pH));
+                            reportToTop(window.__dino_frame_id);
                         } else if (act === 'clear') {
                             try { targetEl.focus(); } catch(err) {}
                             targetEl.value = '';

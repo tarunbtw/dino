@@ -91,7 +91,8 @@ extension DinoAgentServer {
             let warmCount = store.tabs.filter { $0.tier == .warm }.count
             let coldCount = store.tabs.filter { $0.tier == .cold }.count
             let tabsList: [[String: Any]] = store.tabs.map { tab -> [String: Any] in
-                let title = (tab.webViewIfLoaded?.title?.isEmpty == false ? tab.webViewIfLoaded?.title : tab.title) ?? ""
+                let rawTitle = (tab.webViewIfLoaded?.title?.isEmpty == false ? tab.webViewIfLoaded?.title : tab.title) ?? ""
+                let title = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: rawTitle))
                 let urlStr = (tab.webViewIfLoaded?.url?.absoluteString ?? tab.url?.absoluteString) ?? ""
                 let isActive = tab.id == store.activeTabId
                 return [
@@ -222,8 +223,7 @@ extension DinoAgentServer {
                 sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PAYLOAD", message: "Missing or invalid 'tier' (expected 'hot', 'warm', or 'cold')", origin: origin)
                 return true
             }
-            applyTier(newTier, to: tab)
-            sendJSON(connection: connection, object: ["success": true, "tabId": tab.id.uuidString, "tier": tab.tier.rawValue], origin: origin)
+            applyTier(newTier, to: tab, store: store, connection: connection, origin: origin)
             return true
 
         case ("POST", "/tabs/split"):
@@ -348,7 +348,8 @@ extension DinoAgentServer {
                         return true
                     }
                     if method == "GET" {
-                        let title = (tab.webViewIfLoaded?.title?.isEmpty == false ? tab.webViewIfLoaded?.title : tab.title) ?? ""
+                        let rawTitle = (tab.webViewIfLoaded?.title?.isEmpty == false ? tab.webViewIfLoaded?.title : tab.title) ?? ""
+                let title = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: rawTitle))
                         let urlStr = (tab.webViewIfLoaded?.url?.absoluteString ?? tab.url?.absoluteString) ?? ""
                         let isActive = tab.id == store.activeTabId
                         sendJSON(connection: connection, object: [
@@ -421,12 +422,7 @@ extension DinoAgentServer {
                         sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PAYLOAD", message: "Missing or invalid 'tier' (expected 'hot', 'warm', or 'cold')", origin: origin)
                         return true
                     }
-                    applyTier(newTier, to: tab)
-                    sendJSON(connection: connection, object: [
-                        "success": true,
-                        "tabId": tab.id.uuidString,
-                        "tier": tab.tier.rawValue
-                    ], origin: origin)
+                    applyTier(newTier, to: tab, store: store, connection: connection, origin: origin)
                     return true
                 }
             }
@@ -434,7 +430,17 @@ extension DinoAgentServer {
         }
     }
 
-    private func applyTier(_ newTier: TabTier, to tab: Tab) {
+    private func applyTier(_ newTier: TabTier, to tab: Tab, store: BrowserStore, connection: DinoConnection, origin: String?) {
+        if newTier == .cold && tab.id == store.activeTabId {
+            sendError(
+                connection: connection,
+                status: "409 Conflict",
+                code: "ACTIVE_TAB_CANNOT_FREEZE",
+                message: "Cannot freeze the currently active tab to 'cold'. Switch to another tab first.",
+                origin: origin
+            )
+            return
+        }
         switch newTier {
         case .cold:
             tab.dehydrateToCold(force: true)
@@ -443,5 +449,10 @@ extension DinoAgentServer {
         case .warm:
             tab.tier = .warm
         }
+        sendJSON(connection: connection, object: [
+            "success": true,
+            "tabId": tab.id.uuidString,
+            "tier": tab.tier.rawValue
+        ], origin: origin)
     }
 }

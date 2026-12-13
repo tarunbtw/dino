@@ -162,15 +162,16 @@ extension DinoCLIClient {
             return
         }
 
-        for (idx, tab) in tabs.enumerated() {
+        let lines = tabs.enumerated().map { idx, tab -> String in
             let isActive = (tab["active"] as? Bool) ?? (tab["isActive"] as? Bool) ?? false
             let marker = isActive ? "*" : " "
             let id = tab["id"] as? String ?? ""
-            let url = tab["url"] as? String ?? ""
-            let title = tab["title"] as? String ?? ""
+            let url = DinoDOMSanitizer.stripBreakoutTokens(tab["url"] as? String ?? "")
+            let title = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: tab["title"] as? String ?? ""))
             let titleSuffix = title.isEmpty ? "" : " - \"\(title)\""
-            emitOutput("\(marker) [\(idx + 1)] \(id)  \(url)\(titleSuffix)")
+            return "\(marker) [\(idx + 1)] \(id)  \(url)\(titleSuffix)"
         }
+        emitOutput(DinoDOMSanitizer.wrapUntrusted(lines.joined(separator: "\n"), source: "tabs"))
         return
     }
 
