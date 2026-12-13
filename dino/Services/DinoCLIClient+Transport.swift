@@ -60,13 +60,34 @@ extension DinoCLIClient {
         let shouldAutoSpawn = allowAutoSpawn && (isStrictWorker || (!activeTargetExplicit && !activePreferGUI &&
             DinoCLIManager.getRunningWorkers().isEmpty && DinoCLIManager.getRunningGUIPID() == nil))
         if shouldAutoSpawn {
-            if let desc = DinoCLIManager.spawnWorker(profile: "agent", noReap: false) {
-                if let resp = sendUnixSocketRequest(method: method, path: path, body: body, socketPath: desc.socketPath, timeoutSeconds: timeoutSeconds) {
-                    return resp
+            let spawnResult: HTTPResponse? = DinoCLIManager.withFileLock("spawn.lock") {
+                if let existing = DinoCLIManager.getRunningWorkers().last {
+                    if let resp = sendUnixSocketRequest(method: method, path: path, body: body, socketPath: existing.socketPath, timeoutSeconds: timeoutSeconds) {
+                        return resp
+                    }
+                    if let resp = sendHTTPRequest(method: method, path: path, body: body, port: existing.port, timeoutSeconds: timeoutSeconds) {
+                        return resp
+                    }
+                } else if !isStrictWorker, DinoCLIManager.getRunningGUIPID() != nil {
+                    if let resp = sendUnixSocketRequest(method: method, path: path, body: body, socketPath: DinoUnixSocketBridge.defaultSocketPath, timeoutSeconds: timeoutSeconds) {
+                        return resp
+                    }
+                    if let resp = sendHTTPRequest(method: method, path: path, body: body, port: DinoAgentServer.defaultPort, timeoutSeconds: timeoutSeconds) {
+                        return resp
+                    }
                 }
-                if let resp = sendHTTPRequest(method: method, path: path, body: body, port: desc.port, timeoutSeconds: timeoutSeconds) {
-                    return resp
+                if let desc = DinoCLIManager.spawnWorker(profile: "agent", noReap: false) {
+                    if let resp = sendUnixSocketRequest(method: method, path: path, body: body, socketPath: desc.socketPath, timeoutSeconds: timeoutSeconds) {
+                        return resp
+                    }
+                    if let resp = sendHTTPRequest(method: method, path: path, body: body, port: desc.port, timeoutSeconds: timeoutSeconds) {
+                        return resp
+                    }
                 }
+                return nil
+            }
+            if let resp = spawnResult {
+                return resp
             }
         }
 

@@ -38,7 +38,7 @@ extension DinoAgentServer {
                     "active": winStore.windowId == activeId,
                     "tabCount": winStore.tabs.count,
                     "activeTabId": winStore.activeTabId?.uuidString ?? "",
-                    "activeURL": (winStore.activeTab?.webView.url?.absoluteString ?? winStore.activeTab?.url?.absoluteString) ?? ""
+                    "activeURL": (winStore.activeTab?.webViewIfLoaded?.url?.absoluteString ?? winStore.activeTab?.url?.absoluteString) ?? ""
                 ]
             }
             sendJSON(connection: connection, object: [
@@ -50,6 +50,10 @@ extension DinoAgentServer {
             return true
 
         case ("POST", "/windows/new"):
+            if DinoHeadlessManager.isHeadless {
+                sendError(connection: connection, status: "501 Not Implemented", code: "HEADLESS_MULTIWINDOW_UNSUPPORTED", message: "Multi-window creation requires GUI mode; use tabs in headless workers.", origin: origin)
+                return true
+            }
             let newId = AppWindowCoordinator.shared.requestNewWindow()
             sendJSON(connection: connection, object: [
                 "success": true,
@@ -69,6 +73,10 @@ extension DinoAgentServer {
             return true
 
         case ("POST", "/windows/close"):
+            if DinoHeadlessManager.isHeadless {
+                sendError(connection: connection, status: "501 Not Implemented", code: "HEADLESS_SINGLE_WINDOW", message: "Headless workers host a single offscreen window; use 'dino stop' or close tabs instead.", origin: origin)
+                return true
+            }
             let json = bodyData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             let uuid = ((json?["windowId"] as? String) ?? queryItem?("windowId")).flatMap(UUID.init(uuidString:)) ?? AppWindowCoordinator.shared.activeWindowId
             guard let uuid, AppWindowCoordinator.shared.closeWindow(id: uuid) else {
@@ -83,8 +91,8 @@ extension DinoAgentServer {
             let warmCount = store.tabs.filter { $0.tier == .warm }.count
             let coldCount = store.tabs.filter { $0.tier == .cold }.count
             let tabsList: [[String: Any]] = store.tabs.map { tab -> [String: Any] in
-                let title = (tab.webView.title?.isEmpty == false ? tab.webView.title : tab.title) ?? ""
-                let urlStr = (tab.webView.url?.absoluteString ?? tab.url?.absoluteString) ?? ""
+                let title = (tab.webViewIfLoaded?.title?.isEmpty == false ? tab.webViewIfLoaded?.title : tab.title) ?? ""
+                let urlStr = (tab.webViewIfLoaded?.url?.absoluteString ?? tab.url?.absoluteString) ?? ""
                 let isActive = tab.id == store.activeTabId
                 return [
                     "id": tab.id.uuidString,
@@ -149,8 +157,8 @@ extension DinoAgentServer {
                 // snapshot or evaluate scripts without triggering NAVIGATION_BUSY race conditions.
                 _ = await newTab.driver.waitForNavigationSettled(timeout: 8.0)
             }
-            let newTitle = (newTab.webView.title?.isEmpty == false ? newTab.webView.title : newTab.title) ?? ""
-            let newURL = (newTab.webView.url?.absoluteString ?? newTab.url?.absoluteString) ?? ""
+            let newTitle = (newTab.webViewIfLoaded?.title?.isEmpty == false ? newTab.webViewIfLoaded?.title : newTab.title) ?? ""
+            let newURL = (newTab.webViewIfLoaded?.url?.absoluteString ?? newTab.url?.absoluteString) ?? ""
             sendJSON(connection: connection, object: [
                 "success": true,
                 "tabId": newTab.id.uuidString,
@@ -184,7 +192,7 @@ extension DinoAgentServer {
             }
             let targetTab: Tab?
             if let targetId = extractTargetTabId(json: json) {
-                targetTab = self.resolveTab(id: targetId)
+                targetTab = self.resolveTab(id: targetId, hydrateIfCold: false)
             } else {
                 targetTab = store.activeTab
             }
@@ -204,7 +212,7 @@ extension DinoAgentServer {
                 json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any]
             }
             let targetTabId = extractTargetTabId(json: json)
-            let targetTab = targetTabId.flatMap { self.resolveTab(id: $0) } ?? store.activeTab
+            let targetTab = targetTabId.flatMap { self.resolveTab(id: $0, hydrateIfCold: false) } ?? store.activeTab
             guard let tab = targetTab else {
                 sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "Tab not found: \(targetTabId ?? "unknown")", origin: origin)
                 return true
@@ -214,8 +222,8 @@ extension DinoAgentServer {
                 sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PAYLOAD", message: "Missing or invalid 'tier' (expected 'hot', 'warm', or 'cold')", origin: origin)
                 return true
             }
-            tab.tier = newTier
-            sendJSON(connection: connection, object: ["success": true, "tabId": tab.id.uuidString, "tier": newTier.rawValue], origin: origin)
+            applyTier(newTier, to: tab)
+            sendJSON(connection: connection, object: ["success": true, "tabId": tab.id.uuidString, "tier": tab.tier.rawValue], origin: origin)
             return true
 
         case ("POST", "/tabs/split"):
@@ -335,13 +343,13 @@ extension DinoAgentServer {
                 let targetId = segments[1]
                 let reserved: Set<String> = ["new", "switch", "close", "tier", "split", "promote", "pip", "kill", "reap"]
                 if !reserved.contains(targetId.lowercased()) {
-                    guard let tab = self.resolveTab(id: targetId) else {
+                    guard let tab = self.resolveTab(id: targetId, hydrateIfCold: false) else {
                         sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "Tab not found: \(targetId)", origin: origin)
                         return true
                     }
                     if method == "GET" {
-                        let title = (tab.webView.title?.isEmpty == false ? tab.webView.title : tab.title) ?? ""
-                        let urlStr = (tab.webView.url?.absoluteString ?? tab.url?.absoluteString) ?? ""
+                        let title = (tab.webViewIfLoaded?.title?.isEmpty == false ? tab.webViewIfLoaded?.title : tab.title) ?? ""
+                        let urlStr = (tab.webViewIfLoaded?.url?.absoluteString ?? tab.url?.absoluteString) ?? ""
                         let isActive = tab.id == store.activeTabId
                         sendJSON(connection: connection, object: [
                             "success": true,
@@ -379,7 +387,7 @@ extension DinoAgentServer {
             } else if isTabPrefix && segments.count == 3 {
                 let targetId = segments[1]
                 let action = segments[2].lowercased()
-                guard let tab = self.resolveTab(id: targetId) else {
+                guard let tab = self.resolveTab(id: targetId, hydrateIfCold: !(action == "close" || action == "tier")) else {
                     sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "Tab not found: \(targetId)", origin: origin)
                     return true
                 }
@@ -413,16 +421,27 @@ extension DinoAgentServer {
                         sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PAYLOAD", message: "Missing or invalid 'tier' (expected 'hot', 'warm', or 'cold')", origin: origin)
                         return true
                     }
-                    tab.tier = newTier
+                    applyTier(newTier, to: tab)
                     sendJSON(connection: connection, object: [
                         "success": true,
                         "tabId": tab.id.uuidString,
-                        "tier": newTier.rawValue
+                        "tier": tab.tier.rawValue
                     ], origin: origin)
                     return true
                 }
             }
             return false
+        }
+    }
+
+    private func applyTier(_ newTier: TabTier, to tab: Tab) {
+        switch newTier {
+        case .cold:
+            tab.dehydrateToCold(force: true)
+        case .hot:
+            tab.hydrateToHot()
+        case .warm:
+            tab.tier = .warm
         }
     }
 }

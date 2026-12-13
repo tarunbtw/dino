@@ -296,21 +296,53 @@ final class DinoAgentServer: ObservableObject {
     }
 
     private var isStarting: Bool = false
+    private var startupPortLockFd: Int32 = -1
 
     /// Starts the local agent server (default: DINO_AGENT_PORT or 9222).
     @MainActor
-    func start(port: UInt16? = nil, store: BrowserStore? = nil) {
+    func start(port: UInt16? = nil, store: BrowserStore? = nil, retryAttempt: Int = 0) {
         if let store = store {
             self.store = store
         }
         guard !isRunning, !isStarting, listener == nil else { return }
         isStarting = true
 
+        let hasEnvPort = (ProcessInfo.processInfo.environment["DINO_AGENT_PORT"]?.isEmpty == false)
+        let isExplicitPort = (port != nil) || hasEnvPort
+
+        if startupPortLockFd < 0 {
+            startupPortLockFd = DinoCLIManager.acquireFileLock("port.lock")
+        }
+
+        let claimedWorkerPorts = Set(DinoCLIManager.getRunningWorkers().map(\.port))
         let targetPort: UInt16
-        if let explicit = port {
+        if let explicit = port ?? (hasEnvPort ? Self.defaultPort : nil) {
+            guard Self.isPortAvailable(explicit) && !claimedWorkerPorts.contains(explicit) else {
+                print("[dino] Explicit port \(explicit) is already in use.")
+                isStarting = false
+                DinoCLIManager.releaseFileLock(&startupPortLockFd)
+                if DinoHeadlessManager.isHeadless {
+                    DinoCLIManager.cleanupOnExit()
+                    exit(1)
+                }
+                return
+            }
             targetPort = explicit
         } else {
-            targetPort = Self.isPortAvailable(Self.defaultPort) ? Self.defaultPort : Self.findAvailablePort(startingAt: 9223)
+            let preferred = Self.defaultPort
+            if retryAttempt == 0 && !claimedWorkerPorts.contains(preferred) && Self.isPortAvailable(preferred) {
+                targetPort = preferred
+            } else {
+                let startScan = UInt16(min(65000, Int(9223) + retryAttempt))
+                var candidate = startScan
+                while candidate < startScan &+ 100 {
+                    if !claimedWorkerPorts.contains(candidate) && Self.isPortAvailable(candidate) {
+                        break
+                    }
+                    candidate &+= 1
+                }
+                targetPort = candidate
+            }
         }
         self.port = targetPort
 
@@ -318,12 +350,17 @@ final class DinoAgentServer: ObservableObject {
             let tcpOptions = NWProtocolTCP.Options()
             tcpOptions.enableKeepalive = false
             let params = NWParameters(tls: nil, tcp: tcpOptions)
-            params.allowLocalEndpointReuse = true
+            params.allowLocalEndpointReuse = false
             params.requiredInterfaceType = .loopback
 
             guard let endpointPort = NWEndpoint.Port(rawValue: self.port) else {
                 print("[dino] Invalid agent port: \(self.port)")
                 isStarting = false
+                DinoCLIManager.releaseFileLock(&startupPortLockFd)
+                if DinoHeadlessManager.isHeadless {
+                    DinoCLIManager.cleanupOnExit()
+                    exit(1)
+                }
                 return
             }
 
@@ -360,13 +397,22 @@ final class DinoAgentServer: ObservableObject {
                             DinoUnixSocketBridge.shared.start(port: self.port, token: self.token)
                             print("[dino] Agent server listening on http://127.0.0.1:\(self.port)")
                         }
+                        DinoCLIManager.releaseFileLock(&self.startupPortLockFd)
                     case .failed(let error):
                         print("[dino] Agent server error: \(error)")
-                        self.isStarting = false
                         self.stop()
+                        if DinoHeadlessManager.isHeadless {
+                            if !isExplicitPort && retryAttempt < 5 {
+                                self.start(port: nil, store: self.store, retryAttempt: retryAttempt + 1)
+                            } else {
+                                DinoCLIManager.cleanupOnExit()
+                                exit(1)
+                            }
+                        }
                     case .cancelled:
                         self.isStarting = false
                         self.isRunning = false
+                        DinoCLIManager.releaseFileLock(&self.startupPortLockFd)
                         print("[dino] Agent server stopped")
                     default:
                         break
@@ -383,7 +429,12 @@ final class DinoAgentServer: ObservableObject {
             newListener.start(queue: serverQueue)
         } catch {
             isStarting = false
+            DinoCLIManager.releaseFileLock(&startupPortLockFd)
             print("[dino] Listener error: \(error)")
+            if DinoHeadlessManager.isHeadless {
+                DinoCLIManager.cleanupOnExit()
+                exit(1)
+            }
         }
     }
 
@@ -400,7 +451,7 @@ final class DinoAgentServer: ObservableObject {
                 return ("403 Forbidden", "ACCESS_DENIED", "Access to sensitive directory or credential file is blocked by Dino security policy.")
             }
             if !allowLocalFiles {
-                return ("403 Forbidden", "FILE_URLS_DISABLED", "file:// URLs are disabled by default. Pass allowLocalFiles: true to navigate local files.")
+                return ("403 Forbidden", "FILE_URLS_DISABLED", "file:// URLs are disabled by default. Pass --allow-local-files (or allowLocalFiles: true) to navigate local files.")
             }
             if !FileManager.default.fileExists(atPath: resolvedPath) {
                 return ("404 Not Found", "FILE_NOT_FOUND", "File not found at path '\(url.path)'")
@@ -417,6 +468,7 @@ final class DinoAgentServer: ObservableObject {
     func stop() {
         isStarting = false
         isRunning = false
+        DinoCLIManager.releaseFileLock(&startupPortLockFd)
         if DinoHeadlessManager.isHeadless {
             let defaultSock = "\(DinoCLIManager.dinoDirectory)/dino.sock"
             let expectedTarget = DinoUnixSocketBridge.configuredSocketPath ?? DinoCLIManager.workerSocketPath(for: getpid())
@@ -481,7 +533,7 @@ final class DinoAgentServer: ObservableObject {
         return nil
     }
 
-    func resolveTab(id: String?) -> Tab? {
+    func resolveTab(id: String?, hydrateIfCold: Bool = true) -> Tab? {
         let storesToSearch: [BrowserStore] = {
             if let explicitStore { return [explicitStore] }
             var list: [BrowserStore] = []
@@ -515,7 +567,7 @@ final class DinoAgentServer: ObservableObject {
         } else {
             tab = store?.activeTab
         }
-        if let t = tab, t.tier == .cold {
+        if hydrateIfCold, let t = tab, t.tier == .cold {
             t.hydrateToHot()
         }
         return tab

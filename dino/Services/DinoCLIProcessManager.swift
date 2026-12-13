@@ -68,6 +68,32 @@ extension DinoCLIManager {
         ])
     }
 
+    nonisolated static func acquireFileLock(_ name: String) -> Int32 {
+        ensureDinoDirectory()
+        let lockPath = "\(dinoDirectory)/\(name)"
+        let fd = open(lockPath, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { return -1 }
+        if flock(fd, LOCK_EX) != 0 {
+            close(fd)
+            return -1
+        }
+        return fd
+    }
+
+    nonisolated static func releaseFileLock(_ fd: inout Int32) {
+        if fd >= 0 {
+            flock(fd, LOCK_UN)
+            close(fd)
+            fd = -1
+        }
+    }
+
+    nonisolated static func withFileLock<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
+        var fd = acquireFileLock(name)
+        defer { releaseFileLock(&fd) }
+        return try body()
+    }
+
     nonisolated static func workerDescriptorPath(for pid: pid_t) -> String {
         return "\(workersDirectory)/worker-\(pid).json"
     }
@@ -338,15 +364,14 @@ extension DinoCLIManager {
                 Thread.sleep(forTimeInterval: 0.05)
             }
 
-            if kill(childPid, 0) == 0 {
-                return workerDesc ?? DinoWorkerDescriptor(
-                    pid: childPid,
-                    port: port ?? (getRunningGUIPID() != nil ? 9223 : DinoAgentServer.defaultPort),
-                    socketPath: socket ?? workerSocketPath(for: childPid),
-                    profile: selectedProfile,
-                    createdAt: Date().timeIntervalSince1970
-                )
+            if let ready = workerDesc {
+                return ready
             }
+            if kill(childPid, 0) == 0 {
+                terminateProcess(childPid)
+            }
+            unlink(workerDescriptorPath(for: childPid))
+            unlink(socket ?? workerSocketPath(for: childPid))
             return nil
         } catch {
             return nil
@@ -393,9 +418,37 @@ extension DinoCLIManager {
         exit(0)
     }
 
-    static func handleStop(stopAll: Bool = false, stopWorkersOnly: Bool = false, stopGUIOnly: Bool = false) {
+    static func handleStop(
+        stopAll: Bool = false,
+        stopWorkersOnly: Bool = false,
+        stopGUIOnly: Bool = false,
+        port: UInt16? = nil,
+        socket: String? = nil
+    ) {
         let guiPid = getRunningGUIPID()
         let workers = getRunningWorkers()
+
+        if !stopAll && !stopWorkersOnly && !stopGUIOnly, (port != nil || socket != nil) {
+            let targetSock = socket.map { DinoUnixSocketBridge.resolvePath($0) }
+            let matched = workers.filter { w in
+                (port == nil || w.port == port) && (targetSock == nil || w.socketPath == targetSock)
+            }
+            if !matched.isEmpty {
+                for w in matched {
+                    terminateProcess(w.pid)
+                    unlink(workerDescriptorPath(for: w.pid))
+                    unlink(w.socketPath)
+                }
+                print("[dino] Stopped \(matched.count) targeted headless worker(s)")
+                exit(0)
+            }
+            if guiPid != nil && (port == nil || port == DinoAgentServer.defaultPort) && (targetSock == nil || targetSock == DinoUnixSocketBridge.defaultSocketPath) {
+                print("[dino] Target belongs to Dino GUI (PID \(guiPid!)). Run 'dino stop --gui' or 'dino stop --all' to quit GUI.")
+                exit(0)
+            }
+            emitError("[dino] No headless worker found matching target (\(port.map { "port \($0)" } ?? targetSock ?? "")).")
+            exit(1)
+        }
 
         if stopGUIOnly {
             if let gui = guiPid {
@@ -479,7 +532,7 @@ extension DinoCLIManager {
         exit(0)
     }
 
-    static func terminateProcess(_ pid: pid_t) {
+    nonisolated static func terminateProcess(_ pid: pid_t) {
         kill(pid, SIGTERM)
         for _ in 0..<20 {
             usleep(50_000)

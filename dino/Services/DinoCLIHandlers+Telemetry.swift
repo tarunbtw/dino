@@ -113,11 +113,12 @@ extension DinoCLIClient {
             emitOutput("No console entries")
             return
         }
-        for e in entries {
+        let lines = entries.map { e in
             let lvl = (e["level"] as? String)?.uppercased() ?? "LOG"
             let msg = e["message"] as? String ?? ""
-            emitOutput("[\(lvl)] \(msg)")
+            return "[\(lvl)] \(msg)"
         }
+        emitOutput(DinoDOMSanitizer.wrapUntrusted(lines.joined(separator: "\n"), source: "console"))
         return
     }
 
@@ -157,29 +158,39 @@ extension DinoCLIClient {
             return
         }
         let bodyFilter = args.stringOption(["--body", "-b"])
+        var printedCount = 0
         for (idx, e) in entries.enumerated() {
             let method = e["method"] as? String ?? "GET"
             let url = e["url"] as? String ?? ""
+            if let bf = bodyFilter, !bf.isEmpty, "\(idx)" != bf && !url.contains(bf) {
+                continue
+            }
+            printedCount += 1
             let status = e["status"] as? Int ?? 0
             let duration = e["durationMs"] as? Double ?? 0
             let isError = (e["isError"] as? Bool) ?? (status >= 400 || status == 0)
             let mark = isError ? "❌" : "✓"
             let body = e["body"] as? String
+            let reqType = (e["type"] as? String ?? "fetch").lowercased()
             emitOutput("[\(idx)] \(mark) [\(status)] \(method) \(url) (\(String(format: "%.1f", duration))ms)")
             if showBody {
                 if let bf = bodyFilter, !bf.isEmpty {
-                    if "\(idx)" == bf || url.contains(bf) {
-                        if let b = body, !b.isEmpty {
-                            emitOutput("  Response Body:\n\(b)\n")
-                        } else {
-                            emitOutput("  Response Body: (none or binary)")
-                        }
+                    if let b = body, !b.isEmpty {
+                        emitOutput("  Response Body:\n\(DinoDOMSanitizer.wrapUntrusted(b, source: url))\n")
+                    } else if reqType == "document" {
+                        emitOutput("  Response Body: (none captured — inspect document HTML via 'dino snap' or 'dino extract'; --body captures fetch/XHR responses)")
+                    } else {
+                        emitOutput("  Response Body: (none or binary)")
                     }
                 } else if let b = body, !b.isEmpty {
-                    let preview = b.count > 300 ? String(b.prefix(300)) + "... [truncated, use --body <index|url> for full]" : b
+                    let safeBody = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: b))
+                    let preview = safeBody.count > 300 ? String(safeBody.prefix(300)) + "... [truncated, use --body <index|url> for full]" : safeBody
                     emitOutput("  Response: \(preview)")
                 }
             }
+        }
+        if let bf = bodyFilter, !bf.isEmpty, printedCount == 0 {
+            emitOutput("No network entries matching '\(bf)'")
         }
         return
     }
@@ -218,7 +229,7 @@ extension DinoCLIClient {
             return
         }
 
-        if sub == "delete" || sub == "remove" || sub == "rm" || args.boolFlag(["--delete", "-d"]) {
+        if sub == "delete" || sub == "remove" || sub == "rm" || args.boolFlag(["--delete", "-d"]) || args.stringOption(["--delete", "-d"]) != nil {
             let target = (args.positionals.count > 1 ? args.positionals[1] : nil) ?? args.stringOption(["--delete", "-d"])
             guard let filename = target, !filename.isEmpty else {
                 emitError("dino downloads delete: filename required (e.g. 'dino downloads delete file.csv')")

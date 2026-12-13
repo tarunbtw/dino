@@ -414,6 +414,8 @@
                                             if (!window.__dino_frames) window.__dino_frames = {};
                                             window.__dino_frames[fid] = {
                                                 frameId: fid,
+                                                offsetX: r.offsetX || 0,
+                                                offsetY: r.offsetY || 0,
                                                 url: r.url || '',
                                                 title: r.title || '',
                                                 elements: r.elements || [],
@@ -448,14 +450,14 @@
                 if (!element) return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, isEditable: false, tagName: '' };
                 if (typeof element === 'string') {
                     var frameTarget = parseFrameTarget(element);
-                    if (!frameTarget && /^f[0-9]+$/i.test(element)) {
+                    if (!frameTarget && /^f[0-9]+(?:\.[0-9]+)*$/i.test(element)) {
                         frameTarget = { frameId: element, elementId: null };
                     }
                     if (frameTarget) {
                         var fId = frameTarget.frameId;
                         var eId = frameTarget.elementId;
                         var ifr = document.querySelector('iframe[data-dino-frame="' + fId + '"]');
-                        if (!ifr && fId.indexOf('f') === 0) {
+                        if (!ifr && /^f\d+$/i.test(fId)) {
                             var fIdx = parseInt(fId.substring(1), 10) - 1;
                             var allIframes = document.querySelectorAll('iframe');
                             if (fIdx >= 0 && fIdx < allIframes.length) {
@@ -467,6 +469,47 @@
                             try {
                                 ifr = this.findInTree(document, 'iframe[data-dino-frame="' + fId + '"]') || (fId === 'f1' ? this.findInTree(document, 'iframe') : null);
                             } catch(e) {}
+                        }
+                        function lookupFrameElementRect(baseLeft, baseTop, fData) {
+                            if (!fData || !fData.elements) return null;
+                            for (var ei = 0; ei < fData.elements.length; ei++) {
+                                var fel = fData.elements[ei];
+                                if (fel.id === eId || fel.id === element || fel.id === (fId + ':' + eId)) {
+                                    var eb = fel.bounds;
+                                    if (eb && (eb.width > 0 || eb.height > 0)) {
+                                        var fTag = (fel.tag || '').toLowerCase();
+                                        var fType = (fel.type || 'text').toLowerCase();
+                                        var nonText = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color', 'hidden'];
+                                        var fEditable = (fTag === 'textarea' || (fTag === 'input' && nonText.indexOf(fType) === -1)) && !fel.readOnly && !fel.disabled;
+                                        return {
+                                            left: Math.round(baseLeft + eb.x),
+                                            top: Math.round(baseTop + eb.y),
+                                            right: Math.round(baseLeft + eb.x + eb.width),
+                                            bottom: Math.round(baseTop + eb.y + eb.height),
+                                            width: Math.round(eb.width),
+                                            height: Math.round(eb.height),
+                                            isEditable: fEditable,
+                                            tagName: fTag
+                                        };
+                                    }
+                                }
+                            }
+                            return null;
+                        }
+                        if (!ifr && fId.indexOf('.') !== -1) {
+                            var rootFid = fId.split('.')[0];
+                            var rootIfr = document.querySelector('iframe[data-dino-frame="' + rootFid + '"]');
+                            if (!rootIfr && /^f\d+$/i.test(rootFid)) {
+                                var rIdx = parseInt(rootFid.substring(1), 10) - 1;
+                                var rootIfrs = document.querySelectorAll('iframe');
+                                if (rIdx >= 0 && rIdx < rootIfrs.length) rootIfr = rootIfrs[rIdx];
+                            }
+                            var nestedData = window.__dino_frames && window.__dino_frames[fId];
+                            if (rootIfr && nestedData && eId) {
+                                var rRect = rootIfr.getBoundingClientRect();
+                                var nestedHit = lookupFrameElementRect(rRect.left + (nestedData.offsetX || 0), rRect.top + (nestedData.offsetY || 0), nestedData);
+                                if (nestedHit) return nestedHit;
+                            }
                         }
                         if (ifr) {
                             var ifrRect = ifr.getBoundingClientRect();
@@ -507,31 +550,8 @@
                                 } catch(e) {}
 
                                 // 2. Cross-origin / postMessage cached frame elements
-                                var fData = window.__dino_frames && window.__dino_frames[fId];
-                                if (fData && fData.elements) {
-                                    for (var ei = 0; ei < fData.elements.length; ei++) {
-                                        var fel = fData.elements[ei];
-                                        if (fel.id === eId || fel.id === element || fel.id === (fId + ':' + eId)) {
-                                            var eb = fel.bounds;
-                                            if (eb && (eb.width > 0 || eb.height > 0)) {
-                                                var fTag = (fel.tag || '').toLowerCase();
-                                                var fType = (fel.type || 'text').toLowerCase();
-                                                var nonText = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color', 'hidden'];
-                                                var fEditable = (fTag === 'textarea' || (fTag === 'input' && nonText.indexOf(fType) === -1)) && !fel.readOnly && !fel.disabled;
-                                                return {
-                                                    left: Math.round(ifrRect.left + eb.x),
-                                                    top: Math.round(ifrRect.top + eb.y),
-                                                    right: Math.round(ifrRect.left + eb.x + eb.width),
-                                                    bottom: Math.round(ifrRect.top + eb.y + eb.height),
-                                                    width: Math.round(eb.width),
-                                                    height: Math.round(eb.height),
-                                                    isEditable: fEditable,
-                                                    tagName: fTag
-                                                };
-                                            }
-                                        }
-                                    }
-                                }
+                                var directHit = lookupFrameElementRect(ifrRect.left, ifrRect.top, window.__dino_frames && window.__dino_frames[fId]);
+                                if (directHit) return directHit;
                             } else {
                                 return {
                                     left: Math.round(ifrRect.left),

@@ -57,16 +57,16 @@ extension DinoCLIManager {
           snap [options]      Capture compact semantic markdown snapshot
           diff [options]      Read DOM mutations since last turn (~26 tokens)
           find [options]      Fast element lookup returning target ref (~15 tokens)
-          open, goto <url>    Navigate active tab to URL
+          open, goto, nav <url> Navigate active tab to URL (--allow-local-files for file://)
           click <ref>         Click element by reference (e.g. e5)
-          dblclick <ref>      Double-click element by reference (or click --double)
+          dblclick <ref>      Double-click element by reference (or click -d/--double)
           type <ref> <text>   Type text into input field (e.g. e2)
           press <key>         Dispatch key chord (e.g. Enter, Meta+A)
           drag <from> <to>    Drag source element to destination element
           hover <ref>         Hover over element
           select <ref> <val>  Select dropdown option by value or text
           scroll [dir] [px]   Scroll active page (default: down 300)
-          wait [ms]           Wait for page stability, selector, text, or state
+          wait [ms]           Wait for page stability, selector, text, url, or state
           dialog [action]     Inspect, accept, dismiss, or configure dialog handling
           ext [subcommand]    Inspect and manage installed WebExtensions
           tabs                List open tabs in clean tabular format
@@ -77,6 +77,10 @@ extension DinoCLIManager {
           window <subcmd>     Manage windows (new, focus <id|idx>, close [id|idx])
           eval <script>       Evaluate JavaScript and print result
           shot [file]         Capture screenshot (saves PNG or '-' for stdout)
+          pdf [file]          Export vector PDF (saves PDF or '-' for stdout)
+          extract [sel]       Extract structured data (auto, table, jsonld, records)
+          session <op>        Save or restore Playwright-format storageState
+          cookies [op]        Get, set, or clear domain cookies
           upload <ref> <file> Stage and upload files to file input
           storage [op]        Inspect, set, or clear web storage & storageState
           console [level]     Inspect console entries (log, warn, error)
@@ -92,17 +96,23 @@ extension DinoCLIManager {
         Driver Options:
           --gui               Route action specifically to GUI window
           --worker            Route action specifically to headless worker
-          --native            Dispatch native hardware events via macOS CGEvent
+          --native            Dispatch native hardware events (GUI mode only)
+          --force             Bypass occlusion/hidden check (for click/dblclick)
+          --allow-local-files Allow file:// navigation (for open/goto)
           --right, -r         Trigger context menu / right-click (for click)
+          --double, -d        Trigger double-click (for click)
           --submit            Press Enter after typing (for type)
           --clear             Clear input field before typing (for type)
-          --json, -j          Output raw JSON AST (for snap)
+          --json, -j          Output raw JSON AST (for snap/diff/console/network/cookies)
           -v, --viewport      Capture viewport elements only (for snap/find)
+          --all               Include full page without default 50-element cap (for snap)
           -t, --target <ref>  Target subtree or element ID (for snap)
           -r, --role <role>   Filter elements by ARIA role (for snap/find)
           --text <query>      Filter by text (for snap/find/wait)
+          --url <pattern>     URL substring/regex pattern (for wait)
+          --duration <ms>     Fixed wait duration in milliseconds (for wait)
           --state <state>     Filter by state (for wait: visible, enabled, checked)
-          --mode <mode>       Wait mode: auto, selector, text, state, networkidle
+          --mode <mode>       Wait mode: auto, stability, selector, text, state, url, networkidle, navigation, timeout
           --tab <id|idx>      Target specific tab by index or ID
           -l, --labeled       Render element ID badges on screenshot (for shot)
           --crop              Auto-crop to active container/modal (for shot)

@@ -823,6 +823,15 @@
                 } catch(e) {}
 
                 if (matched.length > 0) {
+                    if (selector && matched.length === 1 && matched[0].children && matched[0].children.length >= 2) {
+                        var directItems = Array.prototype.slice.call(matched[0].children).filter(function(ch) {
+                            var chText = (ch.innerText || ch.textContent || '').trim();
+                            return chText || ch.querySelector('img, a');
+                        });
+                        if (directItems.length >= 2) {
+                            matched = directItems;
+                        }
+                    }
                     var records = [];
                     for (var m = 0; m < matched.length; m++) {
                         var item = matched[m];

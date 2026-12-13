@@ -97,19 +97,25 @@ extension Tab: WKScriptMessageHandler {
                 let fid = (dict["frameId"] as? String) ?? "f1"
                 let urlStr = (dict["url"] as? String) ?? ""
                 let titleStr = (dict["title"] as? String) ?? ""
+                let offsetX = (dict["offsetX"] as? Double) ?? 0
+                let offsetY = (dict["offsetY"] as? Double) ?? 0
                 let updateScript = """
                 if (!window.__dino_frames) window.__dino_frames = {};
+                var prev = window.__dino_frames[fid] || {};
                 window.__dino_frames[fid] = {
                     frameId: fid,
-                    url: urlStr,
-                    title: titleStr,
+                    offsetX: offsetX || prev.offsetX || 0,
+                    offsetY: offsetY || prev.offsetY || 0,
+                    url: urlStr || prev.url || '',
+                    title: titleStr || prev.title || '',
                     elements: els,
+                    source: prev.source || null,
                     updatedAt: Date.now()
                 };
                 """
                 self.webView.callAsyncJavaScript(
                     updateScript,
-                    arguments: ["fid": fid, "urlStr": urlStr, "titleStr": titleStr, "els": els],
+                    arguments: ["fid": fid, "urlStr": urlStr, "titleStr": titleStr, "offsetX": offsetX, "offsetY": offsetY, "els": els],
                     in: nil,
                     in: .defaultClient,
                     completionHandler: nil

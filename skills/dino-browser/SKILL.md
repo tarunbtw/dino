@@ -32,29 +32,29 @@ All commands run via `dino <command> [options]`. Global driver flags: `--tab <id
 | **Subtree Scan**| `dino snap -t <ref\|sel> [-r <role>]` | Scopes scan strictly to target subtree (e.g. `#main`, `e5`) or filters by role/`--text`/`--depth` | ~100–300 tokens |
 | **Differential** | `dino diff [-v] [--json]` | Returns only added/removed/changed DOM elements since last turn | **26–45 tokens** |
 | **Find** | `dino find -r <role> --text <q> [--ref-only]`| Fast element lookup (`--selector`, `-v`; `--ref-only` prints bare ID) | ~15 tokens |
-| **Click** | `dino click <eN> [--native] [-r] [-d] [-w]`| Clicks element (`-r` right-click, `-d` double-click, `--coords x,y`, `--native` CGEvent, `-w` wait) | Minimal |
+| **Click** | `dino click <eN> [--force] [--native] [-r] [-d] [-w]`| Clicks element (`--force` bypasses overlay/hidden check, `-r` right-click, `-d` double-click, `--coords x,y`, `--offset-x`/`--offset-y`, `--native`, `-w` wait) | Minimal |
 | **Double Click**| `dino dblclick <eN> [--native] [-w]` | Double clicks element | Minimal |
 | **Type** | `dino type <eN> "text" [--clear] [--submit]`| Types into input (`--clear` empties first, `--submit` or `--press <key>`, `--native`) | Minimal |
 | **Select** | `dino select <eN> <val\|text>`| Selects option in `<select>` dropdown | Minimal |
 | **Press** | `dino press <key> [--native]` | Dispatches key chord (e.g. `Enter`, `Escape`, `Meta+A`) | Minimal |
 | **Scroll** | `dino scroll [dir [px] \| to <eN\|sel>]`| Scrolls (`up\|down\|left\|right\|top\|bottom`) or centers element (`--native`) | Minimal |
 | **Drag** | `dino drag <from> <to> [--native]`| Multi-step drag without warping host macOS cursor | Minimal |
-| **Hover** | `dino hover <eN> [--coords x,y] [--native]` | Hovers over element with virtual cursor pulse | Minimal |
+| **Hover** | `dino hover <eN> [--coords x,y] [--native] [-w]` | Hovers over element (`--offset-x`/`--offset-y`, `-w` wait) | Minimal |
 | **Screenshot** | `dino shot [file\|-] [-l] [--crop] [--full-page]`| Captures PNG (`-` for stdout); `-l` adds SoM badges; `-e <eN>`, `-c x,y,w,h`, `--scale` | ~150 vision tokens |
 | **PDF Export**  | `dino pdf [file\|-]` | Exports vector PDF artifact (`-` for stdout pipe) | **0 tokens** |
 | **Extract**     | `dino extract [sel] [--mode <mode>]` | Extracts structured data (`auto`, `table`, `jsonld`, `records`) directly | **0 tokens** |
 | **Session**     | `dino session <save\|restore> [name\|path]`| Exports / restores cookies & storage in Playwright JSON format | Minimal |
 | **Cookies**     | `dino cookies [get\|set\|clear] [name val]` | Inspect, set (`-d <domain>`, `--path`, `--secure`), or clear domain cookies (`--all`) | Minimal |
-| **Wait**        | `dino wait [ms\|sel\|url] [--mode <mode>]` | Awaits settlement (`auto`, `stability`, `selector`, `networkidle`, `navigation`, `url`, `text`, `state`, `timeout`) | Minimal |
+| **Wait**        | `dino wait [ms\|sel\|url] [--mode <mode>]` | Awaits settlement (`auto`, `stability`, `selector`, `networkidle`, `navigation`, `url`, `text`, `state`, `timeout`; `--url`/`--text`/`--selector`/`--duration`) | Minimal |
 | **Dialog** | `dino dialog [accept\|dismiss\|wait] [--response s]`| Inspect or configure JS alert/confirm/prompt policy and prompt reply | Minimal |
 | **Upload** | `dino upload <eN> <filepath...>`| Stage and set files on file input | Minimal |
 | **Storage** | `dino storage [get\|set\|clear] [k v] [--raw]`| Inspect (`--raw` unmasked), set (`--session` for sessionStorage), or clear storage | Minimal |
 | **Console** | `dino console [log\|warn\|error] [--clear]` | Inspect or clear page console entries (`--json`) | Minimal |
-| **Network** | `dino network [status] [--body [idx\|url]]` | Inspect in-flight & completed HTTP requests (`--clear`, `--json`) | Minimal |
+| **Network** | `dino network [status] [--body [idx\|url]]` | Inspect in-flight & completed HTTP requests (`--body <filter>` narrows to matches, `--clear`, `--json`) | Minimal |
 | **Downloads** | `dino downloads [list\|last\|dir\|wait\|delete <f>]` | Track, wait (`wait [--filename f] [--timeout ms]`), or delete files | Minimal |
 | **Tabs** | `dino tabs` | Lists open tabs (`* [idx] uuid url - "title"`) and popup `openerTabId` in JSON | Minimal |
-| **Tab Actions**| `dino tab <new [url]\|switch <id\|idx>\|close [id\|idx]>` | Open (`-w`), switch, or close tabs | Minimal |
-| **Windows** | `dino windows` / `dino window <new\|focus\|close>` | List, open, focus, or close browser windows | Minimal |
+| **Tab Actions**| `dino tab <new [url]\|focus\|switch <id\|idx>\|close [id\|idx]>` | Open (`-w`), focus/switch, or close tabs | Minimal |
+| **Windows** | `dino windows` / `dino window <new\|focus\|close>` | List windows, or open/focus/close multi-windows (GUI mode) | Minimal |
 | **Extensions** | `dino ext [enable\|disable\|toggle <id>]` | List installed WebExtensions or toggle enabled state | Minimal |
 | **JavaScript** | `dino eval "<script>" [--world page]`| Evaluates JS (`isolated` world default, or `page`) | Minimal |
 | **Playbook** | `dino playbook <subcmd>` | `record <n>`, `stop`, `run <n> [--var k=v]`, `list`, `export`, `rm` | **0 LLM tokens** |
@@ -69,7 +69,7 @@ All commands run via `dino <command> [options]`. Global driver flags: `--tab <id
 
 - **Element References (`[eN]`)**: Every interactive element is tagged with a deterministic ID (`[e1]`, `[e2]`). Pass directly to `click`, `type`, `hover`, `drag`.
 - **Scroll Into View**: Use `dino scroll to <eN>` or `dino scroll to "#selector"` to scroll any offscreen element directly to the center of the viewport.
-- **Cross-Origin Iframes (`[f1:eN]`)**: Interactive controls inside subframes (OAuth, Stripe, embeds) are pierced with `[f1:e2]` refs. Non-interactive text nodes inside cross-origin iframes are omitted from `snap`/`diff`; verify visual changes with `dino shot`.
+- **Cross-Origin & Nested Iframes (`[f1:eN]`, `[f2.1:eN]`)**: Interactive controls inside subframes and nested subframes (OAuth, Stripe, embeds) are pierced with `[f1:e2]` or `[f2.1:e1]` refs. Non-interactive text nodes inside cross-origin iframes are omitted from `snap`/`diff`; verify visual changes with `dino shot`.
 - **Piping References**: Use `dino find --ref-only` for direct shell composition: `dino click $(dino find --ref-only -r button --text "Submit")`.
 - **Wait Modes**:
   - `mode: "auto"` (Default): Awaits network idle, pending navigation, and DOM mutation bursts.
@@ -125,7 +125,7 @@ dino route mock "*/api/user" '{"name":"Alice","tier":"enterprise"}'
 
 ## 5. Direct HTTP REST API Reference
 
-All endpoints require `Authorization: Bearer <token>` (or `X-Dino-Token`). Read from `~/.dino/agent-token` or use `$(dino token --header)`. GUI binds `127.0.0.1:9222` (`~/.dino/dino.sock`); headless workers report their assigned port and Unix socket in `dino status`.
+All endpoints except `GET /status` and `GET /health` require `Authorization: Bearer <token>` (or `X-Dino-Token`). Read from `~/.dino/agent-token` or use `$(dino token --header)`. GUI binds `127.0.0.1:9222` (`~/.dino/dino.sock`); headless workers report their assigned port and Unix socket in `dino status`.
 
 | Endpoint | Method | Payload / Query | Description |
 | :--- | :--- | :--- | :--- |

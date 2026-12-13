@@ -383,7 +383,13 @@ enum DinoCLIManager {
             return true
 
         case "stop":
-            handleStop(stopAll: stopAll, stopWorkersOnly: stopWorkersOnly, stopGUIOnly: stopGUIOnly)
+            handleStop(
+                stopAll: stopAll,
+                stopWorkersOnly: stopWorkersOnly,
+                stopGUIOnly: stopGUIOnly,
+                port: configuredPort,
+                socket: configuredSocket
+            )
             return true
 
         case "status":

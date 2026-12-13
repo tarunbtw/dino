@@ -20,7 +20,7 @@ extension DinoCLIClient {
         }
 
         var bodyObj: [String: Any] = ["url": url]
-        if args.boolFlag(["--allow-local-files", "--local", "-l"]) || url.hasPrefix("file://") {
+        if args.boolFlag(["--allow-local-files", "--local", "-l"]) {
             bodyObj["allowLocalFiles"] = true
         }
         let tabArg = args.stringOption(["--tab"])
@@ -136,12 +136,16 @@ extension DinoCLIClient {
         var durationMs: Int? = nil
         var selector = args.stringOption(["--selector", "-s", "--target", "-t"]) ?? ""
         var urlPattern = args.stringOption(["--url"]) ?? ""
-        let textPattern = args.stringOption(["--text"]) ?? ""
+        var textPattern = args.stringOption(["--text"]) ?? ""
         let stateExpected = args.stringOption(["--state"]) ?? ""
         var mode = args.stringOption(["--mode", "-m"]) ?? "auto"
 
         for pos in args.positionals {
-            if let num = Int(pos) {
+            if (mode == "url" || mode == "navigation") && urlPattern.isEmpty {
+                urlPattern = pos
+            } else if mode == "text" && textPattern.isEmpty {
+                textPattern = pos
+            } else if let num = Int(pos) {
                 timeoutMs = num
                 durationMs = num
             } else if pos.hasPrefix("http://") || pos.hasPrefix("https://") {

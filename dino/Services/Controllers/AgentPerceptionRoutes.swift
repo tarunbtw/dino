@@ -349,7 +349,9 @@ extension DinoAgentServer {
                 if mode == "json" || mode == "full" {
                     sendJSON(connection: connection, object: diffDict, origin: origin)
                 } else {
-                    let summaryText = (diffDict["summary"] as? String) ?? ""
+                    let rawSummary = (diffDict["summary"] as? String) ?? ""
+                    let displayOrigin = (diffDict["url"] as? String) ?? (activeTab.url?.absoluteString ?? "about:blank")
+                    let summaryText = "<!-- BEGIN UNTRUSTED WEB CONTENT (origin: \(displayOrigin)) -->\n\(rawSummary)\n<!-- END UNTRUSTED WEB CONTENT -->"
                     let tokens = (diffDict["tokenEstimate"] as? Int) ?? max(1, Int(ceil(Double(summaryText.utf8.count) / 4.0)))
                     let resp: [String: Any] = [
                         "success": true,

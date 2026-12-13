@@ -223,7 +223,11 @@ extension DinoAgentServer {
                 return true
             }
             let deleted = await MainActor.run { DownloadManager.shared.deleteDownload(filenameOrPath: targetFile) }
-            sendJSON(connection: connection, object: ["success": deleted, "filename": targetFile], origin: origin)
+            guard deleted else {
+                sendError(connection: connection, status: "404 Not Found", code: "DOWNLOAD_NOT_FOUND", message: "Download '\(targetFile)' not found", origin: origin)
+                return true
+            }
+            sendJSON(connection: connection, object: ["success": true, "filename": targetFile], origin: origin)
             return true
 
         case ("GET", "/storage"):

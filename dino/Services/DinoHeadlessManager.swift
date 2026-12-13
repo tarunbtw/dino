@@ -146,6 +146,8 @@ final class DinoHeadlessManager: ObservableObject {
 
         // Configure activation policy to accessory (runs as background daemon without Dock icon or Menu bar)
         NSApplication.shared.setActivationPolicy(.accessory)
+        // Bound Foundation HTTP in-memory/disk cache on headless workers to curb idle RSS.
+        URLCache.shared = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 0, directory: nil)
 
         // Create an off-screen borderless window with buffered backing store
         // so WebKit's full rendering pipeline and CoreAnimation compositing remain active.
@@ -174,6 +176,7 @@ final class DinoHeadlessManager: ObservableObject {
         // Initialize dedicated headless BrowserStore
         let browserStore = BrowserStore(headless: true)
         self.store = browserStore
+        AppWindowCoordinator.shared.registerHeadlessStore(browserStore, window: window)
 
         // Ensure headless worker boots with an initial tab ready for automation
         if browserStore.tabs.isEmpty {

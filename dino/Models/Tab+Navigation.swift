@@ -79,6 +79,9 @@ extension Tab: WKNavigationDelegate {
 
     // MIME type & Content-Disposition check for downloads (.zip, .dmg, .pkg, images with attachment header, etc.)
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if navigationResponse.isForMainFrame, let http = navigationResponse.response as? HTTPURLResponse {
+            self.lastDocumentHTTPStatus = http.statusCode
+        }
         // A redirect (3xx) has nowhere to be shown and carries no content of its own, but must be followed
         if let http = navigationResponse.response as? HTTPURLResponse, (300...399).contains(http.statusCode) {
             decisionHandler(.allow)
@@ -165,6 +168,12 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if navigation === self.offlineNavigation {
+            self.offlineNavigation = nil
+            self.isLoading = false
+            self.updateNavigationState()
+            return
+        }
         let navSeq = sequence(for: navigation) ?? self.navigationSeq
         guard navSeq >= self.navigationSeq else { return }
         if let curNav = self.currentNavigation, navigation != curNav {
@@ -188,11 +197,11 @@ extension Tab: WKNavigationDelegate {
                     id: old.id,
                     method: old.method,
                     url: webView.url?.absoluteString ?? old.url,
-                    status: 200,
+                    status: self.lastDocumentHTTPStatus,
                     durationMs: max(1, elapsed),
                     timestamp: old.timestamp,
                     type: "document",
-                    error: nil
+                    error: self.lastDocumentHTTPStatus >= 400 ? "HTTP \(self.lastDocumentHTTPStatus)" : nil
                 )
             }
         }
@@ -259,9 +268,11 @@ extension Tab: WKNavigationDelegate {
                 }
             }
         }
+        self.onDidFinishNavigation?()
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if navigation === self.offlineNavigation { return }
         let navSeq = sequence(for: navigation) ?? self.navigationSeq
         guard navSeq >= self.navigationSeq else { return }
         self.committedNavigationSeq = navSeq
@@ -273,11 +284,18 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if self.isPendingOfflineHTML || navigation === self.offlineNavigation {
+            self.offlineNavigation = navigation
+            self.isPendingOfflineHTML = false
+            self.isShowingOfflinePage = true
+            return
+        }
         let navSeq = sequence(for: navigation) ?? self.navigationSeq
         guard navSeq >= self.navigationSeq else { return }
         self.currentNavigation = navigation
         self.lastNavigationStartTime = Date()
         self.lastNavigationError = nil
+        self.lastDocumentHTTPStatus = 200
         if navigation !== self.offlineNavigation {
             self.isShowingOfflinePage = false
         }
@@ -324,13 +342,29 @@ extension Tab: WKNavigationDelegate {
         lastNavigationFinishTime = Date()
         lastNavigationError = error.localizedDescription
         lastFailedNavigationSeq = navigationSeq
+        if let idx = self.networkEntries.lastIndex(where: { $0.type == "document" }) {
+            let old = self.networkEntries[idx]
+            let elapsed = self.lastNavigationStartTime.map { Int(Date().timeIntervalSince($0) * 1000.0) } ?? old.durationMs
+            self.networkEntries[idx] = NetworkEntry(
+                id: old.id,
+                method: old.method,
+                url: old.url,
+                status: 0,
+                durationMs: max(0, elapsed),
+                timestamp: old.timestamp,
+                type: "document",
+                error: error.localizedDescription
+            )
+        }
 
         if DinoOfflinePage.isOfflineError(error) {
             isShowingOfflinePage = true
             title = "uh oh! your internets broken"
             let targetURL = url ?? URL(string: "about:blank")!
             let offlineHTML = DinoOfflinePage.html(for: targetURL, error: error)
+            isPendingOfflineHTML = true
             offlineNavigation = webView.loadHTMLString(offlineHTML, baseURL: targetURL)
+            isPendingOfflineHTML = false
             return
         }
 

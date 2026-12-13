@@ -91,14 +91,15 @@ extension DinoCLIClient {
             return
         }
 
-        if sub == "switch" {
+        if sub == "switch" || sub == "focus" {
+            let verb = sub ?? "switch"
             guard args.positionals.count > 1 else {
-                emitError("dino tab switch: tab ID or index required (e.g. 'dino tab switch 1')")
+                emitError("dino tab \(verb): tab ID or index required (e.g. 'dino tab \(verb) 1')")
                 throw CLIExitError(code: 1)
             }
             let target = args.positionals[1]
             guard let resolvedId = try resolveTabId(target, port: port, socketPath: socketPath) else {
-                emitError("dino tab switch: could not resolve tab '\(target)'")
+                emitError("dino tab \(verb): could not resolve tab '\(target)'")
                 throw CLIExitError(code: 1)
             }
 

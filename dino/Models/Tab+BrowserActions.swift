@@ -110,13 +110,9 @@ extension Tab {
             return
         }
 
-        observers.forEach { $0.invalidate() }
-        observers.removeAll()
-        webView.stopLoading()
-        detachContentHandlers(from: webView.configuration.userContentController)
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
-        webView.tab = nil
+        if let existing = webViewIfLoaded {
+            cleanupWebView(existing)
+        }
 
         let clonedConfig = (targetConfig.copy() as? WKWebViewConfiguration) ?? targetConfig
         let newUCC = clonedConfig.userContentController
@@ -124,8 +120,7 @@ extension Tab {
         let newWebView = Tab.makeConfiguredWebView(configuration: clonedConfig)
         self.activeExtensionHost = host
         objectWillChange.send()
-        self.webView = newWebView
-        bindWebView(newWebView, userContentController: newUCC)
+        replaceWebView(newWebView, userContentController: newUCC)
     }
 
     func goBack() {

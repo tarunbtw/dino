@@ -316,4 +316,47 @@ final class WebKitIntegrationTests: XCTestCase {
         await thirdTask.value
         XCTAssertTrue(thirdAcquired)
     }
+
+    func testColdTierReclaimsWebViewAndRehydratesAndOfflineLoadHasNoFake200() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("dino-cold-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let pageURL = tmpDir.appendingPathComponent("page.html")
+        try "<!doctype html><html><title>Cold Test</title><body><button id='btn'>OK</button></body></html>"
+            .write(to: pageURL, atomically: true, encoding: .utf8)
+
+        let tab = Tab(initialURL: nil, isIncognito: true)
+        defer { tab.cleanup() }
+        tab.load(url: pageURL)
+
+        let loadDeadline = Date().addingTimeInterval(5.0)
+        while tab.isLoading && Date() < loadDeadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNotNil(tab.webViewIfLoaded)
+        XCTAssertEqual(tab.url?.lastPathComponent, "page.html")
+
+        tab.dehydrateToCold(force: true)
+        XCTAssertEqual(tab.tier, .cold)
+        XCTAssertNil(tab.webViewIfLoaded)
+        XCTAssertEqual(tab.url?.lastPathComponent, "page.html")
+
+        tab.hydrateToHot()
+        XCTAssertEqual(tab.tier, .hot)
+        XCTAssertNotNil(tab.webViewIfLoaded)
+
+        // Verify offline/dead-port failure records error and never adds a spurious 200 document entry
+        let deadTab = Tab(initialURL: nil, isIncognito: true)
+        defer { deadTab.cleanup() }
+        deadTab.load(url: URL(string: "http://127.0.0.1:59999/dead")!)
+        let failDeadline = Date().addingTimeInterval(5.0)
+        while deadTab.lastNavigationError == nil && Date() < failDeadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertNotNil(deadTab.lastNavigationError)
+        XCTAssertFalse(deadTab.networkEntries.contains(where: { $0.type == "document" && $0.status == 200 }))
+    }
 }

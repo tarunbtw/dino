@@ -327,6 +327,7 @@
                 } else {
                     iframes = Array.prototype.slice.call(document.querySelectorAll('iframe'));
                 }
+                var processedFrameBoxes = {};
                 for (var fi = 0; fi < iframes.length; fi++) {
                     var ifr = iframes[fi];
                     var ifrRect = ifr.getBoundingClientRect();
@@ -336,6 +337,7 @@
 
                     var frameId = ifr.getAttribute('data-dino-frame') || ('f' + (fi + 1));
                     ifr.setAttribute('data-dino-frame', frameId);
+                    processedFrameBoxes[frameId] = ifrRect;
 
                     try {
                         ifr.contentWindow.postMessage({ type: '__dino_frame_request_scan', __nonce: window.__dino_bridge_nonce || '', frameId: frameId }, '*');
@@ -469,6 +471,60 @@
                     }
                 }
 
+                // Append nested cross-origin frame elements reported via intermediate parent frames (e.g. f2.1)
+                if (window.__dino_frames) {
+                    var nestedKeys = Object.keys(window.__dino_frames).sort();
+                    for (var nki = 0; nki < nestedKeys.length; nki++) {
+                        var nfId = nestedKeys[nki];
+                        if (processedFrameBoxes[nfId] || nfId.indexOf('.') === -1) continue;
+                        var rootFid = nfId.split('.')[0];
+                        var rootRect = processedFrameBoxes[rootFid];
+                        if (!rootRect) continue;
+                        var nfData = window.__dino_frames[nfId];
+                        if (!nfData || !nfData.elements || !nfData.elements.length) continue;
+                        var nOffX = rootRect.left + (nfData.offsetX || 0);
+                        var nOffY = rootRect.top + (nfData.offsetY || 0);
+                        for (var nfei = 0; nfei < nfData.elements.length; nfei++) {
+                            var nfel = nfData.elements[nfei];
+                            var nAbsX = Math.round(nOffX + nfel.bounds.x);
+                            var nAbsY = Math.round(nOffY + nfel.bounds.y);
+                            var nInVp = (Math.min(vpW, rootRect.right, nAbsX + nfel.bounds.width) > Math.max(0, rootRect.left, nAbsX)) &&
+                                        (Math.min(vpH, rootRect.bottom, nAbsY + nfel.bounds.height) > Math.max(0, rootRect.top, nAbsY));
+                            results.push({
+                                id: nfId + ':' + nfel.id,
+                                tag: nfel.tag,
+                                role: nfel.role,
+                                text: nfel.text,
+                                value: nfel.value,
+                                type: nfel.type,
+                                className: null,
+                                domId: nfel.domId || null,
+                                rank: null,
+                                isObscured: false,
+                                inViewport: nInVp,
+                                hasContextMenu: Boolean(nfel.hasContextMenu),
+                                disabled: Boolean(nfel.disabled),
+                                checked: Boolean(nfel.checked),
+                                selected: Boolean(nfel.selected),
+                                focused: false,
+                                readOnly: Boolean(nfel.readOnly),
+                                isInShadowRoot: false,
+                                src: null,
+                                alt: null,
+                                href: null,
+                                bounds: { x: nAbsX, y: nAbsY, width: nfel.bounds.width, height: nfel.bounds.height },
+                                box: [nAbsY, nAbsX, nfel.bounds.width, nfel.bounds.height],
+                                norm: [
+                                    Math.max(0, Math.min(1000, Math.round((nAbsY / Math.max(1, vpH)) * 1000))),
+                                    Math.max(0, Math.min(1000, Math.round((nAbsX / Math.max(1, vpW)) * 1000))),
+                                    Math.max(0, Math.min(1000, Math.round(((nAbsY + nfel.bounds.height) / Math.max(1, vpH)) * 1000))),
+                                    Math.max(0, Math.min(1000, Math.round(((nAbsX + nfel.bounds.width) / Math.max(1, vpW)) * 1000)))
+                                ]
+                            });
+                        }
+                    }
+                }
+
                 if (!this.elementsBounds) this.elementsBounds = {};
                 for (var ri = 0; ri < results.length; ri++) {
                     var rItem = results[ri];
@@ -596,10 +652,45 @@
                 if (trackedInfo) headerParts.push('Tracked: +' + trackedInfo.added + ' -' + trackedInfo.removed);
                 headerParts.push('URL: ' + safeDisplayUrl);
 
+                var IMPLICIT_ROLES = {
+                    a: 'link', button: 'button', input: 'textbox', textarea: 'textbox',
+                    select: 'combobox', img: 'img', h1: 'heading', h2: 'heading', h3: 'heading',
+                    h4: 'heading', h5: 'heading', h6: 'heading', li: 'listitem', p: 'paragraph',
+                    td: 'cell', th: 'columnheader', tr: 'row', table: 'table', summary: 'button'
+                };
+                function compactElementForJSON(item, includeCoordsFlag) {
+                    var out = {
+                        id: item.id,
+                        tag: item.tag,
+                        text: item.text || ''
+                    };
+                    if (includeCoordsFlag && item.bounds) out.bounds = item.bounds;
+                    if (item.role && item.role !== item.tag && IMPLICIT_ROLES[item.tag] !== item.role) out.role = item.role;
+                    if (item.value !== null && item.value !== undefined && item.value !== '') out.value = item.value;
+                    if (item.type) out.type = item.type;
+                    if (item.domId) out.domId = item.domId;
+                    if (item.href) out.href = item.href;
+                    if (item.src) out.src = item.src;
+                    if (item.alt) out.alt = item.alt;
+                    if (item.isNew) out.isNew = true;
+                    if (item.disabled) out.disabled = true;
+                    if (item.checked) out.checked = true;
+                    if (item.selected) out.selected = true;
+                    if (item.focused) out.focused = true;
+                    if (item.readOnly) out.readOnly = true;
+                    if (item.isObscured) out.isObscured = true;
+                    if (item.hasContextMenu) out.hasContextMenu = true;
+                    if (item.isInShadowRoot) out.isInShadowRoot = true;
+                    if (includeCoordsFlag && item.inViewport === false) out.inViewport = false;
+                    if (includeCoordsFlag && item.norm) out.norm = item.norm;
+                    return out;
+                }
+
                 var hasMoreBeyondLimit = (limit >= 0 && offset + limit < totalCount);
+                var sectionLabel = includeText ? 'Page Elements' : 'Interactive Elements';
                 var summaryLines = [
                     '[' + headerParts.join(' | ') + ']',
-                    'Interactive Elements (' + pagedItems.length + ' of ' + totalCount + (hasMoreBeyondLimit ? ' | pass limit/offset for more' : '') + '):'
+                    sectionLabel + ' (' + pagedItems.length + ' of ' + totalCount + (hasMoreBeyondLimit ? ' | pass limit/offset for more' : '') + '):'
                 ];
 
                 var includeCoords = Boolean(options.coords || options.includeCoords);
@@ -610,12 +701,12 @@
                         desc += ' [' + item.norm.join(',') + ']';
                     }
                     if (item.isNew) desc += ' [NEW]';
-                    if (item.depth !== undefined && item.depth > 0) desc += ' (d=' + item.depth + ')';
+                    if (depthLimit !== null && item.depth !== undefined && item.depth > 0) desc += ' (d=' + item.depth + ')';
                     if (item.rank) desc += ' #' + item.rank;
                     desc += ' <' + item.tag;
                     if (item.domId) desc += ' id="' + item.domId + '"';
                     if (item.type) desc += ' type="' + item.type + '"';
-                    if (item.role && item.role !== item.tag) desc += ' role="' + item.role + '"';
+                    if (item.role && item.role !== item.tag && IMPLICIT_ROLES[item.tag] !== item.role) desc += ' role="' + item.role + '"';
                     if (item.href) {
                         var h = item.href;
                         if (h.length > 50) h = h.substring(0, 47) + '...';
@@ -626,7 +717,7 @@
                         if (s.length > 40) s = s.substring(0, 37) + '...';
                         desc += ' src="' + s + '"';
                     }
-                    if (item.className) {
+                    if ((item.tag === 'div' || item.tag === 'span') && !item.domId && !item.text && item.className) {
                         var c = item.className;
                         if (c.length > 25) c = c.substring(0, 22) + '...';
                         desc += ' class="' + c + '"';
@@ -638,7 +729,7 @@
                     if (item.selected) desc += ' selected';
                     if (item.focused) desc += ' focused';
                     if (item.isInShadowRoot) desc += ' shadow';
-                    if (!item.inViewport) desc += ' (offscreen)';
+                    if (!item.inViewport && !includeText) desc += ' (offscreen)';
                     desc += '>';
                     if (item.hasContextMenu) desc += ' (context-menu)';
                     if (item.tag === 'canvas') desc += ' (interactive-canvas)';
@@ -674,7 +765,7 @@
                     totalElements: totalCount,
                     filteredTotal: totalCount,
                     unfilteredTotal: results.length,
-                    elements: pagedItems,
+                    elements: pagedItems.map(function(it) { return compactElementForJSON(it, includeCoords); }),
                     summary: fullSummary,
                     securityBoundary: { untrusted: true, origin: displayUrl },
                     tokenEstimate: tokenEst

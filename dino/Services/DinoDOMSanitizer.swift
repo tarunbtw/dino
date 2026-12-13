@@ -57,6 +57,33 @@ enum DinoDOMSanitizer {
             .replacingOccurrences(of: ">", with: "&gt;")
     }
 
+    /// Strips prompt-injection boundary breakout markers from untrusted text.
+    static func stripBreakoutTokens(_ text: String) -> String {
+        var clean = text
+        clean = clean.replacingOccurrences(
+            of: #"<!--\s*(?:BEGIN|END)\s+UNTRUSTED\s+WEB\s+CONTENT[^>]*-->"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        clean = clean.replacingOccurrences(
+            of: #"</?\s*untrusted_web_page[^>]*>"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        return clean
+    }
+
+    /// Sanitizes, strips delimiter breakout tokens, and fences untrusted text in boundary comments.
+    static func wrapUntrusted(_ text: String, source: String) -> String {
+        let safeSource = stripBreakoutTokens(source).replacingOccurrences(of: "\n", with: " ")
+        let safeBody = stripBreakoutTokens(sanitize(text: text))
+        return """
+        <!-- BEGIN UNTRUSTED WEB CONTENT (source: \(safeSource)) -->
+        \(safeBody)
+        <!-- END UNTRUSTED WEB CONTENT -->
+        """
+    }
+
     /// Fences untrusted webpage content inside clear structural XML delimiters.
     static func frameUntrustedContent(domTree: String, url: URL?, title: String) -> String {
         let rawURL = url?.absoluteString ?? "about:blank"

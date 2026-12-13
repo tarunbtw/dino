@@ -15,6 +15,9 @@ extension DinoCLIClient {
 
         if args.boolFlag(["--all"]) {
             queryItems.append("viewportOnly=false")
+            if args.stringOption(["--limit"]) == nil {
+                queryItems.append("unrestricted=true")
+            }
         } else if args.boolFlag(["--viewport", "-v", "--viewportOnly"]) {
             queryItems.append("viewportOnly=true")
         }
@@ -32,7 +35,7 @@ extension DinoCLIClient {
         }
         if let limit = args.stringOption(["--limit"]) {
             queryItems.append("limit=\(encodeQueryComponent(limit))")
-        } else {
+        } else if !args.boolFlag(["--all"]) {
             queryItems.append("limit=50")
         }
         if let offset = args.stringOption(["--offset"]) {
@@ -177,7 +180,9 @@ extension DinoCLIClient {
         } else {
             let roleStr = json["role"] as? String ?? "generic"
             let tagStr = json["tag"] as? String ?? ""
-            let textStr = (json["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let textStr = DinoDOMSanitizer.stripBreakoutTokens(
+                DinoDOMSanitizer.sanitize(text: json["text"] as? String ?? "")
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
             let snippet = textStr.count > 40 ? String(textStr.prefix(37)) + "..." : textStr
             emitOutput("[\(ref)] role: \(roleStr) tag: <\(tagStr)> text: \"\(snippet)\"")
         }
@@ -354,15 +359,21 @@ extension DinoCLIClient {
             throw CLIExitError(code: 1)
         }
 
+        let rawExtract: String
         if let json = resp.jsonObject, let data = json["data"] {
             if let prettyData = try? JSONSerialization.data(withJSONObject: data, options: [.prettyPrinted]),
                let prettyStr = String(data: prettyData, encoding: .utf8) {
-                emitOutput(prettyStr)
+                rawExtract = prettyStr
             } else {
-                emitOutput("\(data)")
+                rawExtract = "\(data)"
             }
         } else {
-            emitOutput(resp.bodyString)
+            rawExtract = resp.bodyString
+        }
+        if args.boolFlag(["--json", "-j"]) {
+            emitOutput(DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: rawExtract)))
+        } else {
+            emitOutput(DinoDOMSanitizer.wrapUntrusted(rawExtract, source: "extract"))
         }
         return
     }

@@ -10,7 +10,9 @@
 
         function stripBreakoutTokens(str) {
             if (!str || typeof str !== 'string') return '';
-            return str.replace(/<!--\s*(?:BEGIN|END)\s+UNTRUSTED\s+WEB\s+CONTENT[^>]*-->/gi, '');
+            return str
+                .replace(/<!--\s*(?:BEGIN|END)\s+UNTRUSTED\s+WEB\s+CONTENT[^>]*-->/gi, '')
+                .replace(/<\/?\s*untrusted_web_page[^>]*>/gi, '');
         }
 
         function resolveLiveElement(dino, id) {
@@ -29,10 +31,10 @@
             return null;
         }
 
-        // Parses frame-qualified target ID (strict 'f<num>:<ref>' pattern)
+        // Parses frame-qualified target ID (strict 'f<num>[.<num>]:<ref>' pattern)
         function parseFrameTarget(id) {
             if (!id || typeof id !== 'string') return null;
-            var match = id.trim().match(/^(f\d+):([a-z0-9_-]+)$/i);
+            var match = id.trim().match(/^(f\d+(?:\.\d+)*):([a-z0-9_-]+)$/i);
             if (!match) return null;
             return {
                 frameId: match[1].toLowerCase(),
@@ -94,9 +96,7 @@
                     if (containerInput) return containerInput;
                 }
             }
-            // Document fallback if page has an input[type="file"]
-            var docFallback = node.ownerDocument || document;
-            return docFallback.querySelector ? docFallback.querySelector('input[type="file"]') : null;
+            return null;
         }
 
         function getClassString(node) {
@@ -488,9 +488,14 @@
                                 }
                             } catch(err) {}
                         }
+                        if (!matchedId && e.data.frameId) {
+                            matchedId = String(e.data.frameId);
+                        }
                         if (matchedId) {
                             window.__dino_frames[matchedId] = {
                                 frameId: matchedId,
+                                offsetX: e.data.offsetX || 0,
+                                offsetY: e.data.offsetY || 0,
                                 url: e.data.url,
                                 title: e.data.title,
                                 elements: e.data.elements || [],

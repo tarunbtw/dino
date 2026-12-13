@@ -180,6 +180,16 @@ extension DinoAgentServer {
             if mode.isEmpty { mode = "auto" }
 
             guard let activeTab = requireTab(id: tid, connection: connection, origin: origin) else { return true }
+            let isTabOpen: () -> Bool = { [weak self, weak activeTab] in
+                guard let self, let activeTab else { return false }
+                return self.store?.tabs.contains(where: { $0.id == activeTab.id }) == true
+            }
+            @discardableResult
+            func abortIfTabClosed() -> Bool {
+                guard !isTabOpen() else { return false }
+                sendError(connection: connection, status: "410 Gone", code: "TAB_CLOSED", message: "Target tab was closed while waiting", origin: origin)
+                return true
+            }
 
             switch mode {
             case "auto", "default":
@@ -373,6 +383,7 @@ extension DinoAgentServer {
                 await activeTab.driver.ensureDinoScriptInjected()
                 var found = false
                 while Date().timeIntervalSince(startTime) < maxDuration {
+                    if abortIfTabClosed() { return true }
                     if !activeTab.isLoading {
                         let res = (try? await activeTab.driver.evalIsolated(checkScript)) as? Bool ?? false
                         if res {
@@ -394,6 +405,7 @@ extension DinoAgentServer {
                 var lastActivity = Date()
                 var prevCount = activeTab.networkEntries.count
                 while Date().timeIntervalSince(startTime) < (Double(timeoutMs) / 1000.0) {
+                    if abortIfTabClosed() { return true }
                     try? await Task.sleep(nanoseconds: 50_000_000)
                     let currentCount = activeTab.networkEntries.count
                     if currentCount != prevCount {
@@ -414,6 +426,7 @@ extension DinoAgentServer {
                 let startTime = Date()
 
                 while Date().timeIntervalSince(startTime) < (Double(timeoutMs) / 1000.0) {
+                    if abortIfTabClosed() { return true }
                     try? await Task.sleep(nanoseconds: 50_000_000)
                     let curUrl = activeTab.url?.absoluteString ?? ""
                     let decodedUrl = curUrl.removingPercentEncoding ?? curUrl
@@ -493,6 +506,7 @@ extension DinoAgentServer {
                 await activeTab.driver.ensureDinoScriptInjected()
                 var matched = false
                 while Date().timeIntervalSince(startTime) < maxDuration {
+                    if abortIfTabClosed() { return true }
                     if !activeTab.isLoading {
                         let res = (try? await activeTab.driver.evalIsolated(checkTextScript)) as? Bool ?? false
                         if res {
@@ -551,6 +565,7 @@ extension DinoAgentServer {
                 await activeTab.driver.ensureDinoScriptInjected()
                 var matched = false
                 while Date().timeIntervalSince(startTime) < maxDuration {
+                    if abortIfTabClosed() { return true }
                     if !activeTab.isLoading {
                         let res = (try? await activeTab.driver.evalIsolated(checkStateScript)) as? Bool ?? false
                         if res {

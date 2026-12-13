@@ -22,6 +22,10 @@ extension DinoAgentServer {
             } else if let qn = queryItem("name"), !qn.isEmpty {
                 name = qn
             }
+            guard manager.playbookFileURL(for: name) != nil else {
+                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PLAYBOOK_NAME", message: "Invalid playbook name '\(name)'", origin: origin)
+                return true
+            }
             manager.startRecording(name: name)
             sendJSON(connection: connection, object: [
                 "success": true,
@@ -114,7 +118,14 @@ extension DinoAgentServer {
                 sendError(connection: connection, status: "400 Bad Request", code: "MISSING_NAME", message: "Missing required 'name'", origin: origin)
                 return true
             }
-            manager.delete(name: playbookName)
+            guard manager.playbookFileURL(for: playbookName) != nil else {
+                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PLAYBOOK_NAME", message: "Invalid playbook name '\(playbookName)'", origin: origin)
+                return true
+            }
+            guard manager.delete(name: playbookName) else {
+                sendError(connection: connection, status: "404 Not Found", code: "NOT_FOUND", message: "Playbook '\(playbookName)' not found", origin: origin)
+                return true
+            }
             sendJSON(connection: connection, object: [
                 "success": true,
                 "deleted": playbookName

@@ -215,8 +215,10 @@ final class SettingsStore: ObservableObject {
 
     init() {
         loadBookmarks()
-        reloadBackdropImage()
-        NSApp?.appearance = currentAppearance
+        if !DinoHeadlessManager.isHeadless {
+            reloadBackdropImage()
+            NSApp?.appearance = currentAppearance
+        }
     }
 
     var currentAppearance: NSAppearance? {
