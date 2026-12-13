@@ -1,5 +1,6 @@
 import XCTest
 import CryptoKit
+import Security
 @testable import Dino
 
 @MainActor
@@ -504,6 +505,65 @@ final class CoreUnitTests: XCTestCase {
         var tampered = crx
         tampered[tampered.count - 1] ^= 0xFF
         XCTAssertThrowsError(try CrxDownloader.verifyCRX3(data: tampered, expectedID: extID))
+
+        // Verify RSA PKCS#1 v1.5 SHA-256 (field 2, matching Chrome Web Store CRX3 packages)
+        func derLength(_ count: Int) -> Data {
+            if count < 0x80 { return Data([UInt8(count)]) }
+            var lenBytes: [UInt8] = []
+            var v = count
+            while v > 0 {
+                lenBytes.insert(UInt8(v & 0xFF), at: 0)
+                v >>= 8
+            }
+            return Data([UInt8(0x80 | lenBytes.count)] + lenBytes)
+        }
+        func wrapRSAPKCS1InSPKI(_ pkcs1: Data) -> Data {
+            let algID = Data([0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00])
+            let bitPayload = Data([0x00]) + pkcs1
+            let bitString = Data([0x03]) + derLength(bitPayload.count) + bitPayload
+            let body = algID + bitString
+            return Data([0x30]) + derLength(body.count) + body
+        }
+
+        let rsaAttrs: [CFString: Any] = [
+            kSecAttrKeyType: kSecAttrKeyTypeRSA,
+            kSecAttrKeySizeInBits: 2048
+        ]
+        guard let rsaPriv = SecKeyCreateRandomKey(rsaAttrs as CFDictionary, nil),
+              let rsaPub = SecKeyCopyPublicKey(rsaPriv),
+              let rsaPKCS1 = SecKeyCopyExternalRepresentation(rsaPub, nil) as Data? else {
+            return XCTFail("Failed to generate RSA test keypair")
+        }
+        let rsaSPKI = wrapRSAPKCS1InSPKI(rsaPKCS1)
+        let rsaCrxID = Data(SHA256.hash(data: rsaSPKI).prefix(16))
+        let rsaExtID = CrxDownloader.extensionIDString(from16Bytes: rsaCrxID)
+        let rsaSignedHeader = pbField(1, bytes: rsaCrxID)
+
+        var rsaToSign = Data("CRX3 SignedData\0".utf8)
+        var rsaSignedLenLE = UInt32(rsaSignedHeader.count).littleEndian
+        withUnsafeBytes(of: &rsaSignedLenLE) { rsaToSign.append(contentsOf: $0) }
+        rsaToSign.append(rsaSignedHeader)
+        rsaToSign.append(zipPayload)
+
+        guard let rsaSig = SecKeyCreateSignature(rsaPriv, .rsaSignatureMessagePKCS1v15SHA256, rsaToSign as CFData, nil) as Data? else {
+            return XCTFail("Failed to sign RSA CRX3 test payload")
+        }
+        let rsaProof = pbField(1, bytes: rsaSPKI) + pbField(2, bytes: rsaSig)
+        let rsaHeader = pbField(2, bytes: rsaProof) + pbField(10000, bytes: rsaSignedHeader)
+        var rsaCrx = Data("Cr24".utf8)
+        var rsaVersionLE = UInt32(3).littleEndian
+        var rsaHdrSizeLE = UInt32(rsaHeader.count).littleEndian
+        withUnsafeBytes(of: &rsaVersionLE) { rsaCrx.append(contentsOf: $0) }
+        withUnsafeBytes(of: &rsaHdrSizeLE) { rsaCrx.append(contentsOf: $0) }
+        rsaCrx.append(rsaHeader)
+        rsaCrx.append(zipPayload)
+
+        let rsaExtracted = try CrxDownloader.verifyCRX3(data: rsaCrx, expectedID: rsaExtID)
+        XCTAssertEqual(rsaExtracted, zipPayload)
+
+        var tamperedRSA = rsaCrx
+        tamperedRSA[tamperedRSA.count - 1] ^= 0xFF
+        XCTAssertThrowsError(try CrxDownloader.verifyCRX3(data: tamperedRSA, expectedID: rsaExtID))
     }
 
     func testZipAuditRejectsTraversalAndSymlinks() {

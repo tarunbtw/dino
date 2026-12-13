@@ -61,7 +61,7 @@ final class ExtensionWindow: NSObject, WKWebExtensionWindow {
 
     func isFocused(for context: WKWebExtensionContext) -> Bool {
         if let nsWindow {
-            return nsWindow.isKeyWindow
+            return nsWindow.isKeyWindow || (ExtensionPopup.shared.isUp && manager.activeExtensionWindow === self)
         }
         return manager.activeExtensionWindow === self
     }

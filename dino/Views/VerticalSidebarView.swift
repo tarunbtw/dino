@@ -100,7 +100,8 @@ struct VerticalSidebarView: View {
                     newTabRow
                 }
                 .padding(.horizontal, 8)
-                .padding(.top, 2)
+                .padding(.top, 8)
+                .padding(.bottom, 8)
                 .contextMenu {
                     Button("New Tab Group", systemImage: "folder.badge.plus") {
                         store.createTabGroup()
@@ -108,6 +109,16 @@ struct VerticalSidebarView: View {
                 }
             }
             .scrollIndicators(.hidden)
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 10)
+                    Rectangle()
+                        .fill(.black)
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 10)
+                }
+            }
             .coordinateSpace(name: "VerticalSidebarSpace")
             .onPreferenceChange(TabGroupBoundsPreferenceKey.self) { newFrames in
                 if groupFrames != newFrames {
@@ -367,6 +378,7 @@ struct VerticalTabRowView: View {
     let onDragEnded: (CGFloat, CGPoint) -> Void
 
     @State private var isHovered: Bool = false
+    @State private var isCloseHovered: Bool = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -379,6 +391,21 @@ struct VerticalTabRowView: View {
                 .truncationMode(.tail)
                 .foregroundStyle(isActive ? Theme.ink : Theme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+            if isHovered {
+                Button(action: {
+                    store.closeTab(id: tab.id)
+                }) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(isCloseHovered ? Theme.ink : Theme.faint)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(TactilePressStyle(scale: 0.92))
+                .onHover { isCloseHovered = $0 }
+                .help("Close tab (⌘W)")
+            }
         }
         .padding(.horizontal, 10)
         .frame(height: Theme.rowHeight)
@@ -388,32 +415,6 @@ struct VerticalTabRowView: View {
             } else {
                 RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
                     .fill(isHovered ? Theme.hover : Color.clear)
-            }
-        }
-        .overlay(alignment: .trailing) {
-            if isHovered {
-                HStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [.clear, isActive ? Theme.activeTab : Theme.surfaceHover],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: 14)
-
-                    Button(action: {
-                        store.closeTab(id: tab.id)
-                    }) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(Theme.faint)
-                            .frame(width: 20, height: 20)
-                            .background(isActive ? Theme.activeTab : Theme.surfaceHover, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(TactilePressStyle(scale: 0.92))
-                    .help("Close tab (⌘W)")
-                }
-                .padding(.trailing, 7)
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
@@ -433,7 +434,10 @@ struct VerticalTabRowView: View {
                     onDragEnded(value.translation.height, value.location)
                 }
         )
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            isHovered = hovering
+            if !hovering { isCloseHovered = false }
+        }
         .help(displayTitle)
         .contextMenu {
             Button("Reload") {
@@ -643,7 +647,7 @@ private struct SidebarAddressBar: View {
         .animation(.easeOut(duration: 0.15), value: isHovering)
         .padding(.horizontal, 8)
         .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.bottom, 4)
     }
 }
 
@@ -688,6 +692,6 @@ private struct EmptyAddressBar: View {
         .animation(.easeOut(duration: 0.15), value: isHovering)
         .padding(.horizontal, 8)
         .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.bottom, 4)
     }
 }

@@ -177,14 +177,14 @@ struct UpdaterSettingsRows: View {
         } else {
             switch updater.stage {
             case .ready(let release):
-                Button("Install \(release.version)") {
-                    updater.install()
+                Button("Relaunch to \(release.version)") {
+                    updater.relaunch()
                 }
                 .buttonStyle(SettingsActionButtonStyle(prominent: true))
 
-            case .waiting:
-                Button("Relaunch Dino") {
-                    updater.relaunch()
+            case .waiting(let release):
+                Button("Install \(release.version)") {
+                    updater.install()
                 }
                 .buttonStyle(SettingsActionButtonStyle(prominent: true))
 
