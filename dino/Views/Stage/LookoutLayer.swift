@@ -12,7 +12,6 @@ import AppKit
 /// Displays a link preview with no bulky window frame, paired with smooth scale-up growth when kept as a tab.
 struct LookoutLayer: View {
     @ObservedObject var store: BrowserStore
-    @ObservedObject var settings: SettingsStore
     let tab: Tab
 
     @State private var growth: CGFloat = 0

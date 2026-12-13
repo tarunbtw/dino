@@ -199,31 +199,6 @@ extension DinoCLIManager {
         }
     }
 
-    /// Returns any running Dino PID (GUI or worker) if alive.
-    static func getRunningPID() -> pid_t? {
-        if let gui = getRunningGUIPID() {
-            return gui
-        }
-        let workers = getRunningWorkers()
-        if let first = workers.first {
-            return first.pid
-        }
-        let path = legacyPidFilePath
-        guard let content = try? String(contentsOfFile: path, encoding: .utf8),
-              let pid = Int32(content.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            return nil
-        }
-        let res = kill(pid, 0)
-        if res == 0 || errno == EPERM {
-            return pid
-        } else if errno == ESRCH {
-            unlink(path)
-            return nil
-        } else {
-            return pid
-        }
-    }
-
     /// Resolves the intended endpoint (worker vs GUI) for CLI driver commands.
     static func resolveTargetEndpoint(
         explicitPort: UInt16? = nil,
@@ -603,56 +578,5 @@ extension DinoCLIManager {
         }
         termSource.resume()
         sigtermSource = termSource
-    }
-
-    // MARK: - HTTP Status Probe
-
-    struct StatusProbeResult {
-        let mode: String
-        let tabCount: Int
-        let port: Int
-        let socketPath: String
-    }
-
-    static func probeStatus(port: UInt16) -> StatusProbeResult? {
-        let sock = DinoUnixSocketBridge.defaultSocketPath
-        if FileManager.default.fileExists(atPath: sock),
-           let resp = DinoCLIClient.sendUnixSocketRequest(method: "GET", path: "/status", body: nil, socketPath: sock, timeoutSeconds: 1),
-           resp.statusCode == 200, let json = resp.jsonObject {
-            let mode = (json["mode"] as? String) ?? "daemon"
-            let tabCount = (json["tabCount"] as? Int) ?? (json["tabsCount"] as? Int) ?? 0
-            let p = (json["port"] as? Int) ?? Int(port)
-            let unixSocket = json["unixSocket"] as? [String: Any]
-            let socketPath = (unixSocket?["path"] as? String) ?? sock
-            return StatusProbeResult(mode: mode, tabCount: tabCount, port: p, socketPath: socketPath)
-        }
-
-        guard let url = URL(string: "http://127.0.0.1:\(port)/status") else { return nil }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 0.6
-        let token = DinoAgentServer.loadOrCreateAgentToken()
-        if !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-
-        let semaphore = DispatchSemaphore(value: 0)
-        var result: StatusProbeResult? = nil
-
-        let task = URLSession.shared.dataTask(with: request) { data, _, _ in
-            defer { semaphore.signal() }
-            guard let data = data,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return
-            }
-            let mode = (json["mode"] as? String) ?? "daemon"
-            let tabCount = (json["tabCount"] as? Int) ?? (json["tabsCount"] as? Int) ?? 0
-            let port = (json["port"] as? Int) ?? Int(port)
-            let unixSocket = json["unixSocket"] as? [String: Any]
-            let socketPath = (unixSocket?["path"] as? String) ?? DinoUnixSocketBridge.defaultSocketPath
-            result = StatusProbeResult(mode: mode, tabCount: tabCount, port: port, socketPath: socketPath)
-        }
-        task.resume()
-        _ = semaphore.wait(timeout: .now() + 0.7)
-        return result
     }
 }

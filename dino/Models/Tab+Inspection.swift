@@ -6,7 +6,6 @@
 import SwiftUI
 import WebKit
 import Combine
-import UniformTypeIdentifiers
 
 extension Tab {
     func toggleMediaPlayback() {

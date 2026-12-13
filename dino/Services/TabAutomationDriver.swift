@@ -9,7 +9,6 @@
 
 import AppKit
 import WebKit
-import PDFKit
 
 /// Thread-safe single-shot guard ensuring CheckedContinuation resumes at most once.
 nonisolated final class ResumeOnce<Value>: @unchecked Sendable {
@@ -340,7 +339,6 @@ final class TabAutomationDriver {
 
     private func executeAction(_ action: DinoAction) async throws -> DinoActionResult {
         let (tab, webView) = try requireTab()
-        tab.lastActionTime = Date()
         if let dp = action.dialogPolicy {
             tab.dialogPolicy = dp
         }

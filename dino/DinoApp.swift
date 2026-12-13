@@ -121,11 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApplication.shared.setActivationPolicy(.accessory)
             if let guiPid = DinoCLIManager.getRunningGUIPID(),
                let guiApp = NSRunningApplication(processIdentifier: guiPid) {
-                if #available(macOS 14.0, *) {
-                    guiApp.activate()
-                } else {
-                    guiApp.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
-                }
+                guiApp.activate()
                 return true
             }
 

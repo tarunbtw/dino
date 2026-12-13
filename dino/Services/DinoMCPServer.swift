@@ -323,13 +323,13 @@ nonisolated final class DinoMCPServer {
             if let o = args["offset"] as? Int { qs.append("offset=\(o)") }
             if let v = args["viewportOnly"] as? Bool, v { qs.append("viewportOnly=true") }
             if let it = args["includeText"] as? Bool { qs.append("includeText=\(it)") }
-            if let m = args["mode"] as? String { qs.append("mode=\(encodeQuery(m))") }
-            if let r = args["role"] as? String { qs.append("role=\(encodeQuery(r))") }
-            if let txt = args["text"] as? String { qs.append("text=\(encodeQuery(txt))") }
-            if let tgt = args["target"] as? String { qs.append("target=\(encodeQuery(tgt))") }
+            if let m = args["mode"] as? String { qs.append("mode=\(URLParser.encodeQueryComponent(m))") }
+            if let r = args["role"] as? String { qs.append("role=\(URLParser.encodeQueryComponent(r))") }
+            if let txt = args["text"] as? String { qs.append("text=\(URLParser.encodeQueryComponent(txt))") }
+            if let tgt = args["target"] as? String { qs.append("target=\(URLParser.encodeQueryComponent(tgt))") }
             if let d = args["depth"] as? Int { qs.append("depth=\(d)") }
             if let trk = args["track"] as? Bool, trk { qs.append("track=true") }
-            if let t = args["tabId"] as? String { qs.append("tabId=\(encodeQuery(t))") }
+            if let t = args["tabId"] as? String { qs.append("tabId=\(URLParser.encodeQueryComponent(t))") }
             if let u = args["unrestricted"] as? Bool, u { qs.append("unrestricted=true") }
             if let f = args["force"] as? Bool, f { qs.append("force=true") }
             let path = qs.isEmpty ? "/snapshot" : "/snapshot?" + qs.joined(separator: "&")
@@ -412,8 +412,8 @@ nonisolated final class DinoMCPServer {
             let action = (args["action"] as? String)?.lowercased() ?? "get"
             var qs: [String] = []
             if let ad = args["allDomains"] as? Bool, ad { qs.append("allDomains=true") }
-            if let dom = args["domain"] as? String, !dom.isEmpty { qs.append("domain=\(encodeQuery(dom))") }
-            if let tid = args["tabId"] as? String { qs.append("tabId=\(encodeQuery(tid))") }
+            if let dom = args["domain"] as? String, !dom.isEmpty { qs.append("domain=\(URLParser.encodeQueryComponent(dom))") }
+            if let tid = args["tabId"] as? String { qs.append("tabId=\(URLParser.encodeQueryComponent(tid))") }
             let qsStr = qs.isEmpty ? "" : "?" + qs.joined(separator: "&")
 
             if action == "get" {
@@ -430,12 +430,12 @@ nonisolated final class DinoMCPServer {
             if let som = args["somCrop"] as? Bool, som { qs.append("somCrop=true") }
             if let fp = args["fullPage"] as? Bool, fp { qs.append("fullPage=true") }
             if let sc = args["scale"] as? NSNumber { qs.append("scale=\(sc)") }
-            if let el = args["elementId"] as? String { qs.append("elementId=\(encodeQuery(el))") }
+            if let el = args["elementId"] as? String { qs.append("elementId=\(URLParser.encodeQueryComponent(el))") }
             if let clip = args["clip"] as? [String: Any],
                let x = clip["x"], let y = clip["y"], let w = clip["width"], let h = clip["height"] {
                 qs.append("clip=\(x),\(y),\(w),\(h)")
             }
-            if let tid = args["tabId"] as? String { qs.append("tabId=\(encodeQuery(tid))") }
+            if let tid = args["tabId"] as? String { qs.append("tabId=\(URLParser.encodeQueryComponent(tid))") }
             let path = qs.isEmpty ? "/screenshot" : "/screenshot?" + qs.joined(separator: "&")
             callDinoRaw(method: "GET", path: path) { data, contentType, statusCode, err in
                 guard requestState?.isCancelled != true else { return }
@@ -503,7 +503,7 @@ nonisolated final class DinoMCPServer {
             } else {
                 var qs = ""
                 if let tid = args["tabId"] as? String, !tid.isEmpty {
-                    qs = "?tabId=\(encodeQuery(tid))"
+                    qs = "?tabId=\(URLParser.encodeQueryComponent(tid))"
                 }
                 callDino(method: "GET", path: "/dialog\(qs)") { res, err in
                     respondIfActive(res, err)
@@ -512,13 +512,13 @@ nonisolated final class DinoMCPServer {
 
         case "dino_console":
             var qs: [String] = []
-            if let lvl = args["level"] as? String { qs.append("level=\(encodeQuery(lvl))") }
-            if let tid = args["tabId"] as? String { qs.append("tabId=\(encodeQuery(tid))") }
+            if let lvl = args["level"] as? String { qs.append("level=\(URLParser.encodeQueryComponent(lvl))") }
+            if let tid = args["tabId"] as? String { qs.append("tabId=\(URLParser.encodeQueryComponent(tid))") }
             let path = qs.isEmpty ? "/console" : "/console?" + qs.joined(separator: "&")
             let shouldClear = (args["clear"] as? Bool) == true
             callDino(method: "GET", path: path) { res, err in
                 if shouldClear && err == nil {
-                    let clearQ = (args["tabId"] as? String).map { "?tabId=\(encodeQuery($0))" } ?? ""
+                    let clearQ = (args["tabId"] as? String).map { "?tabId=\(URLParser.encodeQueryComponent($0))" } ?? ""
                     callDino(method: "POST", path: "/console/clear\(clearQ)") { _, _ in
                         respondIfActive(res, err)
                     }
@@ -529,14 +529,14 @@ nonisolated final class DinoMCPServer {
 
         case "dino_network":
             var qs: [String] = []
-            if let sf = args["statusFilter"] as? String { qs.append("statusFilter=\(encodeQuery(sf))") }
+            if let sf = args["statusFilter"] as? String { qs.append("statusFilter=\(URLParser.encodeQueryComponent(sf))") }
             if let inc = args["includeBody"] as? Bool, inc { qs.append("includeBody=true") }
-            if let tid = args["tabId"] as? String { qs.append("tabId=\(encodeQuery(tid))") }
+            if let tid = args["tabId"] as? String { qs.append("tabId=\(URLParser.encodeQueryComponent(tid))") }
             let path = qs.isEmpty ? "/network" : "/network?" + qs.joined(separator: "&")
             let shouldClear = (args["clear"] as? Bool) == true
             callDino(method: "GET", path: path) { res, err in
                 if shouldClear && err == nil {
-                    let clearQ = (args["tabId"] as? String).map { "?tabId=\(encodeQuery($0))" } ?? ""
+                    let clearQ = (args["tabId"] as? String).map { "?tabId=\(URLParser.encodeQueryComponent($0))" } ?? ""
                     callDino(method: "POST", path: "/network/clear\(clearQ)") { _, _ in
                         respondIfActive(res, err)
                     }
@@ -578,11 +578,11 @@ nonisolated final class DinoMCPServer {
             let method = op == "set" ? "POST" : (op == "clear" ? "DELETE" : "GET")
             var qs: [String] = []
             if let tabId = args["tabId"] as? String, !tabId.isEmpty {
-                qs.append("tabId=\(encodeQuery(tabId))")
+                qs.append("tabId=\(URLParser.encodeQueryComponent(tabId))")
             }
             if !lowerType.isEmpty {
                 let normType = lowerType == "localstorage" ? "local" : (lowerType == "sessionstorage" ? "session" : rawType)
-                qs.append("type=\(encodeQuery(normType))")
+                qs.append("type=\(URLParser.encodeQueryComponent(normType))")
             }
             if let raw = args["raw"] as? Bool, raw {
                 qs.append("raw=true")
@@ -596,7 +596,7 @@ nonisolated final class DinoMCPServer {
             let action = (args["action"] as? String)?.lowercased() ?? "list"
             var q = ""
             if let tid = args["tabId"] as? String, !tid.isEmpty {
-                q = "?tabId=\(encodeQuery(tid))"
+                q = "?tabId=\(URLParser.encodeQueryComponent(tid))"
             }
             if action == "list" {
                 callDino(method: "GET", path: "/route\(q)") { res, err in respondIfActive(res, err) }
@@ -617,7 +617,7 @@ nonisolated final class DinoMCPServer {
                 callDino(method: "POST", path: "/playbook/replay", body: args) { res, err in respondIfActive(res, err) }
             case "export":
                 let name = (args["name"] as? String) ?? ""
-                callDino(method: "GET", path: "/playbook/export?name=\(encodeQuery(name))") { res, err in respondIfActive(res, err) }
+                callDino(method: "GET", path: "/playbook/export?name=\(URLParser.encodeQueryComponent(name))") { res, err in respondIfActive(res, err) }
             case "delete":
                 callDino(method: "DELETE", path: "/playbook", body: args) { res, err in respondIfActive(res, err) }
             default:

@@ -318,33 +318,36 @@ extension Tab: WKNavigationDelegate {
         return false
     }
 
+    private func handleNavigationFailure(_ error: Error, label: String) {
+        allowNextFileNavigation = false
+        isLoading = false
+        lastNavigationFinishTime = Date()
+        lastNavigationError = error.localizedDescription
+        lastFailedNavigationSeq = navigationSeq
+
+        if DinoOfflinePage.isOfflineError(error) {
+            isShowingOfflinePage = true
+            title = "uh oh! your internets broken"
+            let targetURL = url ?? URL(string: "about:blank")!
+            let offlineHTML = DinoOfflinePage.html(for: targetURL, error: error)
+            offlineNavigation = webView.loadHTMLString(offlineHTML, baseURL: targetURL)
+            return
+        }
+
+        title = "Error: \(error.localizedDescription)"
+        DinoAgentServer.shared.broadcastEvent(name: "navigationError", payload: [
+            "tabId": id.uuidString,
+            "error": error.localizedDescription
+        ])
+        print("\(label): \(error.localizedDescription)")
+    }
+
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if isSupersededOrCancelled(error, navigation: navigation) {
             print("Tab Navigation failure ignored (superseded or cancelled): \(error.localizedDescription)")
             return
         }
-
-        self.allowNextFileNavigation = false
-        self.isLoading = false
-        self.lastNavigationFinishTime = Date()
-        self.lastNavigationError = error.localizedDescription
-        self.lastFailedNavigationSeq = self.navigationSeq
-
-        if DinoOfflinePage.isOfflineError(error) {
-            self.isShowingOfflinePage = true
-            self.title = "uh oh! your internets broken"
-            let targetURL = self.url ?? URL(string: "about:blank")!
-            let offlineHTML = DinoOfflinePage.html(for: targetURL, error: error)
-            self.offlineNavigation = self.webView.loadHTMLString(offlineHTML, baseURL: targetURL)
-            return
-        }
-
-        self.title = "Error: \(error.localizedDescription)"
-        DinoAgentServer.shared.broadcastEvent(name: "navigationError", payload: [
-            "tabId": self.id.uuidString,
-            "error": error.localizedDescription
-        ])
-        print("Tab Navigation failed: \(error.localizedDescription)")
+        handleNavigationFailure(error, label: "Tab Navigation failed")
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -362,27 +365,7 @@ extension Tab: WKNavigationDelegate {
             self.currentNavigation = self.webView.load(data, mimeType: mimeType, characterEncodingName: "utf-8", baseURL: currentURL)
             return
         }
-        self.allowNextFileNavigation = false
-        self.isLoading = false
-        self.lastNavigationFinishTime = Date()
-        self.lastNavigationError = error.localizedDescription
-        self.lastFailedNavigationSeq = self.navigationSeq
-
-        if DinoOfflinePage.isOfflineError(error) {
-            self.isShowingOfflinePage = true
-            self.title = "uh oh! your internets broken"
-            let targetURL = self.url ?? URL(string: "about:blank")!
-            let offlineHTML = DinoOfflinePage.html(for: targetURL, error: error)
-            self.offlineNavigation = self.webView.loadHTMLString(offlineHTML, baseURL: targetURL)
-            return
-        }
-
-        self.title = "Error: \(error.localizedDescription)"
-        DinoAgentServer.shared.broadcastEvent(name: "navigationError", payload: [
-            "tabId": self.id.uuidString,
-            "error": error.localizedDescription
-        ])
-        print("Tab Provisional navigation failed: \(error.localizedDescription)")
+        handleNavigationFailure(error, label: "Tab Provisional navigation failed")
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

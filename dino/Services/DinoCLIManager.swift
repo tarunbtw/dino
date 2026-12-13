@@ -65,11 +65,7 @@ enum DinoCLIManager {
         // 1. No arguments: launch native GUI browser (or activate existing GUI instance)
         if rawArgs.isEmpty {
             if let pid = getRunningGUIPID(), let app = NSRunningApplication(processIdentifier: pid) {
-                if #available(macOS 14.0, *) {
-                    app.activate()
-                } else {
-                    app.activate(options: [.activateIgnoringOtherApps])
-                }
+                app.activate()
                 print("[dino] Dino GUI is already running (PID \(pid)). Brought window to front.")
                 return true
             }

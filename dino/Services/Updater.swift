@@ -22,9 +22,7 @@ final class Updater: ObservableObject {
         let version: String
         let build: Int
         let archive: URL
-        var dmg: URL? = nil
         var sha256: String?
-        var dmgSha256: String? = nil
         var ed25519Signature: String? = nil
         let notes: String?
         let minimumSystemVersion: String?
@@ -57,12 +55,6 @@ final class Updater: ObservableObject {
         case waiting(Release)
         case failed(String)
 
-        var isUpdating: Bool {
-            switch self {
-            case .checking, .fetching: return true
-            default: return false
-            }
-        }
     }
 
     @Published private(set) var stage: Stage = .none
@@ -394,22 +386,15 @@ final class Updater: ObservableObject {
         }
 
         let sha = (json["sha256"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let dmgSha = (json["dmgSha256"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let edSig = (json["ed25519Signature"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let notes = (json["notes"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let minSys = json["minimumSystemVersion"] as? String
-        var dmgURL: URL? = nil
-        if let dmgStr = json["dmg"] as? String {
-            dmgURL = URL(string: dmgStr)
-        }
 
         return Release(
             version: version,
             build: build,
             archive: archiveURL,
-            dmg: dmgURL,
             sha256: (sha?.isEmpty == false) ? sha : nil,
-            dmgSha256: (dmgSha?.isEmpty == false) ? dmgSha : nil,
             ed25519Signature: (edSig?.isEmpty == false) ? edSig : nil,
             notes: (notes?.isEmpty == false) ? notes : nil,
             minimumSystemVersion: minSys

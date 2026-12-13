@@ -219,44 +219,6 @@
                 });
             },
 
-            // 6. Playwright-Grade Auto-Waiting & Action Settlement
-            performActionAsync: async function(actionObj) {
-                var self = this;
-                var action = (actionObj.action || actionObj.type || '').trim().toLowerCase();
-                var targetId = actionObj.target || actionObj.elementId || actionObj.selector;
-                var timeout = actionObj.timeout || actionObj.timeoutMs || 800;
-
-                // Pre-action readiness auto-wait: wait for element to exist, attach to DOM, and become enabled
-                if (targetId && action !== 'scroll' && action !== 'press') {
-                    var start = performance.now();
-                    while (performance.now() - start < timeout) {
-                        var el = null;
-                        if (self.elements && self.elements[targetId] && self.isNodeConnected(self.elements[targetId])) {
-                            el = self.elements[targetId];
-                        } else {
-                            el = self.findInTree(document, targetId);
-                        }
-                        if (el) {
-                            var isInteractive = !el.disabled;
-                            if (isInteractive) break;
-                        }
-                        await new Promise(function(r) { setTimeout(r, 25); });
-                    }
-                }
-
-                // Dispatch action via full synthetic pipeline
-                var res = await self.performAction(actionObj);
-
-                // Post-action settlement: observe DOM mutation quiescence (50ms quiet window, max 250ms)
-                if (res && res.success && actionObj.settle !== false) {
-                    try {
-                        await self.waitForStability(50, 250);
-                    } catch(e) {}
-                }
-
-                return res;
-            },
-
             _buildSnapshotMap: function(elements) {
                 var map = {};
                 if (!elements) return map;

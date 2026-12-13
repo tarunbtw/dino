@@ -53,7 +53,6 @@ final class BrowserStore: ObservableObject {
     var isPickingSplit: Bool { splitPickAnchor != nil }
 
     // MARK: - Window Fullscreen & Menu Bar Glide
-    @Published var isFullScreen: Bool = false
     @Published var menuBarDrop: CGFloat = 0
 
     // MARK: - Quick Switcher (⌃Tab) State
@@ -283,13 +282,6 @@ final class BrowserStore: ObservableObject {
     private let managedByCoordinator: Bool
     @Published var windowCornerRadius: CGFloat? = nil
     var isBatchUpdating: Bool = false
-    nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
-
-    deinit {
-        if let themeObserver {
-            NotificationCenter.default.removeObserver(themeObserver)
-        }
-    }
 
     func cleanup() {
         closePeek()
@@ -412,17 +404,6 @@ final class BrowserStore: ObservableObject {
             isAddressBarFocused = true
         }
         ExtensionManager.shared.start(with: self)
-
-        themeObserver = NotificationCenter.default.addObserver(
-            forName: .dinoThemeDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] notif in
-            MainActor.assumeIsolated {
-                let appearance = notif.object as? NSAppearance
-                self?.tabs.forEach { $0.webView.appearance = appearance }
-            }
-        }
     }
 
     /// Persists open session tabs, spaces, and groups to disk (excluding background ghost tabs and incognito tabs).
@@ -919,7 +900,6 @@ final class BrowserStore: ObservableObject {
     // MARK: - Window Fullscreen & Menu Bar Glide
 
     func setFullScreen(_ on: Bool) {
-        isFullScreen = on
         if !on {
             menuBarDrop = 0
         }

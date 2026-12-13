@@ -31,8 +31,7 @@ enum WebKitPool {
             config.websiteDataStore = WKWebsiteDataStore.default()
         }
 
-        if #available(macOS 14.0, *),
-           let proxyStr = DinoHeadlessManager.shared.proxyURLString,
+        if let proxyStr = DinoHeadlessManager.shared.proxyURLString,
            let proxyURL = URL(string: proxyStr),
            let host = proxyURL.host {
             let port = UInt16(proxyURL.port ?? (proxyURL.scheme?.lowercased() == "socks5" ? 1080 : 8080))

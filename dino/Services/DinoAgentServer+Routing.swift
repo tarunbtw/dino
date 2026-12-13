@@ -9,6 +9,44 @@ import WebKit
 
 extension DinoAgentServer {
 
+    private func unixSocketInfoPayload() -> (path: String, info: [String: Any]) {
+        let socketPath = DinoUnixSocketBridge.defaultSocketPath
+        let socketExists = FileManager.default.fileExists(atPath: socketPath)
+        let info: [String: Any] = [
+            "path": socketPath,
+            "active": DinoUnixSocketBridge.shared.isListening,
+            "exists": socketExists,
+            "error": (DinoUnixSocketBridge.shared.lastError as Any?) ?? NSNull()
+        ]
+        return (socketPath, info)
+    }
+
+    private func capabilitiesPayload(socketPath: String, unixSocketInfo: [String: Any]) -> [String: Any] {
+        [
+            "transports": ["http", "unix_socket", "sse_events"],
+            "socketPath": socketPath,
+            "unixSocket": unixSocketInfo,
+            "waitModes": ["auto", "selector", "text", "state", "networkidle", "stability", "timeout", "navigation", "url"],
+            "actions": ["click", "hover", "type", "clear", "press", "selectOption", "scroll", "drag", "highlight", "upload", "native_click", "native_type", "native_press", "native_drag", "native_hover"],
+            "upload": ["files", "paths"],
+            "downloads": ["list", "last", "wait"],
+            "hardwareInput": ["isTrusted", "cgEvent", "appKit"],
+            "frames": ["crossOrigin", "piercing", "subframes"],
+            "screenshot": ["full", "labeled", "clip", "elementId"],
+            "evaluateWorlds": ["page", "isolated"],
+            "snapshotModes": ["text", "json"],
+            "cookies": ["get", "set", "clear"],
+            "console": ["log", "warn", "error"],
+            "network": ["fetch", "xhr", "status", "timing"],
+            "networkInterception": ["mock", "block"],
+            "tabVirtualization": ["hot", "warm", "cold"],
+            "agenticRuntime": ["route_cache", "trajectory_trace", "headless_daemon", "socket_rebind", "playbooks", "hitl_guardrails"],
+            "updater": ["status", "check", "version", "build"],
+            "dialogPolicies": ["accept", "dismiss", "wait"],
+            "extensions": ["list", "toggle", "enable", "disable"]
+        ]
+    }
+
     @MainActor
     func routeRequest(method: String, path: String, queryString: String, headers: [String: String], bodyData: Data?, connection: DinoConnection) async {
         let origin = headers["origin"]
@@ -142,8 +180,7 @@ extension DinoAgentServer {
 
         // Dedicated health probe endpoint (also aliases GET /socket)
         if method == "GET" && (cleanPath == "/health" || cleanPath == "/socket") {
-            let socketPath = DinoUnixSocketBridge.defaultSocketPath
-            let socketExists = FileManager.default.fileExists(atPath: socketPath)
+            let (_, unixSocketInfo) = unixSocketInfoPayload()
             sendJSON(connection: connection, object: [
                 "success": true,
                 "status": "healthy",
@@ -151,12 +188,7 @@ extension DinoAgentServer {
                 "version": Updater.currentVersion,
                 "build": Updater.currentBuild,
                 "port": self.port,
-                "unixSocket": [
-                    "path": socketPath,
-                    "active": DinoUnixSocketBridge.shared.isListening,
-                    "exists": socketExists,
-                    "error": (DinoUnixSocketBridge.shared.lastError as Any?) ?? NSNull()
-                ]
+                "unixSocket": unixSocketInfo
             ], origin: origin)
             return
         }
@@ -246,36 +278,8 @@ extension DinoAgentServer {
 
         // Health check probes ("GET /" or "GET /status") can respond immediately even before BrowserStore finishes attaching
         if method == "GET" && (cleanPath == "/" || cleanPath == "/status") {
-            let socketPath = DinoUnixSocketBridge.defaultSocketPath
-            let socketExists = FileManager.default.fileExists(atPath: socketPath)
-            let unixSocketInfo: [String: Any] = [
-                "path": socketPath,
-                "active": DinoUnixSocketBridge.shared.isListening,
-                "exists": socketExists,
-                "error": (DinoUnixSocketBridge.shared.lastError as Any?) ?? NSNull()
-            ]
-            let capabilities: [String: Any] = [
-                "transports": ["http", "unix_socket", "sse_events"],
-                "socketPath": socketPath,
-                "unixSocket": unixSocketInfo,
-                "waitModes": ["stability", "selector", "timeout", "networkidle", "navigation", "url"],
-                "actions": ["click", "hover", "type", "clear", "press", "selectOption", "scroll", "drag", "highlight", "upload", "native_click", "native_type", "native_press", "native_drag", "native_hover"],
-                "upload": ["files", "paths"],
-                "downloads": ["list", "last", "wait"],
-                "hardwareInput": ["isTrusted", "cgEvent", "appKit"],
-                "frames": ["crossOrigin", "piercing", "subframes"],
-                "screenshot": ["full", "labeled", "clip", "elementId"],
-                "evaluateWorlds": ["page", "isolated"],
-                "snapshotModes": ["text", "json"],
-                "cookies": ["get", "set", "clear"],
-                "console": ["log", "warn", "error"],
-                "network": ["fetch", "xhr", "status", "timing"],
-                "networkInterception": ["mock", "block"],
-                "tabVirtualization": ["hot", "warm", "cold"],
-                "agenticRuntime": ["route_cache", "trajectory_trace", "headless_daemon", "socket_rebind", "playbooks", "hitl_guardrails"],
-                "updater": ["status", "check", "version", "build"],
-                "dialogPolicies": ["accept", "dismiss", "wait"]
-            ]
+            let (socketPath, unixSocketInfo) = unixSocketInfoPayload()
+            let capabilities = capabilitiesPayload(socketPath: socketPath, unixSocketInfo: unixSocketInfo)
             let liveTitle = (self.store?.activeTab?.webView.title?.isEmpty == false ? self.store?.activeTab?.webView.title : self.store?.activeTab?.title) ?? ""
             let liveURL = (self.store?.activeTab?.webView.url?.absoluteString ?? self.store?.activeTab?.url?.absoluteString) ?? ""
             let isVerbose = (queryItem("verbose") == "true" || queryItem("verbose") == "1")
@@ -308,37 +312,8 @@ extension DinoAgentServer {
         }
 
         if method == "GET" && cleanPath == "/capabilities" {
-            let socketPath = DinoUnixSocketBridge.defaultSocketPath
-            let socketExists = FileManager.default.fileExists(atPath: socketPath)
-            let unixSocketInfo: [String: Any] = [
-                "path": socketPath,
-                "active": DinoUnixSocketBridge.shared.isListening,
-                "exists": socketExists,
-                "error": (DinoUnixSocketBridge.shared.lastError as Any?) ?? NSNull()
-            ]
-            let capabilities: [String: Any] = [
-                "transports": ["http", "unix_socket", "sse_events"],
-                "socketPath": socketPath,
-                "unixSocket": unixSocketInfo,
-                "waitModes": ["auto", "selector", "text", "state", "networkidle", "stability", "timeout", "navigation", "url"],
-                "actions": ["click", "hover", "type", "clear", "press", "selectOption", "scroll", "drag", "highlight", "upload", "native_click", "native_type", "native_press", "native_drag", "native_hover"],
-                "upload": ["files", "paths"],
-                "downloads": ["list", "last", "wait"],
-                "hardwareInput": ["isTrusted", "cgEvent", "appKit"],
-                "frames": ["crossOrigin", "piercing", "subframes"],
-                "screenshot": ["full", "labeled", "clip", "elementId"],
-                "evaluateWorlds": ["page", "isolated"],
-                "snapshotModes": ["text", "json"],
-                "cookies": ["get", "set", "clear"],
-                "console": ["log", "warn", "error"],
-                "network": ["fetch", "xhr", "status", "timing"],
-                "networkInterception": ["mock", "block"],
-                "tabVirtualization": ["hot", "warm", "cold"],
-                "agenticRuntime": ["route_cache", "trajectory_trace", "headless_daemon", "socket_rebind", "playbooks", "hitl_guardrails"],
-                "updater": ["status", "check", "version", "build"],
-                "dialogPolicies": ["accept", "dismiss", "wait"],
-                "extensions": ["list", "toggle", "enable", "disable"]
-            ]
+            let (socketPath, unixSocketInfo) = unixSocketInfoPayload()
+            let capabilities = capabilitiesPayload(socketPath: socketPath, unixSocketInfo: unixSocketInfo)
             sendJSON(connection: connection, object: [
                 "success": true,
                 "version": Updater.currentVersion,
@@ -469,8 +444,7 @@ extension DinoAgentServer {
         }
 
         if method == "GET" && (cleanPath == "/daemon" || cleanPath == "/headless") {
-            let socketPath = DinoUnixSocketBridge.defaultSocketPath
-            let socketExists = FileManager.default.fileExists(atPath: socketPath)
+            let (socketPath, unixSocketInfo) = unixSocketInfoPayload()
             sendJSON(connection: connection, object: [
                 "success": true,
                 "mode": DinoHeadlessManager.isHeadless ? "headless_daemon" : "gui",
@@ -478,12 +452,7 @@ extension DinoAgentServer {
                 "viewport": ["width": 1280, "height": 800],
                 "cliFlags": ["--headless", "DINO_HEADLESS=1"],
                 "socketPath": socketPath,
-                "unixSocket": [
-                    "path": socketPath,
-                    "active": DinoUnixSocketBridge.shared.isListening,
-                    "exists": socketExists,
-                    "error": (DinoUnixSocketBridge.shared.lastError as Any?) ?? NSNull()
-                ]
+                "unixSocket": unixSocketInfo
             ], origin: origin)
             return
         }

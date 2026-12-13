@@ -5,7 +5,6 @@
 
 import AppKit
 import WebKit
-import PDFKit
 
 @MainActor
 extension TabAutomationDriver {

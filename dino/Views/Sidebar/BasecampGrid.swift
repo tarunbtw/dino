@@ -11,7 +11,6 @@ import AppKit
 
 struct BasecampGrid: View {
     @ObservedObject var store: BrowserStore
-    let sidebarWidth: CGFloat
 
     var body: some View {
         let tiles = store.basecampTabs

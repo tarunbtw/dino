@@ -29,18 +29,6 @@
             return null;
         }
 
-        function scrollElementIntoViewSafe(el, blockMode) {
-            if (!el) return;
-            try {
-                if (el.ownerDocument && el.ownerDocument !== document && el.ownerDocument.defaultView && el.ownerDocument.defaultView.frameElement) {
-                    el.ownerDocument.defaultView.frameElement.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                }
-            } catch(e) {}
-            if (el.scrollIntoView) {
-                try { el.scrollIntoView({ block: blockMode || 'nearest', inline: 'nearest' }); } catch(e) {}
-            }
-        }
-
         // Parses frame-qualified target ID (strict 'f<num>:<ref>' pattern)
         function parseFrameTarget(id) {
             if (!id || typeof id !== 'string') return null;

@@ -193,9 +193,6 @@ final class DinoModelVault: ObservableObject {
         return true
     }
 
-    func isConfigured(provider: DinoModelProvider) -> Bool {
-        hasKey(for: provider)
-    }
 
     // MARK: - Optional AES-GCM Vault Encryption
 
