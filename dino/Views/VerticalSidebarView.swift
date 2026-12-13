@@ -180,11 +180,15 @@ struct VerticalSidebarView: View {
     @ViewBuilder
     private var addressBarSection: some View {
         let isLookout = store.peekTab != nil
-        if let activeTab = store.peekTab ?? store.activeTab {
-            SidebarAddressBar(store: store, settings: settings, tab: activeTab, isLookout: isLookout)
-                .id(activeTab.id)
-        } else {
-            EmptyAddressBar(store: store)
+        VStack(alignment: .leading, spacing: 0) {
+            if let activeTab = store.peekTab ?? store.activeTab {
+                SidebarAddressBar(store: store, settings: settings, tab: activeTab, isLookout: isLookout)
+                    .id(activeTab.id)
+            } else {
+                EmptyAddressBar(store: store)
+            }
+
+            ExtensionActionBar(store: store)
         }
     }
 
@@ -375,20 +379,6 @@ struct VerticalTabRowView: View {
                 .truncationMode(.tail)
                 .foregroundStyle(isActive ? Theme.ink : Theme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
-
-            if isHovered {
-                Button(action: {
-                    store.closeTab(id: tab.id)
-                }) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Theme.faint)
-                        .frame(width: 18, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Close tab (⌘W)")
-            }
         }
         .padding(.horizontal, 10)
         .frame(height: Theme.rowHeight)
@@ -398,6 +388,32 @@ struct VerticalTabRowView: View {
             } else {
                 RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous)
                     .fill(isHovered ? Theme.hover : Color.clear)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if isHovered {
+                HStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [.clear, isActive ? Theme.activeTab : Theme.surfaceHover],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 14)
+
+                    Button(action: {
+                        store.closeTab(id: tab.id)
+                    }) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Theme.faint)
+                            .frame(width: 20, height: 20)
+                            .background(isActive ? Theme.activeTab : Theme.surfaceHover, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(TactilePressStyle(scale: 0.92))
+                    .help("Close tab (⌘W)")
+                }
+                .padding(.trailing, 7)
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: Theme.tabRadius, style: .continuous))
@@ -578,8 +594,6 @@ private struct SidebarAddressBar: View {
                 .buttonStyle(.plain)
                 .help("Reset Zoom (⌘0)")
             }
-
-            ExtensionActionBar(store: store)
 
             if (isHovering || isBookmarked) && canBookmark {
                 Button(action: {

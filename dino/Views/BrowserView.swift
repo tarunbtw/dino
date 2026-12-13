@@ -93,7 +93,7 @@ struct BrowserView: View {
                 } else if let split = store.activeSplitPair,
                    let leftTab = store.tabs.first(where: { $0.id == split.leftTabId }),
                    let rightTab = store.tabs.first(where: { $0.id == split.rightTabId }) {
-                    SplitStageView(store: store, split: split, leftTab: leftTab, rightTab: rightTab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
+                    SplitStageView(store: store, split: split, leftTab: leftTab, rightTab: rightTab, settings: settings, pageRadius: pageRadius, isCommandPaletteVisible: isCommandPaletteVisible)
                         .id(split.id)
                 } else if let activeTab = store.activeTab {
                     TabStageView(store: store, tab: activeTab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
@@ -109,6 +109,10 @@ struct BrowserView: View {
                     RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
                         .strokeBorder(Theme.accent.opacity(0.85), lineWidth: 2.0)
                         .shadow(color: Theme.accent.opacity(0.35), radius: 8)
+                        .allowsHitTesting(false)
+                } else if settings.isVibrancyEnabled {
+                    RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
+                        .strokeBorder(Theme.activeTabHairline, lineWidth: 0.5)
                         .allowsHitTesting(false)
                 }
             }
@@ -169,10 +173,14 @@ struct BrowserView: View {
                     .transition(.move(edge: .leading))
                     .zIndex(50)
 
-                SidebarResizeDivider(settings: settings)
-                    .padding(.leading, currentSidebarWidth - 1)
-                    .ignoresSafeArea()
-                    .zIndex(120)
+                SidebarResizeDivider(
+                    settings: settings,
+                    topInset: Theme.pageInset + store.menuBarDrop + pageRadius,
+                    bottomInset: Theme.pageInset + pageRadius
+                )
+                .padding(.leading, currentSidebarWidth - 1)
+                .ignoresSafeArea()
+                .zIndex(120)
             }
 
             // Auto-hide hover peek overlay (when sidebar is collapsed)
@@ -191,14 +199,31 @@ struct BrowserView: View {
                     .zIndex(150)
 
                 if isSidebarPeeking {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(Theme.glide) {
+                                isSidebarPeeking = false
+                            }
+                        }
+                        .zIndex(199)
+
                     VerticalSidebarView(store: store, settings: settings, isPeeking: true)
                         .frame(width: currentSidebarWidth)
-                        .shadow(color: Color.black.opacity(0.35), radius: 24, x: 8, y: 0)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Theme.floatingBorder, lineWidth: 0.75)
+                        )
+                        .shadow(color: Color.black.opacity(0.42), radius: 24, x: 8, y: 0)
+                        .padding(.leading, Theme.pageInset)
+                        .padding(.vertical, Theme.pageInset)
                         .transition(.move(edge: .leading))
                         .zIndex(200)
                         .onHover { inside in
                             if !inside {
-                                withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                                withAnimation(Theme.glide) {
                                     isSidebarPeeking = false
                                 }
                             }
@@ -208,11 +233,8 @@ struct BrowserView: View {
 
             if isCommandPaletteVisible {
                 CommandPaletteView(store: store, settings: settings, onDismiss: {
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
-                        isCommandPaletteVisible = false
-                    }
+                    isCommandPaletteVisible = false
                 })
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 .zIndex(300)
             }
 
@@ -244,17 +266,6 @@ struct BrowserView: View {
                     .zIndex(360)
             }
 
-            // One-time Keybinds Card shown once after onboarding completes
-            if !DinoApp.isUITesting && settings.hasCompletedOnboarding && !settings.hasSeenQuickShortcutsCard {
-                QuickShortcutsCardView {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        settings.hasSeenQuickShortcutsCard = true
-                    }
-                }
-                .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                .zIndex(358)
-            }
-
             // Modal Arc Import Sheet
             if store.isShowingArcImportModal {
                 ArcImportModal(store: store, isPresented: $store.isShowingArcImportModal)
@@ -277,7 +288,6 @@ struct BrowserView: View {
             // Visual ⌃Tab Quick Switcher Panel
             if store.isQuickSwitcherVisible {
                 QuickSwitcherPanel(store: store)
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     .zIndex(450)
             }
         }
@@ -306,8 +316,6 @@ struct BrowserView: View {
                 store.isShowingArcImportModal = false
             } else if store.isShowingNewSpaceSheet {
                 store.isShowingNewSpaceSheet = false
-            } else if !DinoApp.isUITesting && settings.hasCompletedOnboarding && !settings.hasSeenQuickShortcutsCard {
-                settings.hasSeenQuickShortcutsCard = true
             } else if store.isPickingSplit {
                 store.cancelSplitPick()
             } else if store.isAddressBarFocused {
@@ -355,7 +363,7 @@ struct BrowserView: View {
             Button("Find") { toggleFindBar() }.keyboardShortcut("f", modifiers: .command)
             Button("Print") { store.activeTab?.printPage() }.keyboardShortcut("p", modifiers: .command)
             Button("Dev Drawer") { toggleDevDrawer() }.keyboardShortcut("i", modifiers: [.command, .option])
-            Button("Command Palette") { withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) { isCommandPaletteVisible.toggle() } }.keyboardShortcut("k", modifiers: .command)
+            Button("Command Palette") { isCommandPaletteVisible.toggle() }.keyboardShortcut("k", modifiers: .command)
             Button("Element Zapper") { store.activeTab?.toggleElementZapper() }.keyboardShortcut("h", modifiers: [.command, .shift])
             Button("Reader Mode") { store.activeTab?.toggleReaderMode() }.keyboardShortcut("r", modifiers: [.command, .shift])
             Button("Picture in Picture") { store.activeTab?.togglePictureInPicture() }.keyboardShortcut("p", modifiers: [.command, .shift])
@@ -420,6 +428,7 @@ private struct TabStageView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var tab: Tab
     @ObservedObject var settings: SettingsStore
+    var pageRadius: CGFloat = 10
     var isCommandPaletteVisible: Bool = false
 
     var body: some View {
@@ -559,8 +568,8 @@ private struct TabStageView: View {
                             .truncationMode(.middle)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(Theme.surface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
+                            .background(Theme.floatingSurface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.floatingBorder, lineWidth: 0.75))
                             .shadow(color: .black.opacity(0.1), radius: 8, y: 2)
                             .frame(maxWidth: 480, alignment: .leading)
                         Spacer()
@@ -584,6 +593,7 @@ private struct SplitStageView: View {
     @ObservedObject var leftTab: Tab
     @ObservedObject var rightTab: Tab
     @ObservedObject var settings: SettingsStore
+    var pageRadius: CGFloat = 10
     var isCommandPaletteVisible: Bool = false
 
     private let dividerWidth: CGFloat = 8
@@ -617,37 +627,19 @@ private struct SplitStageView: View {
     @ViewBuilder
     private func paneView(for tab: Tab, width: CGFloat) -> some View {
         let isFocused = store.activeTabId == tab.id
-        ZStack(alignment: .topTrailing) {
+        let paneShape = RoundedRectangle(cornerRadius: pageRadius, style: .continuous)
+        ZStack {
             TabStageView(store: store, tab: tab, settings: settings, isCommandPaletteVisible: isCommandPaletteVisible)
                 .frame(width: width)
 
-            // Pane Active Highlight
             if isFocused {
-                RoundedRectangle(cornerRadius: 0)
+                paneShape
                     .strokeBorder(settings.accentColor.opacity(0.35), lineWidth: 1.5)
                     .allowsHitTesting(false)
             }
-
-            // Quick Separate / Ungroup button in top-trailing corner of each pane (hide when Find bar is visible to prevent overlap)
-            if !tab.isFindBarVisible {
-                Button(action: {
-                    store.closeSplit(for: tab.id)
-                }) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(Theme.muted)
-                        .padding(5)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 8)
-                .padding(.trailing, 8)
-                .help("Separate Tabs (Ungroup)")
-            }
         }
         .frame(width: width)
-        .clipped()
+        .clipShape(paneShape)
     }
 }
 
@@ -847,21 +839,24 @@ private struct ZapperFloatingBar: View {
                         .font(.system(size: 11, weight: .semibold))
                     Text("Esc")
                         .font(.system(size: 9.5, weight: .medium))
-                        .padding(.horizontal, 3.5)
+                        .padding(.horizontal, 4)
                         .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.white.opacity(0.25)))
+                        .background(Capsule().fill(Color.white.opacity(0.12)))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.red.opacity(0.92))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4.5)
                 .background(
                     Capsule()
-                        .fill(isDoneHovered ? Color.red.opacity(0.95) : Color.red.opacity(0.85))
-                        .shadow(color: Color.red.opacity(0.35), radius: 4, y: 1.5)
+                        .fill(Color.red.opacity(isDoneHovered ? 0.22 : 0.14))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.red.opacity(0.32), lineWidth: 0.75)
                 )
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactilePressStyle())
             .systemCursor(.pointingHand)
             .keyboardShortcut(.escape, modifiers: [])
             .onHover { isDoneHovered = $0 }
@@ -871,13 +866,13 @@ private struct ZapperFloatingBar: View {
         .padding(.vertical, 6)
         .background(
             Capsule()
-                .fill(Theme.surface)
-                .shadow(color: .black.opacity(0.22), radius: 14, x: 0, y: 6)
-                .shadow(color: .black.opacity(0.10), radius: 3, x: 0, y: 1)
+                .fill(Theme.floatingSurface)
+                .shadow(color: .black.opacity(0.35), radius: 16, x: 0, y: 6)
+                .shadow(color: .black.opacity(0.15), radius: 3, x: 0, y: 1)
         )
         .overlay(
             Capsule()
-                .strokeBorder(Theme.border, lineWidth: 1)
+                .strokeBorder(Theme.floatingBorder, lineWidth: 0.75)
         )
         .systemCursor(.arrow)
     }
@@ -953,6 +948,8 @@ extension View {
 
 private struct SidebarResizeDivider: View {
     @ObservedObject var settings: SettingsStore
+    var topInset: CGFloat = 18
+    var bottomInset: CGFloat = 18
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
     @State private var dragStartWidth: Double? = nil
@@ -962,16 +959,27 @@ private struct SidebarResizeDivider: View {
     private var isActive: Bool { isHovering || isDragging }
 
     var body: some View {
-        Rectangle()
-            .fill(isDragging ? Color.accentColor.opacity(0.65) : Color.white.opacity(0.14))
-            .frame(width: 1)
-            .frame(maxHeight: .infinity)
-            .opacity(isActive ? 1 : 0)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isDragging)
-            .frame(width: 10)
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
+        let lineColor = isDragging ? Color.accentColor.opacity(0.75) : Color.white.opacity(0.20)
+
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: lineColor, location: 0.08),
+                .init(color: lineColor, location: 0.92),
+                .init(color: .clear, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(width: isDragging ? 2 : 1.5)
+        .padding(.top, topInset)
+        .padding(.bottom, bottomInset)
+        .opacity(isActive ? 1 : 0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isDragging)
+        .frame(width: 10)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
             .systemCursor(.resizeLeftRight)
             .onHover { hovering in
                 isHovering = hovering

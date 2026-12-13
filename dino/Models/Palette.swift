@@ -17,6 +17,9 @@ enum Theme {
     static let surface = Color(hex: 0x2D2E31)
     static let surfaceHover = Color(hex: 0x35363A)
     static let surfaceActive = Color(hex: 0x3C4043)
+    static let floatingSurface = Color(hex: 0x1D1D1F)
+    static let floatingBorder = Color.white.opacity(0.11)
+    static let floatingRadius: CGFloat = 13
 
     // MARK: - HeroUI Hairline Borders
     static let border = Color(hex: 0xFFFFFF, opacity: 0.08)
@@ -140,29 +143,15 @@ extension NSColor {
     }
 }
 
-/// Frosted backdrop with space tint and dual hairline rim for modal sheets.
-struct CommandBarGlass: View {
-    let shape: RoundedRectangle
-    let color: Color
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+/// Shared subtle press feedback respecting reduced motion.
+struct TactilePressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var scale: CGFloat = 0.97
 
-    var body: some View {
-        if reduceTransparency {
-            shape.fill(Theme.page)
-                .overlay { shape.fill(color.opacity(0.18)) }
-                .overlay { shape.strokeBorder(Theme.activeTabHairline, lineWidth: 0.5) }
-        } else {
-            shape.fill(.regularMaterial)
-                .overlay { shape.fill(Theme.commandVeil) }
-                .overlay { shape.fill(color.opacity(0.18)) }
-                .overlay {
-                    shape.strokeBorder(
-                        LinearGradient(colors: [Theme.tileRimTop, Theme.tileRimBottom], startPoint: .top, endPoint: .bottom),
-                        lineWidth: 1
-                    )
-                }
-                .overlay { shape.strokeBorder(Theme.activeTabHairline, lineWidth: 0.5) }
-        }
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

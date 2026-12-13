@@ -221,11 +221,14 @@ struct ArcImportModal: View {
         .padding(24)
         .frame(width: 440)
         .background {
-            let shape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
-            CommandBarGlass(shape: shape, color: Theme.spaceColor(store.activeSpace.colorHex))
-                .clipShape(shape)
-                .shadow(color: Theme.shadowPeek, radius: 24, y: 8)
-                .shadow(color: Theme.shadowPeek.opacity(0.5), radius: 3, y: 1)
+            let shape = RoundedRectangle(cornerRadius: Theme.floatingRadius, style: .continuous)
+            shape
+                .fill(Theme.floatingSurface.opacity(0.98))
+                .overlay {
+                    shape.strokeBorder(Theme.floatingBorder, lineWidth: 0.75)
+                }
+                .shadow(color: Color.black.opacity(0.45), radius: 24, y: 10)
+                .shadow(color: Color.black.opacity(0.20), radius: 3, y: 1)
         }
         .task {
             stage = await ArcImportService.shared.readArc()

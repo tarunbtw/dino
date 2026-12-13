@@ -408,7 +408,6 @@ final class BrowserStore: ObservableObject {
         if !isHeadlessMode,
            !DinoApp.isUITesting,
            SettingsStore.shared.hasCompletedOnboarding,
-           SettingsStore.shared.hasSeenQuickShortcutsCard,
            activeTab == nil || activeTab?.isBlank == true {
             isAddressBarFocused = true
         }

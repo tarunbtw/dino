@@ -17,7 +17,7 @@ struct QuickSwitcherPanel: View {
 
     var body: some View {
         let tabs = store.recentTabsForActiveSpace
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.floatingRadius, style: .continuous)
         let spaceColor = Theme.spaceColor(store.activeSpace.colorHex)
 
         ZStack {
@@ -38,14 +38,14 @@ struct QuickSwitcherPanel: View {
             }
             .padding(12)
             .background {
-                shape.fill(Theme.page)
+                shape.fill(Theme.floatingSurface.opacity(0.98))
             }
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(Theme.activeTabHairline, lineWidth: 0.5)
+                shape.strokeBorder(Theme.floatingBorder, lineWidth: 0.75)
             }
-            .shadow(color: Color.black.opacity(0.35), radius: 28, y: 10)
-            .shadow(color: Color.black.opacity(0.20), radius: 4, y: 1)
+            .shadow(color: Color.black.opacity(0.45), radius: 28, y: 12)
+            .shadow(color: Color.black.opacity(0.22), radius: 4, y: 2)
         }
     }
 

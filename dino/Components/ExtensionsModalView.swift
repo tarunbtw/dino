@@ -142,16 +142,16 @@ struct ExtensionsModalView: View {
                 }
                 .frame(width: min(560, max(0, proxy.size.width - 64)))
                 .background {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Theme.page)
+                    RoundedRectangle(cornerRadius: Theme.floatingRadius, style: .continuous)
+                        .fill(Theme.floatingSurface.opacity(0.98))
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.floatingRadius, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Theme.activeTabHairline, lineWidth: 0.5)
+                    RoundedRectangle(cornerRadius: Theme.floatingRadius, style: .continuous)
+                        .strokeBorder(Theme.floatingBorder, lineWidth: 0.75)
                 }
-                .shadow(color: Color.black.opacity(0.35), radius: 24, y: 8)
-                .shadow(color: Color.black.opacity(0.20), radius: 3, y: 1)
+                .shadow(color: Color.black.opacity(0.45), radius: 28, y: 12)
+                .shadow(color: Color.black.opacity(0.22), radius: 4, y: 2)
                 .padding(.top, max(48, proxy.size.height * 0.22))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

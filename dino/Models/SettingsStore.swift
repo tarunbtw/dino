@@ -226,9 +226,6 @@ final class SettingsStore: ObservableObject {
     @AppStorage("dino.hasCompletedOnboarding", store: SettingsStore.backingDefaults) var hasCompletedOnboarding: Bool = false {
         didSet { objectWillChange.send() }
     }
-    @AppStorage("dino.hasSeenQuickShortcutsCard", store: SettingsStore.backingDefaults) var hasSeenQuickShortcutsCard: Bool = false {
-        didSet { objectWillChange.send() }
-    }
 
     // MARK: - Bookmarks State
     @Published var bookmarks: [Bookmark] = []

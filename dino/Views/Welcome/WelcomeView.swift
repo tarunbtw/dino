@@ -86,9 +86,7 @@ struct WelcomeView: View {
     private func finish() {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
             settings.hasCompletedOnboarding = true
-            if settings.hasSeenQuickShortcutsCard {
-                store?.openNewTabOmnibox()
-            }
+            store?.openNewTabOmnibox()
             onComplete?()
         }
     }

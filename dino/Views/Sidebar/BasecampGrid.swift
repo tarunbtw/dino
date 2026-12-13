@@ -70,7 +70,7 @@ private struct BasecampTileView: View {
             }
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactilePressStyle())
         .onHover { isHovering = $0 }
         .help(tab.title.isEmpty ? (tab.url?.host ?? "Pinned Tile") : tab.title)
         .contextMenu {
