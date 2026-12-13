@@ -194,7 +194,10 @@ extension Tab {
 
     func reload() {
         if isInternalPage { return }
-        self.currentNavigation = webView.reload()
+        if let nav = webView.reload() {
+            self.currentNavigation = nav
+            self.isLoading = true
+        }
     }
 
     func stopLoading() {

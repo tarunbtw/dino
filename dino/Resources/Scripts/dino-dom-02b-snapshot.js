@@ -365,76 +365,77 @@
                         ifr.contentWindow.postMessage({ type: '__dino_frame_request_scan', __nonce: window.__dino_bridge_nonce || '', frameId: frameId }, '*');
                     } catch(err) {}
 
-                    var frameData = window.__dino_frames && window.__dino_frames[frameId];
-                    if (!frameData || !frameData.elements || frameData.elements.length === 0) {
-                        try {
-                            if (ifr.contentDocument && ifr.contentWindow) {
-                                var doc = ifr.contentDocument;
-                                var subEls = [];
-                                var subSel = 'a, button, input, textarea, select, details, summary, h1, h2, h3, h4, h5, h6, img, li, p, td, th, [role="button"], [role="link"], [role="checkbox"], [contenteditable="true"]';
-                                var foundSub = doc.querySelectorAll(subSel);
-                                var maxSubId = 0;
-                                for (var mi = 0; mi < foundSub.length; mi++) {
-                                    var existingSid = foundSub[mi].getAttribute('data-dino-id');
-                                    if (existingSid && existingSid.indexOf('e') === 0) {
-                                        var numSid = parseInt(existingSid.substring(1), 10);
-                                        if (!isNaN(numSid) && numSid > maxSubId) maxSubId = numSid;
-                                    }
-                                }
-                                for (var si = 0; si < foundSub.length; si++) {
-                                    var se = foundSub[si];
-                                    var sRect = se.getBoundingClientRect();
-                                    if (sRect.width <= 0 || sRect.height <= 0) continue;
-                                    var sStyle = ifr.contentWindow.getComputedStyle(se);
-                                    if (sStyle.display === 'none' || sStyle.visibility === 'hidden') continue;
-                                    var sid = se.getAttribute('data-dino-id');
-                                    if (!sid) {
-                                        sid = 'e' + (++maxSubId);
-                                        se.setAttribute('data-dino-id', sid);
-                                    }
-                                    var sTag = se.tagName.toLowerCase();
-                                    var sSens = isSensitiveField(se) || isSensitiveValue(se.value);
-                                    var sRawText = sSens
-                                        ? (se.getAttribute('aria-label') || se.placeholder || '')
-                                        : (se.getAttribute('aria-label') || se.placeholder || se.innerText || se.textContent || '');
-                                    var sText = stripBreakoutTokens(String(sRawText)).trim().replace(/\s+/g, ' ').substring(0, 120);
-                                    if (isSensitiveValue(sText)) sText = '[REDACTED]';
-                                    var sVal = sSens ? (se.value ? '[REDACTED]' : null) : ((se.value !== undefined && se.value !== '') ? stripBreakoutTokens(String(se.value)).substring(0, 50) : null);
-                                    subEls.push({
-                                        id: sid,
-                                        tag: sTag,
-                                        role: se.getAttribute('role') || sTag,
-                                        text: sText,
-                                        value: sVal,
-                                        type: se.type || null,
-                                        bounds: {
-                                            x: Math.round(sRect.left),
-                                            y: Math.round(sRect.top),
-                                            width: Math.round(sRect.width),
-                                            height: Math.round(sRect.height)
-                                        },
-                                        box: [
-                                            Math.round(sRect.top),
-                                            Math.round(sRect.left),
-                                            Math.round(sRect.width),
-                                            Math.round(sRect.height)
-                                        ],
-                                        norm: [
-                                            Math.max(0, Math.min(1000, Math.round((sRect.top / Math.max(1, vpH)) * 1000))),
-                                            Math.max(0, Math.min(1000, Math.round((sRect.left / Math.max(1, vpW)) * 1000))),
-                                            Math.max(0, Math.min(1000, Math.round(((sRect.top + sRect.height) / Math.max(1, vpH)) * 1000))),
-                                            Math.max(0, Math.min(1000, Math.round(((sRect.left + sRect.width) / Math.max(1, vpW)) * 1000)))
-                                        ]
-                                    });
-                                }
-                                if (subEls.length > 0) {
-                                    frameData = {
-                                        frameId: frameId,
-                                        elements: subEls
-                                    };
+                    var frameData = null;
+                    try {
+                        if (ifr.contentDocument && ifr.contentWindow) {
+                            var doc = ifr.contentDocument;
+                            var subEls = [];
+                            var subSel = 'a, button, input, textarea, select, details, summary, h1, h2, h3, h4, h5, h6, img, li, p, td, th, [role="button"], [role="link"], [role="checkbox"], [contenteditable="true"]';
+                            var foundSub = doc.querySelectorAll(subSel);
+                            var maxSubId = 0;
+                            for (var mi = 0; mi < foundSub.length; mi++) {
+                                var existingSid = foundSub[mi].getAttribute('data-dino-id');
+                                if (existingSid && existingSid.indexOf('e') === 0) {
+                                    var numSid = parseInt(existingSid.substring(1), 10);
+                                    if (!isNaN(numSid) && numSid > maxSubId) maxSubId = numSid;
                                 }
                             }
-                        } catch(e) {}
+                            for (var si = 0; si < foundSub.length; si++) {
+                                var se = foundSub[si];
+                                var sRect = se.getBoundingClientRect();
+                                if (sRect.width <= 0 || sRect.height <= 0) continue;
+                                var sStyle = ifr.contentWindow.getComputedStyle(se);
+                                if (sStyle.display === 'none' || sStyle.visibility === 'hidden') continue;
+                                var sid = se.getAttribute('data-dino-id');
+                                if (!sid) {
+                                    sid = 'e' + (++maxSubId);
+                                    se.setAttribute('data-dino-id', sid);
+                                }
+                                var sTag = se.tagName.toLowerCase();
+                                var sSens = isSensitiveField(se) || isSensitiveValue(se.value);
+                                var sRawText = sSens
+                                    ? (se.getAttribute('aria-label') || se.placeholder || '')
+                                    : (se.getAttribute('aria-label') || se.placeholder || se.innerText || se.textContent || '');
+                                var sText = stripBreakoutTokens(String(sRawText)).trim().replace(/\s+/g, ' ').substring(0, 120);
+                                if (isSensitiveValue(sText)) sText = '[REDACTED]';
+                                var sVal = sSens ? (se.value ? '[REDACTED]' : null) : ((se.value !== undefined && se.value !== '') ? stripBreakoutTokens(String(se.value)).substring(0, 50) : null);
+                                subEls.push({
+                                    id: sid,
+                                    tag: sTag,
+                                    role: se.getAttribute('role') || sTag,
+                                    text: sText,
+                                    value: sVal,
+                                    type: se.type || null,
+                                    bounds: {
+                                        x: Math.round(sRect.left),
+                                        y: Math.round(sRect.top),
+                                        width: Math.round(sRect.width),
+                                        height: Math.round(sRect.height)
+                                    },
+                                    box: [
+                                        Math.round(sRect.top),
+                                        Math.round(sRect.left),
+                                        Math.round(sRect.width),
+                                        Math.round(sRect.height)
+                                    ],
+                                    norm: [
+                                        Math.max(0, Math.min(1000, Math.round((sRect.top / Math.max(1, vpH)) * 1000))),
+                                        Math.max(0, Math.min(1000, Math.round((sRect.left / Math.max(1, vpW)) * 1000))),
+                                        Math.max(0, Math.min(1000, Math.round(((sRect.top + sRect.height) / Math.max(1, vpH)) * 1000))),
+                                        Math.max(0, Math.min(1000, Math.round(((sRect.left + sRect.width) / Math.max(1, vpW)) * 1000)))
+                                    ]
+                                });
+                            }
+                            if (subEls.length > 0) {
+                                frameData = {
+                                    frameId: frameId,
+                                    elements: subEls
+                                };
+                            }
+                        }
+                    } catch(e) {}
+                    if ((!frameData || !frameData.elements || frameData.elements.length === 0) && window.__dino_frames && window.__dino_frames[frameId]) {
+                        frameData = window.__dino_frames[frameId];
                     }
                     if (frameData && frameData.elements && frameData.elements.length > 0) {
                         for (var fei = 0; fei < frameData.elements.length; fei++) {

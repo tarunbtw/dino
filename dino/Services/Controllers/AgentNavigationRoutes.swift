@@ -10,7 +10,7 @@ import Network
 import WebKit
 
 extension DinoAgentServer {
-    func handleNavAction(_ action: String, tab: Tab, connection: DinoConnection, origin: String?) {
+    func handleNavAction(_ action: String, tab: Tab, connection: DinoConnection, origin: String?) async {
         switch action {
         case "back":
             if !tab.canGoBack {
@@ -28,6 +28,7 @@ extension DinoAgentServer {
             }
         case "reload":
             tab.reload()
+            _ = await tab.driver.waitForNavigationSettled(timeout: 5.0)
             sendJSON(connection: connection, object: ["success": true, "action": "reload"], origin: origin)
         default:
             break
@@ -62,7 +63,7 @@ extension DinoAgentServer {
             }
             let action = (json["action"] as? String)?.lowercased()
             if let action = action, ["back", "forward", "reload"].contains(action) {
-                handleNavAction(action, tab: activeTab, connection: connection, origin: origin)
+                await handleNavAction(action, tab: activeTab, connection: connection, origin: origin)
             } else {
                 guard let urlStr = json["url"] as? String, let url = URL(string: urlStr), url.scheme != nil else {
                     sendError(connection: connection, status: "400 Bad Request", code: "INVALID_URL", message: "Missing or invalid url in body", origin: origin)
@@ -153,7 +154,7 @@ extension DinoAgentServer {
                 return true
             }
             let navAction = cleanPath.components(separatedBy: "/").last ?? "reload"
-            handleNavAction(navAction, tab: activeTab, connection: connection, origin: origin)
+            await handleNavAction(navAction, tab: activeTab, connection: connection, origin: origin)
             return true
 
         case ("POST", "/wait"):

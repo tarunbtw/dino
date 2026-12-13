@@ -1036,5 +1036,38 @@ final class CoreUnitTests: XCTestCase {
         XCTAssertFalse(cleanChat.contains("### System:"))
         XCTAssertFalse(cleanChat.contains("[INST]"))
         XCTAssertFalse(cleanChat.contains("[/INST]"))
+
+        // 4. cleanupOnExit removes explicit configuredSocketPath when running headless
+        let tmpRealSock = NSTemporaryDirectory() + "dino-real-\(UUID().uuidString).sock"
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathCap = MemoryLayout.size(ofValue: addr.sun_path)
+        _ = tmpRealSock.withCString { cstr in
+            withUnsafeMutablePointer(to: &addr.sun_path.0) { ptr in
+                strncpy(ptr, cstr, pathCap - 1)
+            }
+        }
+        let bindSock = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        if bindSock >= 0 {
+            let bindRes = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(bindSock, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                }
+            }
+            Darwin.close(bindSock)
+            if bindRes == 0 {
+                let prevHeadless = DinoHeadlessManager.isHeadless
+                let prevConfigured = DinoUnixSocketBridge.configuredSocketPath
+                DinoHeadlessManager.isHeadless = true
+                DinoUnixSocketBridge.configuredSocketPath = tmpRealSock
+                defer {
+                    DinoHeadlessManager.isHeadless = prevHeadless
+                    DinoUnixSocketBridge.configuredSocketPath = prevConfigured
+                    try? FileManager.default.removeItem(atPath: tmpRealSock)
+                }
+                DinoCLIManager.cleanupOnExit()
+                XCTAssertFalse(FileManager.default.fileExists(atPath: tmpRealSock))
+            }
+        }
     }
 }

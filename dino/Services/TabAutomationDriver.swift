@@ -311,6 +311,7 @@ final class TabAutomationDriver {
     func getDiff(viewportOnly: Bool = false) async throws -> [String: Any] {
         _ = await waitForNavigationSettled(timeout: 1.0)
         await ensureDinoScriptInjected()
+        await syncSubframesIfNeeded()
 
         let opts: [String: Any] = ["viewportOnly": viewportOnly]
         let optsData = (try? JSONSerialization.data(withJSONObject: opts)) ?? Data()

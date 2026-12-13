@@ -580,11 +580,18 @@ extension DinoAgentServer {
                 if let m = json["mode"] as? String { mode = m }
             }
 
+            let normalizedMode = mode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let allowedExtractModes: Set<String> = ["auto", "table", "jsonld", "records"]
+            guard allowedExtractModes.contains(normalizedMode) else {
+                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_EXTRACT_MODE", message: "Invalid extract mode '\(mode)'. Expected auto, table, jsonld, or records.", origin: origin)
+                return true
+            }
+
             await activeTab.driver.ensureDinoScriptInjected()
             let selArg = selector ?? ""
             let script = "return window.__dino && window.__dino.extract ? window.__dino.extract(selector || null, mode) : null;"
             do {
-                let res = try await activeTab.driver.callAsyncIsolatedWithTimeout(script, arguments: ["selector": selArg, "mode": mode], timeoutSeconds: 10.0)
+                let res = try await activeTab.driver.callAsyncIsolatedWithTimeout(script, arguments: ["selector": selArg, "mode": normalizedMode], timeoutSeconds: 10.0)
                 if let dict = res as? [String: Any], let success = dict["success"] as? Bool, success {
                     let sanitized = DinoDOMSanitizer.sanitizeJSON(dict) as? [String: Any] ?? dict
                     sendJSON(connection: connection, object: sanitized, origin: origin)

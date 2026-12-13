@@ -763,7 +763,8 @@
                         return { success: true, mode: 'jsonld', count: ldList.length, data: ldList };
                     }
                     if (mode === 'jsonld') {
-                        return { success: false, code: 'NO_DATA_EXTRACTED', message: 'No extractable data found with selector: ' + (selector || 'jsonld') };
+                        var msgLd = selector ? ('No extractable data found with selector: ' + selector) : 'No extractable data found for mode: jsonld';
+                        return { success: false, code: 'NO_DATA_EXTRACTED', message: msgLd };
                     }
                 }
 
@@ -891,7 +892,8 @@
                     return { success: true, mode: 'records', count: records.length, data: records };
                 }
 
-                return { success: false, code: 'NO_DATA_EXTRACTED', message: 'No extractable data found with selector: ' + (selector || mode || 'auto') };
+                var emptyMsg = selector ? ('No extractable data found with selector: ' + selector) : ('No extractable data found for mode: ' + mode);
+                return { success: false, code: 'NO_DATA_EXTRACTED', message: emptyMsg };
             }
         };
 

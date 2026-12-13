@@ -196,6 +196,9 @@ extension DinoCLIManager {
             let workerSock = workerSocketPath(for: pid)
             unlink(workerDescriptorPath(for: pid))
             unlink(workerSock)
+            if let configuredSock = DinoUnixSocketBridge.configuredSocketPath {
+                DinoUnixSocketBridge.safeUnlinkSocket(configuredSock)
+            }
             let defaultSock = "\(dinoDirectory)/dino.sock"
             var destBuf = [CChar](repeating: 0, count: Int(PATH_MAX))
             let len = readlink(defaultSock, &destBuf, destBuf.count - 1)

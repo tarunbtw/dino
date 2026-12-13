@@ -94,8 +94,8 @@ extension Tab: WKScriptMessageHandler {
                 ZapperStore.shared.addSelector(sel, for: currentHost)
             }
         } else if name == "dinoFrameBridge" {
-            if let els = dict["elements"] as? [[String: Any]], !els.isEmpty {
-                let fid = (dict["frameId"] as? String) ?? "f1"
+            if let els = dict["elements"] as? [[String: Any]], !els.isEmpty,
+               let fid = dict["frameId"] as? String, !fid.isEmpty {
                 let urlStr = (dict["url"] as? String) ?? ""
                 let titleStr = (dict["title"] as? String) ?? ""
                 let offsetX = (dict["offsetX"] as? Double) ?? 0

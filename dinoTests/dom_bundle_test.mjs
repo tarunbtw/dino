@@ -803,10 +803,30 @@ test('snap -v followed by diff -v does not falsely report offscreen elements rem
 
   const emptyRec = createHarness([]).dino.extract(null, 'records');
   assert.equal(emptyRec.success, false);
-  assert.ok(emptyRec.message.includes('records'), `expected mode in message, got: ${emptyRec.message}`);
+  assert.ok(emptyRec.message.includes('for mode: records'), `expected mode in message, got: ${emptyRec.message}`);
 
   const emptyLd = createHarness([]).dino.extract(null, 'jsonld');
   assert.equal(emptyLd.success, false);
   assert.equal(emptyLd.code, 'NO_DATA_EXTRACTED');
-  assert.ok(emptyLd.message.includes('jsonld'));
+  assert.ok(emptyLd.message.includes('for mode: jsonld'), `expected jsonld mode in message, got: ${emptyLd.message}`);
+
+  // Same-origin frame prefers live contentDocument even if stale __dino_frames cache exists
+  const liveBtn = makeElement('button', { id: 'live-f1', text: 'Live Same Btn' });
+  const staleFrame = {
+    tagName: 'FRAME',
+    contentWindow: { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }), postMessage() {} },
+    contentDocument: {
+      querySelectorAll: (sel) => (sel.includes('button') ? [liveBtn] : []),
+    },
+    getAttribute: () => 'f1',
+    setAttribute() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 200 }),
+  };
+  const { dino: frameDino, sandbox: frameSandbox } = createHarness([]);
+  frameSandbox.document.querySelectorAll = (sel) => (sel === 'iframe, frame' ? [staleFrame] : []);
+  frameSandbox.window.__dino_frames = {
+    f1: { frameId: 'f1', elements: [{ id: 'e1', tag: 'p', text: 'Stale Cross', bounds: { x: 0, y: 0, width: 80, height: 20 } }] },
+  };
+  const liveTree = frameDino.getSemanticTree({ limit: 20 });
+  assert.ok(liveTree.elements.some((el) => el.id === 'f1:e1' && el.text === 'Live Same Btn'), 'live same-origin contentDocument must override stale cached frame data');
 });
