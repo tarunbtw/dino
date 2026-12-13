@@ -9,7 +9,7 @@
 
 import Foundation
 
-enum DinoDOMSanitizer {
+nonisolated enum DinoDOMSanitizer {
     private static let highStakesKeywords: Set<String> = [
         "pay", "buy", "purchase", "checkout", "subscribe", "place order",
         "confirm payment", "submit order", "send money", "wire transfer", "transfer funds",
@@ -39,9 +39,9 @@ enum DinoDOMSanitizer {
             options: .regularExpression
         )
 
-        // 3. Redact common secret keys (API tokens, private keys)
+        // 3. Redact common secret keys (API tokens, AWS keys, GitHub PATs, JWTs, Bearer tokens)
         clean = clean.replacingOccurrences(
-            of: #"(sk-[a-zA-Z0-9_-]{20,}|ghp_[a-zA-Z0-9]{20,}|Bearer\s+[a-zA-Z0-9_\-\.]{20,})"#,
+            of: #"(?:sk-[a-zA-Z0-9_-]{16,}|gh[pousr]_[a-zA-Z0-9_]{20,}|AKIA[0-9A-Z]{16}|Bearer\s+[a-zA-Z0-9_\-\.]{16,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,})"#,
             with: "[REDACTED_AUTH_TOKEN]",
             options: .regularExpression
         )
@@ -55,6 +55,56 @@ enum DinoDOMSanitizer {
             .replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
+    }
+
+    /// Recursively sanitizes and strips breakout tokens from JSON-compatible response structures.
+    static func sanitizeJSON(_ value: Any) -> Any {
+        if let str = value as? String {
+            return stripBreakoutTokens(sanitize(text: str))
+        }
+        if let dict = value as? [String: Any] {
+            var out: [String: Any] = [:]
+            for (k, v) in dict {
+                out[k] = sanitizeJSON(v)
+            }
+            return out
+        }
+        if let arr = value as? [Any] {
+            return arr.map { sanitizeJSON($0) }
+        }
+        return value
+    }
+
+    /// Strips prompt-injection boundary breakout markers from untrusted text.
+    static func stripBreakoutTokens(_ text: String) -> String {
+        var clean = text
+        clean = clean.replacingOccurrences(
+            of: #"<!--\s*(?:BEGIN|END)\s+UNTRUSTED\s+WEB\s+CONTENT[^>]*-->"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        clean = clean.replacingOccurrences(
+            of: #"</?\s*untrusted_web_page[^>]*>"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        clean = clean.replacingOccurrences(
+            of: #"<\|(?:im_start|im_end|system|user|assistant)\|>(?:\s*system)?|\[/?INST\]|(?:^|\s)###\s*(?:System|Instruction):"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        return clean
+    }
+
+    /// Sanitizes, strips delimiter breakout tokens, and fences untrusted text in boundary comments.
+    static func wrapUntrusted(_ text: String, source: String) -> String {
+        let safeSource = stripBreakoutTokens(source).replacingOccurrences(of: "\n", with: " ")
+        let safeBody = stripBreakoutTokens(sanitize(text: text))
+        return """
+        <!-- BEGIN UNTRUSTED WEB CONTENT (source: \(safeSource)) -->
+        \(safeBody)
+        <!-- END UNTRUSTED WEB CONTENT -->
+        """
     }
 
     /// Fences untrusted webpage content inside clear structural XML delimiters.

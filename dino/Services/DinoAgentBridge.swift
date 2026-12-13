@@ -39,7 +39,7 @@ struct DinoElement: Codable {
     let text: String
     let value: String?
     let type: String?
-    let bounds: DinoBounds
+    var bounds: DinoBounds?
     var box: [Int]?
     var norm: [Int]?
     var className: String?

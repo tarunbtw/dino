@@ -29,13 +29,74 @@ extension Tab: WKNavigationDelegate {
 
         // Security scheme & network block validation
         if let targetURL = navigationAction.request.url {
+            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+            if isPendingMockHTML && isMainFrame {
+                decisionHandler(.allow, preferences)
+                return
+            }
             let urlString = targetURL.absoluteString
             for pattern in self.blockedURLPatterns {
-                if urlString.contains(pattern) || (pattern.contains("*") && matchesGlob(urlString, pattern: pattern)) {
+                if Self.matchesRoutePattern(urlString, pattern: pattern) {
                     appendConsoleEntry(level: .warn, message: "[Network Block] Cancelled navigation matching '\(pattern)': \(urlString)")
+                    if isMainFrame {
+                        let msg = "Navigation blocked by route rule '\(pattern)'"
+                        self.isLoading = false
+                        self.lastNavigationFinishTime = Date()
+                        self.lastNavigationError = msg
+                        self.lastFailedNavigationSeq = self.navigationSeq
+                        self.networkEntries.append(NetworkEntry(
+                            method: (navigationAction.request.httpMethod ?? "GET").uppercased(),
+                            url: urlString,
+                            status: 0,
+                            durationMs: 0,
+                            type: "document",
+                            error: msg
+                        ))
+                    }
                     decisionHandler(.cancel, preferences)
                     return
                 }
+            }
+
+            if isMainFrame && (navigationAction.request.httpMethod ?? "GET").uppercased() == "GET",
+               let matchedMock = self.mockRoutes.first(where: { m in
+                   guard let pattern = m["url"] as? String, !(m["block"] as? Bool ?? false) else { return false }
+                   if let mMethod = (m["method"] as? String)?.uppercased(), mMethod != "GET" { return false }
+                   return Self.matchesRoutePattern(urlString, pattern: pattern)
+               }) {
+                let mockStatus = (matchedMock["status"] as? Int) ?? 200
+                let bodyStr: String
+                let defaultCT: String
+                if let rawObj = matchedMock["responseBody"] ?? matchedMock["body"] {
+                    if !(rawObj is String), JSONSerialization.isValidJSONObject(rawObj),
+                       let data = try? JSONSerialization.data(withJSONObject: rawObj),
+                       let jsonText = String(data: data, encoding: .utf8) {
+                        bodyStr = jsonText
+                        defaultCT = "application/json"
+                    } else {
+                        bodyStr = "\(rawObj)"
+                        let trimmed = bodyStr.trimmingCharacters(in: .whitespacesAndNewlines)
+                        defaultCT = (trimmed.hasPrefix("{") || trimmed.hasPrefix("[")) ? "application/json" : (trimmed.hasPrefix("<") ? "text/html" : "text/plain")
+                    }
+                } else {
+                    bodyStr = ""
+                    defaultCT = "text/plain"
+                }
+                let mimeType = (matchedMock["contentType"] as? String) ?? defaultCT
+                let seq = self.navigationSeq
+                self.supersededByMockSeq = seq
+                decisionHandler(.cancel, preferences)
+                DispatchQueue.main.async { [weak self, weak webView] in
+                    guard let self, let webView, self.navigationSeq == seq else { return }
+                    self.pendingMockStatus = mockStatus
+                    self.pendingMockBody = bodyStr
+                    self.isPendingMockHTML = true
+                    let nav = webView.load(Data(bodyStr.utf8), mimeType: mimeType, characterEncodingName: "utf-8", baseURL: targetURL)
+                    self.mockNavigation = nav
+                    self.currentNavigation = nav
+                    self.recordNavigation(nav, for: seq)
+                }
+                return
             }
 
             // Domain allowlist policy enforcement
@@ -79,6 +140,9 @@ extension Tab: WKNavigationDelegate {
 
     // MIME type & Content-Disposition check for downloads (.zip, .dmg, .pkg, images with attachment header, etc.)
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if navigationResponse.isForMainFrame, let http = navigationResponse.response as? HTTPURLResponse {
+            self.lastDocumentHTTPStatus = http.statusCode
+        }
         // A redirect (3xx) has nowhere to be shown and carries no content of its own, but must be followed
         if let http = navigationResponse.response as? HTTPURLResponse, (300...399).contains(http.statusCode) {
             decisionHandler(.allow)
@@ -165,10 +229,23 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if navigation === self.offlineNavigation {
+            self.offlineNavigation = nil
+            self.isLoading = false
+            self.updateNavigationState()
+            return
+        }
         let navSeq = sequence(for: navigation) ?? self.navigationSeq
         guard navSeq >= self.navigationSeq else { return }
         if let curNav = self.currentNavigation, navigation != curNav {
             return
+        }
+        if navigation === self.mockNavigation {
+            self.mockNavigation = nil
+            self.isPendingMockHTML = false
+            if self.supersededByMockSeq == navSeq {
+                self.supersededByMockSeq = 0
+            }
         }
         self.allowNextFileNavigation = false
         self.isLoading = false
@@ -188,11 +265,11 @@ extension Tab: WKNavigationDelegate {
                     id: old.id,
                     method: old.method,
                     url: webView.url?.absoluteString ?? old.url,
-                    status: 200,
+                    status: self.lastDocumentHTTPStatus,
                     durationMs: max(1, elapsed),
                     timestamp: old.timestamp,
                     type: "document",
-                    error: nil
+                    error: self.lastDocumentHTTPStatus >= 400 ? "HTTP \(self.lastDocumentHTTPStatus)" : nil
                 )
             }
         }
@@ -259,12 +336,15 @@ extension Tab: WKNavigationDelegate {
                 }
             }
         }
+        self.onDidFinishNavigation?()
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if navigation === self.offlineNavigation { return }
         let navSeq = sequence(for: navigation) ?? self.navigationSeq
         guard navSeq >= self.navigationSeq else { return }
         self.committedNavigationSeq = navSeq
+        self.isPendingMockHTML = false
         self.lastNavigationError = nil
         self.syncMockRoutes()
         self.updateNavigationState()
@@ -273,11 +353,38 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if self.isPendingMockHTML || navigation === self.mockNavigation {
+            self.mockNavigation = navigation
+            self.currentNavigation = navigation
+            self.isLoading = true
+            self.lastDocumentHTTPStatus = self.pendingMockStatus
+            self.lastNavigationError = nil
+            let targetUrl = webView.url?.absoluteString ?? self.url?.absoluteString ?? ""
+            self.networkEntries.append(NetworkEntry(
+                method: "GET",
+                url: targetUrl,
+                status: self.pendingMockStatus,
+                durationMs: 0,
+                type: "document",
+                error: self.pendingMockStatus >= 400 ? "HTTP \(self.pendingMockStatus)" : nil,
+                responseBody: self.pendingMockBody
+            ))
+            self.pendingMockBody = nil
+            self.updateNavigationState()
+            return
+        }
+        if self.isPendingOfflineHTML || navigation === self.offlineNavigation {
+            self.offlineNavigation = navigation
+            self.isPendingOfflineHTML = false
+            self.isShowingOfflinePage = true
+            return
+        }
         let navSeq = sequence(for: navigation) ?? self.navigationSeq
         guard navSeq >= self.navigationSeq else { return }
         self.currentNavigation = navigation
         self.lastNavigationStartTime = Date()
         self.lastNavigationError = nil
+        self.lastDocumentHTTPStatus = 200
         if navigation !== self.offlineNavigation {
             self.isShowingOfflinePage = false
         }
@@ -306,6 +413,9 @@ extension Tab: WKNavigationDelegate {
 
     private func isSupersededOrCancelled(_ error: Error, navigation: WKNavigation!) -> Bool {
         let nsErr = error as NSError
+        if self.supersededByMockSeq > 0 && self.supersededByMockSeq == self.navigationSeq && navigation !== self.mockNavigation {
+            return true
+        }
         if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
             return true
         }
@@ -320,17 +430,36 @@ extension Tab: WKNavigationDelegate {
 
     private func handleNavigationFailure(_ error: Error, label: String) {
         allowNextFileNavigation = false
+        isPendingMockHTML = false
+        mockNavigation = nil
+        supersededByMockSeq = 0
         isLoading = false
         lastNavigationFinishTime = Date()
         lastNavigationError = error.localizedDescription
         lastFailedNavigationSeq = navigationSeq
+        if let idx = self.networkEntries.lastIndex(where: { $0.type == "document" }) {
+            let old = self.networkEntries[idx]
+            let elapsed = self.lastNavigationStartTime.map { Int(Date().timeIntervalSince($0) * 1000.0) } ?? old.durationMs
+            self.networkEntries[idx] = NetworkEntry(
+                id: old.id,
+                method: old.method,
+                url: old.url,
+                status: 0,
+                durationMs: max(0, elapsed),
+                timestamp: old.timestamp,
+                type: "document",
+                error: error.localizedDescription
+            )
+        }
 
         if DinoOfflinePage.isOfflineError(error) {
             isShowingOfflinePage = true
             title = "uh oh! your internets broken"
             let targetURL = url ?? URL(string: "about:blank")!
             let offlineHTML = DinoOfflinePage.html(for: targetURL, error: error)
+            isPendingOfflineHTML = true
             offlineNavigation = webView.loadHTMLString(offlineHTML, baseURL: targetURL)
+            isPendingOfflineHTML = false
             return
         }
 
@@ -388,8 +517,39 @@ extension Tab: WKNavigationDelegate {
         webView.reload()
     }
 
-    private func matchesGlob(_ string: String, pattern: String) -> Bool {
-        let regexPattern = "^" + NSRegularExpression.escapedPattern(for: pattern).replacingOccurrences(of: "\\*", with: ".*") + "$"
-        return (try? NSRegularExpression(pattern: regexPattern, options: .caseInsensitive))?.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)) != nil
+    static func matchesRoutePattern(_ urlString: String, pattern: String) -> Bool {
+        guard !pattern.isEmpty, !urlString.isEmpty else { return false }
+        if pattern == "*" || pattern == "**" { return true }
+        if !pattern.contains("*") {
+            return urlString.contains(pattern)
+        }
+        let parsedURL = URL(string: urlString)
+        let path = parsedURL?.path ?? ""
+        let pathAndQuery: String = {
+            guard let parsedURL else { return path }
+            if let q = parsedURL.query, !q.isEmpty { return "\(path)?\(q)" }
+            return path
+        }()
+        let escaped = NSRegularExpression.escapedPattern(for: pattern)
+            .replacingOccurrences(of: "\\*\\*", with: ".*")
+            .replacingOccurrences(of: "\\*", with: ".*")
+        let regexPattern = "^\(escaped)$"
+        guard let regex = try? NSRegularExpression(pattern: regexPattern, options: .caseInsensitive) else {
+            return urlString.contains(pattern)
+        }
+        for candidate in [urlString, path, pathAndQuery] where !candidate.isEmpty {
+            let range = NSRange(candidate.startIndex..<candidate.endIndex, in: candidate)
+            if regex.firstMatch(in: candidate, range: range) != nil {
+                return true
+            }
+        }
+        if !pattern.contains("://"),
+           let looseRegex = try? NSRegularExpression(pattern: String(regexPattern.dropFirst()), options: .caseInsensitive) {
+            let range = NSRange(urlString.startIndex..<urlString.endIndex, in: urlString)
+            if looseRegex.firstMatch(in: urlString, range: range) != nil {
+                return true
+            }
+        }
+        return false
     }
 }

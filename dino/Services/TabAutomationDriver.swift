@@ -208,12 +208,17 @@ final class TabAutomationDriver {
     /// Waits for in-flight web view navigation to settle up to a given timeout.
     @discardableResult
     func waitForNavigationSettled(timeout: TimeInterval = 4.0, pollIntervalMs: UInt64 = 25) async -> Bool {
-        guard let webView = _tab?.webView, webView.isLoading else { return true }
+        func isBusy() -> Bool {
+            guard let tab = _tab, let webView = tab.webViewIfLoaded else { return false }
+            if tab.isLoading || webView.isLoading { return true }
+            return tab.supersededByMockSeq > 0 && tab.supersededByMockSeq >= tab.navigationSeq
+        }
+        guard isBusy() else { return true }
         let deadline = Date().addingTimeInterval(timeout)
-        while let currentWebView = _tab?.webView, currentWebView.isLoading && Date() < deadline {
+        while isBusy() && Date() < deadline {
             try? await Task.sleep(nanoseconds: pollIntervalMs * 1_000_000)
         }
-        return !(_tab?.webView.isLoading ?? false)
+        return !isBusy()
     }
 
     // MARK: - Perception
@@ -259,18 +264,39 @@ final class TabAutomationDriver {
         if track { opts["track"] = true }
         let optsData = (try? JSONSerialization.data(withJSONObject: opts)) ?? Data()
         let optsJSON = String(data: optsData, encoding: .utf8) ?? "{}"
-        let jsonString = (try? await evalIsolatedString("JSON.stringify(window.__dino.getSemanticTree(\(optsJSON)))")) ?? "{}"
-        guard let data = jsonString.data(using: .utf8) else {
-            throw NSError(domain: "DinoAgent", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to parse snapshot JSON"])
+        let snapEvalExpr = "JSON.stringify(window.__dino && window.__dino.getSemanticTree ? window.__dino.getSemanticTree(\(optsJSON)) : null)"
+
+        var decodedSnapshot: DinoSnapshot? = nil
+        var lastDecodeError: Error? = nil
+        for attempt in 0..<2 {
+            if attempt > 0 {
+                _ = await waitForNavigationSettled(timeout: 1.0)
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                await ensureDinoScriptInjected()
+                await syncSubframesIfNeeded()
+            }
+            do {
+                let jsonString = try await evalIsolatedString(snapEvalExpr)
+                if !jsonString.isEmpty && jsonString != "null",
+                   let data = jsonString.data(using: .utf8) {
+                    decodedSnapshot = try JSONDecoder().decode(DinoSnapshot.self, from: data)
+                    break
+                }
+            } catch {
+                lastDecodeError = error
+            }
         }
-        var snapshot = try JSONDecoder().decode(DinoSnapshot.self, from: data)
+        guard var snapshot = decodedSnapshot else {
+            throw lastDecodeError ?? NSError(domain: "DinoAgent", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to capture semantic snapshot JSON"])
+        }
 
         // Self-healing retry: if snapshot returned 0 elements immediately following a navigation,
         // retry once after 80ms to catch DOM construction if HTML parsing just completed.
         if snapshot.elements.isEmpty && (_tab?.url?.absoluteString != "about:blank") && role == nil && text == nil {
             try? await Task.sleep(nanoseconds: 80_000_000)
             await ensureDinoScriptInjected()
-            if let retryJSON = try? await evalIsolatedString("JSON.stringify(window.__dino.getSemanticTree(\(optsJSON)))"),
+            if let retryJSON = try? await evalIsolatedString(snapEvalExpr),
+               !retryJSON.isEmpty, retryJSON != "null",
                let retryData = retryJSON.data(using: .utf8),
                let retrySnapshot = try? JSONDecoder().decode(DinoSnapshot.self, from: retryData),
                !retrySnapshot.elements.isEmpty {
@@ -285,6 +311,7 @@ final class TabAutomationDriver {
     func getDiff(viewportOnly: Bool = false) async throws -> [String: Any] {
         _ = await waitForNavigationSettled(timeout: 1.0)
         await ensureDinoScriptInjected()
+        await syncSubframesIfNeeded()
 
         let opts: [String: Any] = ["viewportOnly": viewportOnly]
         let optsData = (try? JSONSerialization.data(withJSONObject: opts)) ?? Data()
@@ -566,7 +593,15 @@ final class TabAutomationDriver {
             return await window.__dino.waitForStability(quietMs, timeoutMs);
         })();
         """
-        let (_, webView) = try requireTab()
+        let (tab, webView) = try requireTab()
+        if let pending = tab.pendingDialog {
+            return [
+                "success": false,
+                "code": "PENDING_DIALOG",
+                "reason": "pending_dialog",
+                "message": "Cannot wait for stability while JavaScript \(pending.type.rawValue) dialog is pending ('\(pending.message)')."
+            ]
+        }
         return try await withCheckedThrowingContinuation { continuation in
             let once = ResumeOnce(continuation)
             let timeoutTask = Task {
@@ -574,8 +609,24 @@ final class TabAutomationDriver {
                 try? await Task.sleep(nanoseconds: UInt64(sleepTime * 1_000_000_000))
                 once.resume(returning: ["success": false, "reason": "timeout", "message": "Exceeded max wait of \(timeoutMs)ms"])
             }
+            let dialogPollTask = Task { @MainActor [weak tab] in
+                while !Task.isCancelled {
+                    if let pending = tab?.pendingDialog {
+                        timeoutTask.cancel()
+                        once.resume(returning: [
+                            "success": false,
+                            "code": "PENDING_DIALOG",
+                            "reason": "pending_dialog",
+                            "message": "Cannot wait for stability while JavaScript \(pending.type.rawValue) dialog is pending ('\(pending.message)')."
+                        ])
+                        return
+                    }
+                    try? await Task.sleep(nanoseconds: 30_000_000)
+                }
+            }
             webView.callAsyncJavaScript(script, arguments: ["quietMs": quietMs, "timeoutMs": remainingTimeoutMs], in: nil, in: .defaultClient) { result in
                 timeoutTask.cancel()
+                dialogPollTask.cancel()
                 switch result {
                 case .success(let val):
                     if let dict = val as? [String: Any] {

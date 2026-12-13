@@ -316,4 +316,124 @@ final class WebKitIntegrationTests: XCTestCase {
         await thirdTask.value
         XCTAssertTrue(thirdAcquired)
     }
+
+    func testColdTierReclaimsWebViewAndRehydratesAndOfflineLoadHasNoFake200() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("dino-cold-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let pageURL = tmpDir.appendingPathComponent("page.html")
+        try "<!doctype html><html><title>Cold Test</title><body><button id='btn'>OK</button></body></html>"
+            .write(to: pageURL, atomically: true, encoding: .utf8)
+
+        let tab = Tab(initialURL: nil, isIncognito: true)
+        defer { tab.cleanup() }
+        tab.load(url: pageURL)
+
+        let loadDeadline = Date().addingTimeInterval(5.0)
+        while tab.isLoading && Date() < loadDeadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNotNil(tab.webViewIfLoaded)
+        XCTAssertEqual(tab.url?.lastPathComponent, "page.html")
+
+        tab.dehydrateToCold(force: true)
+        XCTAssertEqual(tab.tier, .cold)
+        XCTAssertNil(tab.webViewIfLoaded)
+        XCTAssertEqual(tab.url?.lastPathComponent, "page.html")
+
+        tab.hydrateToHot()
+        XCTAssertEqual(tab.tier, .hot)
+        XCTAssertNotNil(tab.webViewIfLoaded)
+
+        // Verify offline/dead-port failure records error and never adds a spurious 200 document entry
+        let deadTab = Tab(initialURL: nil, isIncognito: true)
+        defer { deadTab.cleanup() }
+        deadTab.load(url: URL(string: "http://127.0.0.1:59999/dead")!)
+        let failDeadline = Date().addingTimeInterval(5.0)
+        while deadTab.lastNavigationError == nil && Date() < failDeadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertNotNil(deadTab.lastNavigationError)
+        XCTAssertFalse(deadTab.networkEntries.contains(where: { $0.type == "document" && $0.status == 200 }))
+    }
+
+    func testMockedMainFrameNavigationSettlesQuicklyWithoutTimeout() async throws {
+        let tab = Tab(initialURL: nil, isIncognito: true)
+        defer { tab.cleanup() }
+
+        tab.mockRoutes = [[
+            "url": "https://mocked.dino.invalid/*",
+            "status": 200,
+            "contentType": "text/html",
+            "body": "<html><head><title>Mocked Page</title></head><body><h1>Mock Route Rendered</h1></body></html>"
+        ]]
+        tab.syncMockRoutes()
+        tab.load(url: URL(string: "https://mocked.dino.invalid/hello")!)
+
+        let settled = await tab.driver.waitForNavigationSettled(timeout: 5.0)
+        XCTAssertTrue(settled, "Mocked main-frame navigation must settle rapidly instead of hanging until 15s timeout")
+        XCTAssertFalse(tab.isLoading)
+        XCTAssertNil(tab.lastNavigationError)
+        XCTAssertEqual(tab.lastDocumentHTTPStatus, 200)
+
+        let bodyText = try? await tab.webViewIfLoaded?.evaluateJavaScript("document.body ? document.body.innerText : ''") as? String
+        XCTAssertTrue(bodyText?.contains("Mock Route Rendered") == true)
+    }
+
+    func testContentRuleListBlocksScriptSubresources() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("dino-block-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let jsURL = tmpDir.appendingPathComponent("blocked-script.js")
+        try "window.__scriptLoaded = true;".write(to: jsURL, atomically: true, encoding: .utf8)
+
+        let htmlURL = tmpDir.appendingPathComponent("index.html")
+        try "<html><body><script src=\"blocked-script.js\"></script></body></html>".write(to: htmlURL, atomically: true, encoding: .utf8)
+
+        let tab = Tab(initialURL: nil, isIncognito: true)
+        defer { tab.cleanup() }
+        tab.blockedURLPatterns = ["*blocked-script.js*"]
+        await tab.syncBlockedContentRules()
+
+        tab.allowNextFileNavigation = true
+        tab.load(url: htmlURL)
+        _ = await tab.driver.waitForNavigationSettled(timeout: 4.0)
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        let loaded = try? await tab.webViewIfLoaded?.evaluateJavaScript("Boolean(window.__scriptLoaded)") as? Bool
+        XCTAssertNotEqual(loaded, true, "Blocked script pattern must prevent <script> subresource execution via WKContentRuleList")
+    }
+
+    func testHeadlessMemoryGovernorEnforcesTwoWarmCapAndDehydratesOlderTabs() async throws {
+        let store = BrowserStore(headless: true)
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("dino-mem-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        var createdTabs: [Tab] = []
+        for idx in 0..<5 {
+            let fileURL = tmpDir.appendingPathComponent("p\(idx).html")
+            try "<html><title>P\(idx)</title><body><p>Page \(idx)</p></body></html>".write(to: fileURL, atomically: true, encoding: .utf8)
+            let t = store.newTab(url: fileURL, isIncognito: true, isGhost: false, select: true)
+            createdTabs.append(t)
+        }
+        defer {
+            for t in createdTabs { store.closeTab(id: t.id) }
+        }
+
+        // Allow navigation/governor callbacks to settle cleanly
+        try await Task.sleep(nanoseconds: 350_000_000)
+        for t in createdTabs {
+            _ = await t.driver.waitForNavigationSettled(timeout: 2.0)
+        }
+        store.enforceMemoryGovernor()
+
+        let loadedCount = store.tabs.filter { $0.webViewIfLoaded != nil }.count
+        XCTAssertLessThanOrEqual(loadedCount, BrowserStore.maxHeadlessWarmTabs, "Headless store should retain at most maxHeadlessWarmTabs (\(BrowserStore.maxHeadlessWarmTabs)) live WKWebViews")
+        XCTAssertEqual(BrowserStore.maxHeadlessWarmTabs, 2)
+    }
 }

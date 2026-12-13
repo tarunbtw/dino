@@ -64,6 +64,7 @@ extension DinoCLIClient {
         let isRight = args.boolFlag(["--right", "-r", "--context-menu"])
         let isDouble = isDouble || args.boolFlag(["--double", "-d"])
         let isNative = args.boolFlag(["--native"])
+        let isForce = args.boolFlag(["--force"])
         let actionType = isRight ? "right_click" : (isDouble ? "dblclick" : "click")
 
         var bodyObj: [String: Any] = [
@@ -71,6 +72,7 @@ extension DinoCLIClient {
             "type": actionType,
             "native": isNative
         ]
+        if isForce { bodyObj["force"] = true }
         if let r = ref, !r.isEmpty {
             bodyObj["elementId"] = r
             bodyObj["target"] = r

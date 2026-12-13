@@ -10,7 +10,7 @@ import Network
 import WebKit
 
 extension DinoAgentServer {
-    func handleNavAction(_ action: String, tab: Tab, connection: DinoConnection, origin: String?) {
+    func handleNavAction(_ action: String, tab: Tab, connection: DinoConnection, origin: String?) async {
         switch action {
         case "back":
             if !tab.canGoBack {
@@ -28,6 +28,7 @@ extension DinoAgentServer {
             }
         case "reload":
             tab.reload()
+            _ = await tab.driver.waitForNavigationSettled(timeout: 5.0)
             sendJSON(connection: connection, object: ["success": true, "action": "reload"], origin: origin)
         default:
             break
@@ -62,7 +63,7 @@ extension DinoAgentServer {
             }
             let action = (json["action"] as? String)?.lowercased()
             if let action = action, ["back", "forward", "reload"].contains(action) {
-                handleNavAction(action, tab: activeTab, connection: connection, origin: origin)
+                await handleNavAction(action, tab: activeTab, connection: connection, origin: origin)
             } else {
                 guard let urlStr = json["url"] as? String, let url = URL(string: urlStr), url.scheme != nil else {
                     sendError(connection: connection, status: "400 Bad Request", code: "INVALID_URL", message: "Missing or invalid url in body", origin: origin)
@@ -102,7 +103,11 @@ extension DinoAgentServer {
                         break
                     }
                     if activeTab.finishedNavigationSeq >= mySeq || (activeTab.committedNavigationSeq >= mySeq && !activeTab.webView.isLoading) {
-                        let readyState = (try? await activeTab.webView.evaluateJavaScript("document.readyState")) as? String
+                        if let pending = activeTab.pendingDialog {
+                        sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                        return true
+                    }
+                    let readyState = (try? await activeTab.webView.evaluateJavaScript("document.readyState")) as? String
                         if readyState == "interactive" || readyState == "complete" || readyState == nil {
                             didComplete = true
                             break
@@ -132,8 +137,10 @@ extension DinoAgentServer {
                             resolvedTitle = url.host ?? activeTab.title
                         }
                     }
-                    DinoRouteCache.shared.record(eventType: "navigation", message: "Navigated to \(url.absoluteString)", tabId: activeTab.id.uuidString)
-                    sendJSON(connection: connection, status: "200 OK", object: ["success": true, "navigatedTo": url.absoluteString, "title": resolvedTitle], origin: origin)
+                    resolvedTitle = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: resolvedTitle))
+                    let safeNavURL = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: url.absoluteString))
+                    DinoRouteCache.shared.record(eventType: "navigation", message: "Navigated to \(safeNavURL)", tabId: activeTab.id.uuidString)
+                    sendJSON(connection: connection, status: "200 OK", object: ["success": true, "navigatedTo": safeNavURL, "title": resolvedTitle], origin: origin)
                 }
             }
             return true
@@ -142,8 +149,12 @@ extension DinoAgentServer {
             let bodyJSON = bodyData.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
             let tid = extractTabId(queryItem: queryItem, bodyJSON: bodyJSON)
             guard let activeTab = requireTab(id: tid, connection: connection, origin: origin) else { return true }
+            if let pending = activeTab.pendingDialog {
+                sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                return true
+            }
             let navAction = cleanPath.components(separatedBy: "/").last ?? "reload"
-            handleNavAction(navAction, tab: activeTab, connection: connection, origin: origin)
+            await handleNavAction(navAction, tab: activeTab, connection: connection, origin: origin)
             return true
 
         case ("POST", "/wait"):
@@ -180,6 +191,20 @@ extension DinoAgentServer {
             if mode.isEmpty { mode = "auto" }
 
             guard let activeTab = requireTab(id: tid, connection: connection, origin: origin) else { return true }
+            if let pending = activeTab.pendingDialog {
+                sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                return true
+            }
+            let isTabOpen: () -> Bool = { [weak self, weak activeTab] in
+                guard let self, let activeTab else { return false }
+                return self.store?.tabs.contains(where: { $0.id == activeTab.id }) == true
+            }
+            @discardableResult
+            func abortIfTabClosed() -> Bool {
+                guard !isTabOpen() else { return false }
+                sendError(connection: connection, status: "410 Gone", code: "TAB_CLOSED", message: "Target tab was closed while waiting", origin: origin)
+                return true
+            }
 
             switch mode {
             case "auto", "default":
@@ -211,6 +236,10 @@ extension DinoAgentServer {
                 // Ensure document readyState is not 'loading'
                 let readyDeadline = Date().addingTimeInterval(min(2.0, max(0.2, maxTimeoutSec - Date().timeIntervalSince(startTime))))
                 while Date() < readyDeadline {
+                    if let pending = activeTab.pendingDialog {
+                        sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                        return true
+                    }
                     let readyState = (try? await activeTab.webView.evaluateJavaScript("document.readyState")) as? String
                     if readyState != "loading" { break }
                     try? await Task.sleep(nanoseconds: 40_000_000)
@@ -293,6 +322,10 @@ extension DinoAgentServer {
             case "stability", "stable", "domstable", "idle", "quiescence":
                 do {
                     let result = try await activeTab.waitForStability(quietMs: quietMs, timeoutMs: timeoutMs)
+                    if (result["code"] as? String) == "PENDING_DIALOG", let pending = activeTab.pendingDialog {
+                        sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                        return true
+                    }
                     let ok = (result["success"] as? Bool) ?? true
                     let status = ok ? "200 OK" : ((result["reason"] as? String) == "timeout" ? "408 Request Timeout" : "422 Unprocessable Content")
                     sendJSON(connection: connection, status: status, object: result, origin: origin)
@@ -373,6 +406,7 @@ extension DinoAgentServer {
                 await activeTab.driver.ensureDinoScriptInjected()
                 var found = false
                 while Date().timeIntervalSince(startTime) < maxDuration {
+                    if abortIfTabClosed() { return true }
                     if !activeTab.isLoading {
                         let res = (try? await activeTab.driver.evalIsolated(checkScript)) as? Bool ?? false
                         if res {
@@ -394,19 +428,27 @@ extension DinoAgentServer {
                 var lastActivity = Date()
                 var prevCount = activeTab.networkEntries.count
                 while Date().timeIntervalSince(startTime) < (Double(timeoutMs) / 1000.0) {
+                    if abortIfTabClosed() { return true }
+                    if let pending = activeTab.pendingDialog {
+                        sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                        return true
+                    }
                     try? await Task.sleep(nanoseconds: 50_000_000)
                     let currentCount = activeTab.networkEntries.count
-                    if currentCount != prevCount {
+                    let pageInflight = (try? await activeTab.webView.evaluateJavaScript("window.__dino_inflight_count || 0")) as? Int ?? 0
+                    let isolatedInflight = (try? await activeTab.driver.evalIsolated("window.__dino_inflight_count || 0")) as? Int ?? 0
+                    let inflight = pageInflight + isolatedInflight
+                    if currentCount != prevCount || inflight > 0 || activeTab.isLoading {
                         prevCount = currentCount
                         lastActivity = Date()
-                    } else if Date().timeIntervalSince(lastActivity) >= (Double(idleMs) / 1000.0) && !activeTab.isLoading {
+                    } else if Date().timeIntervalSince(lastActivity) >= (Double(idleMs) / 1000.0) {
                         sendJSON(connection: connection, object: ["success": true, "message": "Network idle for \(idleMs)ms", "requests": currentCount], origin: origin)
                         return true
                     }
                 }
                 sendError(connection: connection, status: "408 Request Timeout", code: "TIMEOUT", message: "Exceeded max wait of \(timeoutMs)ms waiting for network idle", extra: ["reason": "timeout"], origin: origin)
 
-            case "navigation", "url":
+            case "navigation", "load", "url":
                 let expectedPattern = !urlPattern.isEmpty ? urlPattern : selector
                 let regex = !expectedPattern.isEmpty ? try? NSRegularExpression(pattern: expectedPattern, options: .caseInsensitive) : nil
                 let initialUrl = activeTab.url?.absoluteString ?? ""
@@ -414,6 +456,7 @@ extension DinoAgentServer {
                 let startTime = Date()
 
                 while Date().timeIntervalSince(startTime) < (Double(timeoutMs) / 1000.0) {
+                    if abortIfTabClosed() { return true }
                     try? await Task.sleep(nanoseconds: 50_000_000)
                     let curUrl = activeTab.url?.absoluteString ?? ""
                     let decodedUrl = curUrl.removingPercentEncoding ?? curUrl
@@ -438,7 +481,8 @@ extension DinoAgentServer {
                     } else {
                         let urlChanged = (!initialUrl.isEmpty && curUrl != initialUrl)
                         let finishedAfterStart = activeTab.lastNavigationFinishTime.map { $0 >= startTime } ?? false
-                        if (didStartNavigating || urlChanged || finishedAfterStart) && !activeTab.isLoading {
+                        let alreadyLoaded = (mode == "load" && !activeTab.isLoading && !curUrl.isEmpty)
+                        if (alreadyLoaded || didStartNavigating || urlChanged || finishedAfterStart) && !activeTab.isLoading {
                             sendJSON(connection: connection, object: ["success": true, "message": "Navigation finished", "url": curUrl], origin: origin)
                             return true
                         }
@@ -493,6 +537,7 @@ extension DinoAgentServer {
                 await activeTab.driver.ensureDinoScriptInjected()
                 var matched = false
                 while Date().timeIntervalSince(startTime) < maxDuration {
+                    if abortIfTabClosed() { return true }
                     if !activeTab.isLoading {
                         let res = (try? await activeTab.driver.evalIsolated(checkTextScript)) as? Bool ?? false
                         if res {
@@ -551,6 +596,7 @@ extension DinoAgentServer {
                 await activeTab.driver.ensureDinoScriptInjected()
                 var matched = false
                 while Date().timeIntervalSince(startTime) < maxDuration {
+                    if abortIfTabClosed() { return true }
                     if !activeTab.isLoading {
                         let res = (try? await activeTab.driver.evalIsolated(checkStateScript)) as? Bool ?? false
                         if res {

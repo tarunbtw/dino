@@ -29,7 +29,7 @@
             if (root.shadowRoot) {
                 collectNodes(root.shadowRoot, list, opts);
             }
-            var selector = INTERACTIVE_SELECTOR + ', iframe';
+            var selector = INTERACTIVE_SELECTOR + ', ' + FRAME_SELECTOR;
             try {
                 var found = root.querySelectorAll(selector);
                 for (var i = 0; i < found.length; i++) {
@@ -302,18 +302,21 @@
                     var txt = (cloned.innerText || cloned.textContent || '').trim();
                     if (txt) return txt;
                 }
-                // Adjacent label ONLY for form controls (prevents <label> text bleeding onto unrelated links/buttons)
+                if (el.placeholder) return el.placeholder.trim();
+                if (el.getAttribute('title')) return el.getAttribute('title').trim();
+                // Adjacent unassociated label fallback ONLY when placeholder/title are absent and label has no own control
                 if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') {
                     var prev = el.previousElementSibling;
                     var next = el.nextElementSibling;
                     var adjLabel = (prev && prev.tagName === 'LABEL') ? prev : ((next && next.tagName === 'LABEL') ? next : null);
-                    if (adjLabel) {
-                        var adjText = (adjLabel.innerText || adjLabel.textContent || '').trim();
-                        if (adjText) return adjText;
+                    if (adjLabel && (!adjLabel.querySelector || !adjLabel.querySelector('input, select, textarea'))) {
+                        var adjFor = adjLabel.getAttribute && adjLabel.getAttribute('for');
+                        if (!adjFor || adjFor === el.id) {
+                            var adjText = (adjLabel.innerText || adjLabel.textContent || '').trim();
+                            if (adjText) return adjText;
+                        }
                     }
                 }
-                if (el.placeholder) return el.placeholder.trim();
-                if (el.getAttribute('title')) return el.getAttribute('title').trim();
                 if (el.tagName === 'INPUT' && (el.type === 'submit' || el.type === 'button') && el.value) {
                     return String(el.value).trim();
                 }
@@ -363,7 +366,7 @@
             // Actively synchronize and scan all visible subframes (fixes async timing and in-frame navigation)
             syncSubframes: function(timeoutMs) {
                 return new Promise(function(resolve) {
-                    var iframes = document.querySelectorAll('iframe');
+                    var iframes = document.querySelectorAll(FRAME_SELECTOR);
                     if (!iframes || iframes.length === 0) {
                         resolve({ count: 0 });
                         return;
@@ -371,12 +374,9 @@
                     var targets = [];
                     for (var fi = 0; fi < iframes.length; fi++) {
                         var ifr = iframes[fi];
-                        var rect = ifr.getBoundingClientRect();
-                        if (rect.width <= 5 || rect.height <= 5) continue;
-                        var style = window.getComputedStyle(ifr);
-                        if (style.display === 'none' || style.visibility === 'hidden') continue;
-                        var fId = ifr.getAttribute('data-dino-frame') || ('f' + (fi + 1));
-                        ifr.setAttribute('data-dino-frame', fId);
+                        if (!isVisibleIframe(ifr)) continue;
+                        var fId = resolveVisibleIframeId(ifr);
+                        if (!fId) continue;
                         targets.push({ ifr: ifr, frameId: fId });
                     }
                     if (targets.length === 0) {
@@ -414,6 +414,8 @@
                                             if (!window.__dino_frames) window.__dino_frames = {};
                                             window.__dino_frames[fid] = {
                                                 frameId: fid,
+                                                offsetX: r.offsetX || 0,
+                                                offsetY: r.offsetY || 0,
                                                 url: r.url || '',
                                                 title: r.title || '',
                                                 elements: r.elements || [],
@@ -448,25 +450,58 @@
                 if (!element) return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, isEditable: false, tagName: '' };
                 if (typeof element === 'string') {
                     var frameTarget = parseFrameTarget(element);
-                    if (!frameTarget && /^f[0-9]+$/i.test(element)) {
+                    if (!frameTarget && /^f[0-9]+(?:\.[0-9]+)*$/i.test(element)) {
                         frameTarget = { frameId: element, elementId: null };
                     }
                     if (frameTarget) {
                         var fId = frameTarget.frameId;
                         var eId = frameTarget.elementId;
-                        var ifr = document.querySelector('iframe[data-dino-frame="' + fId + '"]');
-                        if (!ifr && fId.indexOf('f') === 0) {
-                            var fIdx = parseInt(fId.substring(1), 10) - 1;
-                            var allIframes = document.querySelectorAll('iframe');
-                            if (fIdx >= 0 && fIdx < allIframes.length) {
-                                ifr = allIframes[fIdx];
-                                try { ifr.setAttribute('data-dino-frame', fId); } catch(e) {}
-                            }
-                        }
+                        var ifr = findVisibleIframeById(fId);
                         if (!ifr && this.findInTree) {
                             try {
-                                ifr = this.findInTree(document, 'iframe[data-dino-frame="' + fId + '"]') || (fId === 'f1' ? this.findInTree(document, 'iframe') : null);
+                                ifr = this.findInTree(document, frameByIdSelector(fId)) || (fId === 'f1' ? this.findInTree(document, FRAME_SELECTOR) : null);
                             } catch(e) {}
+                        }
+                        function lookupFrameElementRect(baseLeft, baseTop, fData) {
+                            if (!fData || !fData.elements) return null;
+                            for (var ei = 0; ei < fData.elements.length; ei++) {
+                                var fel = fData.elements[ei];
+                                if (fel.id === eId || fel.id === element || fel.id === (fId + ':' + eId)) {
+                                    var eb = fel.bounds;
+                                    if (eb && (eb.width > 0 || eb.height > 0)) {
+                                        var fTag = (fel.tag || '').toLowerCase();
+                                        var fType = (fel.type || 'text').toLowerCase();
+                                        var nonText = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color', 'hidden'];
+                                        var fEditable = (fTag === 'textarea' || (fTag === 'input' && nonText.indexOf(fType) === -1)) && !fel.readOnly && !fel.disabled;
+                                        return {
+                                            left: Math.round(baseLeft + eb.x),
+                                            top: Math.round(baseTop + eb.y),
+                                            right: Math.round(baseLeft + eb.x + eb.width),
+                                            bottom: Math.round(baseTop + eb.y + eb.height),
+                                            width: Math.round(eb.width),
+                                            height: Math.round(eb.height),
+                                            isEditable: fEditable,
+                                            tagName: fTag
+                                        };
+                                    }
+                                }
+                            }
+                            return null;
+                        }
+                        if (!ifr && fId.indexOf('.') !== -1) {
+                            var rootFid = fId.split('.')[0];
+                            var rootIfr = document.querySelector(frameByIdSelector(rootFid));
+                            if (!rootIfr && /^f\d+$/i.test(rootFid)) {
+                                var rIdx = parseInt(rootFid.substring(1), 10) - 1;
+                                var rootIfrs = document.querySelectorAll(FRAME_SELECTOR);
+                                if (rIdx >= 0 && rIdx < rootIfrs.length) rootIfr = rootIfrs[rIdx];
+                            }
+                            var nestedData = window.__dino_frames && window.__dino_frames[fId];
+                            if (rootIfr && nestedData && eId) {
+                                var rRect = rootIfr.getBoundingClientRect();
+                                var nestedHit = lookupFrameElementRect(rRect.left + (nestedData.offsetX || 0), rRect.top + (nestedData.offsetY || 0), nestedData);
+                                if (nestedHit) return nestedHit;
+                            }
                         }
                         if (ifr) {
                             var ifrRect = ifr.getBoundingClientRect();
@@ -507,31 +542,8 @@
                                 } catch(e) {}
 
                                 // 2. Cross-origin / postMessage cached frame elements
-                                var fData = window.__dino_frames && window.__dino_frames[fId];
-                                if (fData && fData.elements) {
-                                    for (var ei = 0; ei < fData.elements.length; ei++) {
-                                        var fel = fData.elements[ei];
-                                        if (fel.id === eId || fel.id === element || fel.id === (fId + ':' + eId)) {
-                                            var eb = fel.bounds;
-                                            if (eb && (eb.width > 0 || eb.height > 0)) {
-                                                var fTag = (fel.tag || '').toLowerCase();
-                                                var fType = (fel.type || 'text').toLowerCase();
-                                                var nonText = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color', 'hidden'];
-                                                var fEditable = (fTag === 'textarea' || (fTag === 'input' && nonText.indexOf(fType) === -1)) && !fel.readOnly && !fel.disabled;
-                                                return {
-                                                    left: Math.round(ifrRect.left + eb.x),
-                                                    top: Math.round(ifrRect.top + eb.y),
-                                                    right: Math.round(ifrRect.left + eb.x + eb.width),
-                                                    bottom: Math.round(ifrRect.top + eb.y + eb.height),
-                                                    width: Math.round(eb.width),
-                                                    height: Math.round(eb.height),
-                                                    isEditable: fEditable,
-                                                    tagName: fTag
-                                                };
-                                            }
-                                        }
-                                    }
-                                }
+                                var directHit = lookupFrameElementRect(ifrRect.left, ifrRect.top, window.__dino_frames && window.__dino_frames[fId]);
+                                if (directHit) return directHit;
                             } else {
                                 return {
                                     left: Math.round(ifrRect.left),
@@ -634,7 +646,7 @@
                         if (n.shadowRoot) {
                             var sFound = this.findInTree(n.shadowRoot, sel);
                             if (sFound) return sFound;
-                        } else if (n.tagName === 'IFRAME') {
+                        } else if (isFrameElement(n)) {
                             try {
                                 var fDoc = n.contentDocument || (n.contentWindow ? n.contentWindow.document : null);
                                 if (fDoc) {
@@ -656,10 +668,10 @@
                     if (frameTarget) {
                         var fId = frameTarget.frameId;
                         var eId = frameTarget.elementId;
-                        var ifr = document.querySelector('iframe[data-dino-frame="' + fId + '"]');
+                        var ifr = document.querySelector(frameByIdSelector(fId));
                         if (!ifr && fId.indexOf('f') === 0) {
                             var fIdx = parseInt(fId.substring(1), 10) - 1;
-                            var allIfrs = document.querySelectorAll('iframe');
+                            var allIfrs = document.querySelectorAll(FRAME_SELECTOR);
                             if (fIdx >= 0 && fIdx < allIfrs.length) ifr = allIfrs[fIdx];
                         }
                         if (ifr) {

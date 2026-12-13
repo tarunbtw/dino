@@ -36,15 +36,30 @@ enum DinoCLIClient {
 
     nonisolated(unsafe) static var outputSink: ((_ message: String, _ isError: Bool) -> Void)?
 
+    static func writePOSIX(fd: Int32, text: String) {
+        let utf8 = Array(text.utf8)
+        var offset = 0
+        while offset < utf8.count {
+            let written = utf8.withUnsafeBufferPointer { buf in
+                Darwin.write(fd, buf.baseAddress! + offset, utf8.count - offset)
+            }
+            if written > 0 {
+                offset += written
+            } else if written < 0 && errno == EINTR {
+                continue
+            } else {
+                // EPIPE or closed descriptor: stop quietly without throwing Obj-C NSFileHandle exceptions.
+                return
+            }
+        }
+    }
+
     static func emitError(_ message: String) {
         if let sink = outputSink {
             sink(message, true)
             return
         }
-        let text = "\(message)\n"
-        if let data = text.data(using: .utf8) {
-            FileHandle.standardError.write(data)
-        }
+        writePOSIX(fd: STDERR_FILENO, text: "\(message)\n")
     }
 
     static func emitOutput(_ message: String) {
@@ -52,10 +67,7 @@ enum DinoCLIClient {
             sink(message, false)
             return
         }
-        let text = "\(message)\n"
-        if let data = text.data(using: .utf8) {
-            FileHandle.standardOutput.write(data)
-        }
+        writePOSIX(fd: STDOUT_FILENO, text: "\(message)\n")
     }
 
     // MARK: - Argument Parsing
@@ -101,9 +113,9 @@ enum DinoCLIClient {
         let open = spec(["--allow-local-files", "--local", "-l", "--wait", "-w", "--tab", "--snap", "-s", "--all", "-v", "--viewport"],
                         values: ["--wait", "-w"])
         let nav = spec(["--wait", "-w", "--tab"], values: ["--wait", "-w"])
-        let click = spec(["--native", "--right", "-r", "--double", "-d", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y", "--context-menu"],
+        let click = spec(["--native", "--force", "--right", "-r", "--double", "-d", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y", "--context-menu"],
                          values: ["--wait", "-w", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
-        let dblclick = spec(["--native", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"],
+        let dblclick = spec(["--native", "--force", "--wait", "-w", "--tab", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"],
                             values: ["--wait", "-w", "--coords", "-c", "--offset", "--offset-coords", "--offset-x", "--offset-y", "--x", "-x", "--y", "-y"])
         let typeSpec = spec(["--press", "-p", "--press-enter", "--enter", "--return", "--submit", "--clear", "--native", "--wait", "-w", "--tab"],
                             values: ["--press", "-p", "--wait", "-w"])
@@ -123,7 +135,7 @@ enum DinoCLIClient {
                             values: ["--role", "-r", "--text", "--selector", "-s"])
         let dialog = spec(["--policy", "--response", "--tab"], values: ["--policy", "--response"])
         let ext = spec(["--tab"])
-        let tabs = spec(["--wait", "-w"])
+        let tabs = spec(["--wait", "-w", "--json", "-j"])
         let evalSpec = spec(["--world", "--tab"], values: ["--world"])
         let shot = spec(["--clip", "-c", "--element", "-e", "--labeled", "-l", "--tab", "--crop", "--som-crop", "--scale", "--full-page", "--fullpage"],
                         values: ["--clip", "-c", "--element", "-e", "--scale"])
@@ -135,7 +147,7 @@ enum DinoCLIClient {
         let storage = spec(["--tab", "--json", "-j", "--raw", "--session", "--type", "-t"], values: ["--type", "-t"])
         let console = spec(["--tab", "--level", "-l", "--clear", "-c", "--json", "-j"], values: ["--level", "-l"])
         let network = spec(["--tab", "--filter", "-f", "--body", "-b", "--clear", "-c", "--json", "-j"], values: ["--filter", "-f", "--body", "-b"])
-        let cookies = spec(["--domain", "-d", "--path", "--secure", "--all-domains", "--all", "-a", "--tab", "--json", "-j"], values: ["--domain", "-d", "--path"])
+        let cookies = spec(["--domain", "-d", "--path", "--secure", "--all-domains", "--all", "-a", "--raw", "--tab", "--json", "-j"], values: ["--domain", "-d", "--path"])
         let downloads = spec(["--wait", "-w", "--timeout", "-t", "--delete", "-d", "--clear", "--json", "-j", "--filename", "-f"], values: ["--timeout", "-t", "--delete", "-d", "--filename", "-f"])
         let token = spec(["--header", "-H", "--json", "-j"])
         let playbook = spec(["--tab", "--wait", "-w", "--name", "--var", "-V", "--param"], values: ["--name", "--wait", "-w", "--var", "-V", "--param"])
@@ -362,7 +374,29 @@ enum DinoCLIClient {
                 try handleRoute(args: args, port: activePort, socketPath: activeSocket)
             case "hitl":
                 try handleHitl(args: args, port: activePort, socketPath: activeSocket)
-            default:
+            case "headless":
+            emitOutput("""
+            Usage: dino headless [options]
+
+            Run Dino in the foreground without Dock UI while streaming worker logs.
+
+            Options:
+              --profile <type>         Profile partition: agent (default), ephemeral, user
+              --proxy <url>            HTTP or SOCKS5 proxy URL
+              --idle-timeout <s>       Auto-reap idle countdown in seconds (ephemeral: 60s; agent: disabled)
+              --no-reap                Disable auto-reaping idle shutdown
+              --port <port>            Explicit loopback HTTP port
+              --socket <path>          Explicit Unix domain socket path
+            """)
+
+        case "version":
+            emitOutput("""
+            Usage: dino version
+
+            Print the installed Dino version and build number.
+            """)
+
+        default:
                 return nil
             }
             return 0
@@ -391,6 +425,7 @@ enum DinoCLIClient {
               --depth <n>              Limit traversal depth relative to target root
               --limit <n>              Maximum elements to return (default: 50)
               --offset <n>             Starting index offset for element pagination
+              --coords                 Include bounding coordinates and normalized [top,left,bottom,right] boxes
               --track                  Track element mutations across snapshots (tags [NEW] and returns +/- counts)
               -u, --unrestricted       Bypass 250-element limit in JSON mode
               -j, --json               Output raw JSON AST instead of markdown accessibility text
@@ -409,7 +444,7 @@ enum DinoCLIClient {
               --tab <id|idx>           Target specific tab by index or ID (default: active tab)
             """)
 
-        case "open", "nav", "navigate":
+        case "open", "nav", "navigate", "goto":
             emitOutput("""
             Usage: dino open <url> [options]
 
@@ -419,7 +454,9 @@ enum DinoCLIClient {
               <url>                    Target URL or domain (e.g. https://example.com)
 
             Options:
-              -w, --wait [mode]        Wait after navigation (auto, networkidle, domcontentloaded, load)
+              -l, --allow-local-files  Allow loading file:// local filesystem URLs
+              -w, --wait [mode]        Wait after navigation (auto, networkidle, navigation, timeout)
+              -s, --snap               Capture snapshot immediately after navigation
               --tab <id|idx>           Target specific tab by index or ID (default: active tab)
             """)
 
@@ -430,22 +467,29 @@ enum DinoCLIClient {
             Navigate browser history or reload the tab.
 
             Options:
+              -w, --wait [mode]        Wait after navigation (auto, networkidle, navigation, stability)
               --tab <id|idx>           Target specific tab by index or ID (default: active tab)
             """)
 
-        case "click":
+        case "click", "dblclick", "double-click":
             emitOutput("""
             Usage: dino click <ref|selector> [options]
 
             Click on an element using its snapshot reference or CSS selector.
 
             Arguments:
-              <ref|selector>           Element reference (e.g. e5, f0:e2) or CSS selector
+              <ref|selector>           Element reference (e.g. e5, f1:e2) or CSS selector
 
             Options:
               --right, -r              Trigger context menu / right-click
-              --native                 Dispatch native hardware events via macOS CGEvent
-              -w, --wait [mode]        Wait after click (auto, networkidle, domcontentloaded, load)
+              --double, -d             Double-click element
+              --force                  Click even if hidden or obscured by an overlay
+              -c, --coords <x,y>       Click at exact viewport coordinates
+              --offset-x <px>          Horizontal offset relative to element center
+              --offset-y <px>          Vertical offset relative to element center
+              --context-menu           Open context menu on element
+              --native                 Dispatch native hardware events (GUI mode only)
+              -w, --wait [mode]        Wait after click (auto, networkidle, stability)
               --tab <id|idx>           Target specific tab by index or ID (default: active tab)
             """)
 
@@ -506,7 +550,11 @@ enum DinoCLIClient {
               <ref|selector>           Element reference (e.g. e5) or CSS selector
 
             Options:
-              --native                 Dispatch native hardware events via macOS CGEvent (default: true)
+              -c, --coords <x,y>       Hover at explicit coordinates relative to viewport or element
+              --offset-x <px>          Horizontal hover offset in pixels
+              --offset-y <px>          Vertical hover offset in pixels
+              --native                 Dispatch native hardware events via macOS CGEvent
+              -w, --wait [mode]        Wait after hover (auto, stability, networkidle)
               --tab <id|idx>           Target specific tab by index or ID (default: active tab)
             """)
 
@@ -526,15 +574,19 @@ enum DinoCLIClient {
 
         case "scroll":
             emitOutput("""
-            Usage: dino scroll [direction] [amount] [options]
+            Usage: dino scroll [direction|to] [amount|target] [options]
 
-            Scroll the page in a given direction.
+            Scroll the page or bring a target element into view.
 
             Arguments:
-              [direction]              Scroll direction: down, up, left, right (default: down)
+              [direction]              Scroll direction: down, up, left, right, top, bottom (default: down)
               [amount]                 Scroll distance in pixels (default: 300)
 
             Options:
+              -t, --target <ref|sel>   Scroll specified element into view
+              -s, --selector <sel>     Scroll CSS selector target into view
+              --to <ref|sel>           Scroll target element or selector into view
+              -n, --native             Dispatch native scroll wheel event
               --tab <id|idx>           Target specific tab by index or ID (default: active tab)
             """)
 
@@ -548,17 +600,18 @@ enum DinoCLIClient {
               [timeoutMs]              Timeout in milliseconds (default: 5000)
 
             Options:
-              --mode <mode>            Wait mode: auto, selector, text, state, networkidle, stability
+              --mode <mode>            Wait mode: auto, stability, selector, text, state, url, networkidle, navigation, timeout
               -s, --selector <sel>     CSS selector to wait for (when --mode selector)
               --text <query>           Wait for text substring to appear in element or document
               --state <state>          Wait for element state: visible, hidden, enabled, disabled, checked, focused
               --url <pattern>          URL substring to wait for (when --mode url)
+              --duration <ms>          Fixed delay in milliseconds (when --mode timeout)
               --tab <id|idx>           Target specific tab by index or ID (default: active tab)
             """)
 
         case "tabs", "tab":
             emitOutput("""
-            Usage: dino tabs [subcommand] [args] [options]
+            Usage: dino \(cmd) [subcommand] [args] [options]
 
             Inspect and manage browser tabs.
 
@@ -567,11 +620,15 @@ enum DinoCLIClient {
               new [url]                Open a new tab (optionally navigating to URL)
               close [id|idx]           Close a tab by index or ID (default: active tab)
               focus <id|idx>           Switch active focus to a tab (alias: switch)
+              tier <id|idx> <tier>     Set tab memory tier: hot, warm, or cold
+
+            Options:
+              -j, --json               Output raw JSON (includes openerTabId & tier details)
             """)
 
         case "windows", "window":
             emitOutput("""
-            Usage: dino windows [subcommand] [args] [options]
+            Usage: dino \(cmd) [subcommand] [args] [options]
 
             Inspect and manage browser windows.
 
@@ -658,7 +715,7 @@ enum DinoCLIClient {
 
             Options:
               -m, --mode <mode>        Extraction mode: auto, table, jsonld, records (default: auto)
-              -j, --json               Output formatted JSON (default: true)
+              -j, --json               Output sanitized structured JSON without boundary comments
               --tab <id|idx>           Target specific tab by index or ID (default: active tab)
             """)
 
@@ -735,9 +792,10 @@ enum DinoCLIClient {
 
             Options:
               -d, --domain <domain>    Filter or target specific domain
-              -a, --all-domains        Include cookies across all domains
+              -a, --all, --all-domains Include cookies across all domains
               --path <path>            Cookie path (default: /)
               --secure                 Mark cookie as secure
+              --raw                    Include unredacted secret cookie values
               -j, --json               Output raw JSON
               --tab <id|idx>           Target specific tab by index or ID
             """)
@@ -787,6 +845,7 @@ enum DinoCLIClient {
 
             Options:
               -f, --filter <filter>    Filter requests (errors, success, or status code)
+              -b, --body [idx|url]     Include response body previews (or full fenced body for index/URL substring)
               -c, --clear              Clear network log
               -j, --json               Output raw JSON entries
               --tab <id|idx>           Target specific tab by index or ID (default: active tab)
@@ -800,7 +859,9 @@ enum DinoCLIClient {
 
             Subcommands:
               (no args)                List all completed downloads
+              list                     List all completed downloads
               last                     Inspect most recent download
+              dir, path                Print downloads directory path
               wait                     Wait for in-progress download to complete
               delete <file>            Delete downloaded file by filename
 
@@ -848,8 +909,8 @@ enum DinoCLIClient {
             Intercept, mock, or block network requests matching URL glob patterns.
 
             Subcommands:
-              block <pattern>          Block network requests matching pattern (e.g. '*://*.ads.com/**')
-              mock <pattern> [body]    Mock response body and status code (default: 200)
+              block <pattern>          Block requests matching pattern incl. <script>/subresources
+              mock <pattern> [body]    Mock fetch()/XHR/main-frame response body & status (default: 200)
               list                     List active routing and blocking rules
               clear                    Clear all active network routes
 
@@ -882,7 +943,7 @@ enum DinoCLIClient {
             Options:
               --profile <type>         Profile partition: agent (default), ephemeral, user
               --proxy <url>            HTTP or SOCKS5 proxy URL (e.g. http://127.0.0.1:8080)
-              --idle-timeout <s>       Auto-reap idle countdown in seconds (default: 60)
+              --idle-timeout <s>       Auto-reap idle countdown in seconds (ephemeral: 60s; agent: disabled)
               --no-reap                Disable auto-reaping idle shutdown
               --port <port>            Explicit loopback HTTP port (default: auto-allocated)
               --socket <path>          Explicit Unix domain socket path
@@ -925,6 +986,28 @@ enum DinoCLIClient {
               --claude                 Target Claude Desktop for install
               --cursor                 Target Cursor for install
               --windsurf               Target Windsurf for install
+            """)
+
+        case "headless":
+            emitOutput("""
+            Usage: dino headless [options]
+
+            Run Dino in the foreground without Dock UI while streaming worker logs.
+
+            Options:
+              --profile <type>         Profile partition: agent (default), ephemeral, user
+              --proxy <url>            HTTP or SOCKS5 proxy URL
+              --idle-timeout <s>       Auto-reap idle countdown in seconds (ephemeral: 60s; agent: disabled)
+              --no-reap                Disable auto-reaping idle shutdown
+              --port <port>            Explicit loopback HTTP port
+              --socket <path>          Explicit Unix domain socket path
+            """)
+
+        case "version":
+            emitOutput("""
+            Usage: dino version
+
+            Print the installed Dino version and build number.
             """)
 
         default:

@@ -66,10 +66,11 @@ extension Tab: WKScriptMessageHandler {
             let duration = dict["duration"] as? Int ?? 0
             let type = dict["type"] as? String ?? "fetch"
             let error = dict["error"] as? String
-            let responseBody = dict["body"] as? String
+            let rawBody = dict["body"] as? String
+            let responseBody = rawBody.map { $0.count > 16384 ? String($0.prefix(16384)) + "... [truncated]" : $0 }
             let entry = NetworkEntry(method: method, url: url, status: status, durationMs: duration, type: type, error: error, responseBody: responseBody)
-            if self.networkEntries.count > 400 {
-                self.networkEntries.removeFirst(50)
+            if self.networkEntries.count >= 150 {
+                self.networkEntries.removeFirst(self.networkEntries.count - 120)
             }
             self.networkEntries.append(entry)
             var netPayload: [String: Any] = [
@@ -93,23 +94,29 @@ extension Tab: WKScriptMessageHandler {
                 ZapperStore.shared.addSelector(sel, for: currentHost)
             }
         } else if name == "dinoFrameBridge" {
-            if let els = dict["elements"] as? [[String: Any]], !els.isEmpty {
-                let fid = (dict["frameId"] as? String) ?? "f1"
+            if let els = dict["elements"] as? [[String: Any]], !els.isEmpty,
+               let fid = dict["frameId"] as? String, !fid.isEmpty {
                 let urlStr = (dict["url"] as? String) ?? ""
                 let titleStr = (dict["title"] as? String) ?? ""
+                let offsetX = (dict["offsetX"] as? Double) ?? 0
+                let offsetY = (dict["offsetY"] as? Double) ?? 0
                 let updateScript = """
                 if (!window.__dino_frames) window.__dino_frames = {};
+                var prev = window.__dino_frames[fid] || {};
                 window.__dino_frames[fid] = {
                     frameId: fid,
-                    url: urlStr,
-                    title: titleStr,
+                    offsetX: offsetX || prev.offsetX || 0,
+                    offsetY: offsetY || prev.offsetY || 0,
+                    url: urlStr || prev.url || '',
+                    title: titleStr || prev.title || '',
                     elements: els,
+                    source: prev.source || null,
                     updatedAt: Date.now()
                 };
                 """
                 self.webView.callAsyncJavaScript(
                     updateScript,
-                    arguments: ["fid": fid, "urlStr": urlStr, "titleStr": titleStr, "els": els],
+                    arguments: ["fid": fid, "urlStr": urlStr, "titleStr": titleStr, "offsetX": offsetX, "offsetY": offsetY, "els": els],
                     in: nil,
                     in: .defaultClient,
                     completionHandler: nil

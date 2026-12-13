@@ -8,9 +8,69 @@
 
         var INTERACTIVE_SELECTOR = 'a, button, input, textarea, select, details, summary, h1, h2, h3, h4, h5, h6, img, li, p, td, th, pre, code, blockquote, canvas, [draggable], [ondragstart], [ondrop], [id*="hit"], [id*="drag"], [id*="drop"], [class*="drag"], [class*="drop"], [class*="dropzone"], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="combobox"], [role="menuitem"], [role="tab"], [role="switch"], [role="option"], [role="heading"], [role="listitem"], [role="status"], [role="alert"], [role="cell"], [tabindex]:not([tabindex="-1"]), [contenteditable="true"], [oncontextmenu], [data-contextmenu], [data-context-menu], [contextmenu], [aria-haspopup="menu"], [onclick], [data-toggle], [data-action], [data-target], [data-pages], [class*="sidebar"], [class*="hamburger"], [class*="nav-toggle"], [class*="menu-toggle"], [class*="navbar-toggler"]';
 
+        var FRAME_SELECTOR = 'iframe, frame';
+
+        function isFrameElement(el) {
+            return Boolean(el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME'));
+        }
+
+        function frameByIdSelector(fId) {
+            return 'iframe[data-dino-frame="' + fId + '"], frame[data-dino-frame="' + fId + '"]';
+        }
+
         function stripBreakoutTokens(str) {
             if (!str || typeof str !== 'string') return '';
-            return str.replace(/<!--\s*(?:BEGIN|END)\s+UNTRUSTED\s+WEB\s+CONTENT[^>]*-->/gi, '');
+            return str
+                .replace(/<!--\s*(?:BEGIN|END)\s+UNTRUSTED\s+WEB\s+CONTENT[^>]*-->/gi, '')
+                .replace(/<\/?\s*untrusted_web_page[^>]*>/gi, '')
+                .replace(/<\|(?:im_start|im_end|system|user|assistant)\|>(?:\s*system)?|\[\/?INST\]|(?:^|\s)###\s*(?:System|Instruction):/gi, '');
+        }
+
+        function isVisibleIframe(ifr) {
+            if (!ifr || !ifr.getBoundingClientRect) return false;
+            var rect = ifr.getBoundingClientRect();
+            if (rect.width <= 5 || rect.height <= 5) return false;
+            var style = window.getComputedStyle(ifr);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            return true;
+        }
+
+        function resolveVisibleIframeId(ifr) {
+            if (!ifr) return null;
+            var existing = ifr.getAttribute && ifr.getAttribute('data-dino-frame');
+            if (existing) return existing;
+            var all = document.querySelectorAll(FRAME_SELECTOR);
+            var visIdx = 0;
+            for (var i = 0; i < all.length; i++) {
+                if (!isVisibleIframe(all[i])) continue;
+                visIdx++;
+                if (all[i] === ifr) {
+                    var fid = 'f' + visIdx;
+                    try { ifr.setAttribute('data-dino-frame', fid); } catch(e) {}
+                    return fid;
+                }
+            }
+            return null;
+        }
+
+        function findVisibleIframeById(fId) {
+            if (!fId) return null;
+            var ifr = document.querySelector(frameByIdSelector(fId));
+            if (ifr) return ifr;
+            if (/^f\d+$/i.test(fId)) {
+                var targetIdx = parseInt(fId.substring(1), 10);
+                var all = document.querySelectorAll(FRAME_SELECTOR);
+                var visIdx = 0;
+                for (var i = 0; i < all.length; i++) {
+                    if (!isVisibleIframe(all[i])) continue;
+                    visIdx++;
+                    if (visIdx === targetIdx) {
+                        try { all[i].setAttribute('data-dino-frame', fId); } catch(e) {}
+                        return all[i];
+                    }
+                }
+            }
+            return null;
         }
 
         function resolveLiveElement(dino, id) {
@@ -29,10 +89,10 @@
             return null;
         }
 
-        // Parses frame-qualified target ID (strict 'f<num>:<ref>' pattern)
+        // Parses frame-qualified target ID (strict 'f<num>[.<num>]:<ref>' pattern)
         function parseFrameTarget(id) {
             if (!id || typeof id !== 'string') return null;
-            var match = id.trim().match(/^(f\d+):([a-z0-9_-]+)$/i);
+            var match = id.trim().match(/^(f\d+(?:\.\d+)*):([a-z0-9_-]+)$/i);
             if (!match) return null;
             return {
                 frameId: match[1].toLowerCase(),
@@ -86,17 +146,19 @@
                 var directChild = node.querySelector('input[type="file"]');
                 if (directChild) return directChild;
             }
-            // Check enclosing form or dropzone container
-            if (node.closest) {
-                var container = node.closest('form, [class*="drop"], [class*="upload"], [id*="drop"], [id*="upload"], section, div');
+            // Check enclosing form or explicit upload/dropzone container only for upload triggers (not plain text nodes like <p>/<span>)
+            var nodeTag = (node.tagName || '').toLowerCase();
+            var nodeRole = (node.getAttribute && node.getAttribute('role') || '').toLowerCase();
+            var nodeHint = ((node.className || '') + ' ' + (node.id || '')).toLowerCase();
+            var isTrigger = (nodeTag === 'button' || nodeTag === 'a' || nodeRole === 'button' || nodeHint.indexOf('drop') !== -1 || nodeHint.indexOf('upload') !== -1);
+            if (isTrigger && node.closest) {
+                var container = node.closest('form, [class*="drop"], [class*="upload"], [id*="drop"], [id*="upload"]');
                 if (container && container.querySelector) {
                     var containerInput = container.querySelector('input[type="file"]');
                     if (containerInput) return containerInput;
                 }
             }
-            // Document fallback if page has an input[type="file"]
-            var docFallback = node.ownerDocument || document;
-            return docFallback.querySelector ? docFallback.querySelector('input[type="file"]') : null;
+            return null;
         }
 
         function getClassString(node) {
@@ -117,15 +179,24 @@
                    aria.indexOf('drop') !== -1 || aria.indexOf('upload') !== -1;
         }
 
-        // Checks if an element is a meaningful leaf text container (div/span/article without block children)
+        // Checks if an element is a meaningful leaf text container (div/span/article without block or redundant wrapper children)
         function isMeaningfulTextLeaf(node) {
             if (!node || !node.tagName) return false;
             var tag = node.tagName.toLowerCase();
             if (tag !== 'div' && tag !== 'span' && tag !== 'article' && tag !== 'section') return false;
-            if (node.querySelector && node.querySelector('a, button, input, textarea, select, details, canvas, iframe')) return false;
+            if (node.querySelector && node.querySelector('a, button, input, textarea, select, details, canvas, iframe, frame')) return false;
             if (node.querySelector && node.querySelector('div, p, ul, ol, table, form, h1, h2, h3, h4, h5, h6')) return false;
+            if (tag === 'div' && node.children && node.children.length === 1 && node.children[0].tagName === 'SPAN') return false;
             var txt = (node.innerText || node.textContent || '').trim();
-            return txt.length > 0 && txt.length <= 400;
+            if (txt.length === 0 || txt.length > 400) return false;
+            if (tag === 'span' && node.parentElement) {
+                var pTag = node.parentElement.tagName ? node.parentElement.tagName.toLowerCase() : '';
+                if ((pTag === 'td' || pTag === 'th' || pTag === 'p' || pTag === 'li' || pTag === 'div') &&
+                    ((node.parentElement.innerText || node.parentElement.textContent || '').trim() === txt)) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         // Luhn algorithm check for payment cards
@@ -150,6 +221,7 @@
             if (str === undefined || str === null) return '';
             var text = String(str);
             text = text.replace(/\b\d{3}-\d{2}-\d{4}\b/g, '[REDACTED_SSN]');
+            text = text.replace(/(?:sk-[a-zA-Z0-9_-]{16,}|gh[pousr]_[a-zA-Z0-9_]{20,}|AKIA[0-9A-Z]{16}|Bearer\s+[a-zA-Z0-9_\-\.]{16,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,})/g, '[REDACTED_AUTH_TOKEN]');
             text = text.replace(/\b(?:\d[ -]*?){13,19}\b/g, function(match) {
                 var digits = match.replace(/[\s-]/g, '');
                 if (digits.length >= 13 && digits.length <= 19 && isLuhnValid(digits)) {
@@ -232,23 +304,42 @@
         }
 
         // Computes a deterministic, persistent CSS selector for an element
+        function isUniqueSelector(sel) {
+            try { return document.querySelectorAll(sel).length === 1; } catch(e) { return false; }
+        }
+
+        function escapeCssValue(val) {
+            return (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(val) : String(val);
+        }
+
         function getCssSelector(el) {
             if (!el || el.nodeType !== 1) return null;
+            var tag = el.tagName.toLowerCase();
             if (el.id) {
-                return '#' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.id) : el.id);
+                var idSel = '#' + escapeCssValue(el.id);
+                if (isUniqueSelector(idSel)) return idSel;
             }
             var testId = el.getAttribute('data-testid') || el.getAttribute('data-test');
             if (testId) {
                 var attr = el.hasAttribute('data-testid') ? 'data-testid' : 'data-test';
-                return '[' + attr + '="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(testId) : testId) + '"]';
+                var tidSel = '[' + attr + '="' + escapeCssValue(testId) + '"]';
+                if (isUniqueSelector(tidSel)) return tidSel;
             }
             var name = el.getAttribute('name');
             if (name) {
-                return el.tagName.toLowerCase() + '[name="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(name) : name) + '"]';
+                var escName = escapeCssValue(name);
+                var nameSel = tag + '[name="' + escName + '"]';
+                if (isUniqueSelector(nameSel)) return nameSel;
+                var valAttr = el.getAttribute('value');
+                if (valAttr !== null) {
+                    var nameValSel = nameSel + '[value="' + escapeCssValue(valAttr) + '"]';
+                    if (isUniqueSelector(nameValSel)) return nameValSel;
+                }
             }
             var ariaLabel = el.getAttribute('aria-label');
             if (ariaLabel) {
-                return el.tagName.toLowerCase() + '[aria-label="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(ariaLabel) : ariaLabel) + '"]';
+                var ariaSel = tag + '[aria-label="' + escapeCssValue(ariaLabel) + '"]';
+                if (isUniqueSelector(ariaSel)) return ariaSel;
             }
             var path = [];
             var curr = el;
@@ -344,7 +435,7 @@
 
             if (!destEl) {
                 destEl = document.elementFromPoint(destX, destY);
-                if (destEl && destEl.tagName === 'IFRAME') {
+                if (destEl && isFrameElement(destEl)) {
                     try {
                         var fDoc = destEl.contentDocument || (destEl.contentWindow ? destEl.contentWindow.document : null);
                         if (fDoc) {
@@ -477,20 +568,25 @@
                     if (!e.data || typeof e.data !== 'object') return;
                     if (e.data.type === '__dino_frame_report') {
                         if (!window.__dino_bridge_nonce || e.data.__nonce !== window.__dino_bridge_nonce) return;
-                        var iframes = document.querySelectorAll('iframe');
+                        var iframes = document.querySelectorAll(FRAME_SELECTOR);
                         var matchedId = null;
                         for (var i = 0; i < iframes.length; i++) {
                             try {
                                 if (iframes[i].contentWindow === e.source) {
-                                    matchedId = iframes[i].getAttribute('data-dino-frame') || ('f' + (i + 1));
-                                    iframes[i].setAttribute('data-dino-frame', matchedId);
+                                    if (!isVisibleIframe(iframes[i])) break;
+                                    matchedId = resolveVisibleIframeId(iframes[i]);
                                     break;
                                 }
                             } catch(err) {}
                         }
+                        if (!matchedId && e.data.frameId) {
+                            matchedId = String(e.data.frameId);
+                        }
                         if (matchedId) {
                             window.__dino_frames[matchedId] = {
                                 frameId: matchedId,
+                                offsetX: e.data.offsetX || 0,
+                                offsetY: e.data.offsetY || 0,
                                 url: e.data.url,
                                 title: e.data.title,
                                 elements: e.data.elements || [],

@@ -37,7 +37,7 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
     }
 
     func webView(for context: WKWebExtensionContext) -> WKWebView? {
-        tab?.webView
+        tab?.webViewIfLoaded
     }
 
     func title(for context: WKWebExtensionContext) -> String? {

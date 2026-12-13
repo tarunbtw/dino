@@ -45,6 +45,14 @@ extension TabAutomationDriver {
 
     /// Synthesizes native AppKit and CoreGraphics input events delivering true OS-level user gestures (isTrusted: true).
     func performNativeAction(_ action: DinoAction) async throws -> DinoActionResult {
+        if DinoHeadlessManager.isHeadless {
+            return DinoActionResult(
+                success: false,
+                message: "Native hardware input (--native) requires GUI mode; omit --native in headless workers",
+                elementId: action.target,
+                code: "NATIVE_UNAVAILABLE_HEADLESS"
+            )
+        }
         let (tab, webView) = try requireTab()
         if let dp = action.dialogPolicy {
             tab.dialogPolicy = dp
@@ -82,7 +90,7 @@ extension TabAutomationDriver {
                     "return Boolean(window.__dino && window.__dino.elementSignatures && window.__dino.elementSignatures[target]);",
                     arguments: ["target": target]
                 )) as? Bool) ?? false
-                let isRef = (target.range(of: "^(f[0-9]+:)?[e][0-9]+$", options: .regularExpression) != nil)
+                let isRef = (target.range(of: "^(f[0-9]+(?:\\.[0-9]+)*:)?[e][0-9]+$", options: .regularExpression) != nil)
                 let isExplicitSelector = (action.selector != nil)
                 let code: String
                 let message: String

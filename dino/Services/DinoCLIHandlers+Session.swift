@@ -91,14 +91,15 @@ extension DinoCLIClient {
             return
         }
 
-        if sub == "switch" {
+        if sub == "switch" || sub == "focus" {
+            let verb = sub ?? "switch"
             guard args.positionals.count > 1 else {
-                emitError("dino tab switch: tab ID or index required (e.g. 'dino tab switch 1')")
+                emitError("dino tab \(verb): tab ID or index required (e.g. 'dino tab \(verb) 1')")
                 throw CLIExitError(code: 1)
             }
             let target = args.positionals[1]
             guard let resolvedId = try resolveTabId(target, port: port, socketPath: socketPath) else {
-                emitError("dino tab switch: could not resolve tab '\(target)'")
+                emitError("dino tab \(verb): could not resolve tab '\(target)'")
                 throw CLIExitError(code: 1)
             }
 
@@ -148,12 +149,44 @@ extension DinoCLIClient {
             return
         }
 
-        // Default: list all tabs in clean tabular form
+        if sub == "tier" {
+            guard args.positionals.count >= 3 else {
+                emitError("dino tab tier: target and tier required (e.g. 'dino tab tier 1 cold')")
+                throw CLIExitError(code: 1)
+            }
+            let target = args.positionals[1]
+            let tierVal = args.positionals[2].lowercased()
+            guard ["hot", "warm", "cold"].contains(tierVal) else {
+                emitError("dino tab tier: invalid tier '\(args.positionals[2])' (expected hot, warm, or cold)")
+                throw CLIExitError(code: 1)
+            }
+            guard let resolvedId = try resolveTabId(target, port: port, socketPath: socketPath) else {
+                emitError("dino tab tier: tab not found '\(target)'")
+                throw CLIExitError(code: 1)
+            }
+            let bodyData = try? JSONSerialization.data(withJSONObject: ["tabId": resolvedId, "tier": tierVal])
+            let resp = try request(method: "POST", path: "/tabs/tier", body: bodyData, socketPath: socketPath, port: port)
+            let json = try validateActionResponse(resp, command: "tab tier")
+            let appliedTier = (json["tier"] as? String) ?? tierVal
+            emitOutput("Tab \(resolvedId) tier -> \(appliedTier)")
+            return
+        }
+
+        if let unknownSub = sub, !unknownSub.isEmpty, unknownSub != "list" {
+            emitError("dino tab: unknown subcommand '\(unknownSub)'. Expected list, new, focus, switch, tier, or close.")
+            throw CLIExitError(code: 1)
+        }
+
+        // Default: list all tabs in clean tabular form (or JSON with -j/--json)
         let resp = try request(method: "GET", path: "/tabs", socketPath: socketPath, port: port)
         guard resp.statusCode == 200, let json = resp.jsonObject, let tabs = json["tabs"] as? [[String: Any]] else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino tabs: \(errMsg)")
             throw CLIExitError(code: 1)
+        }
+        if args.boolFlag(["--json", "-j"]) {
+            emitOutput(resp.bodyString)
+            return
         }
 
         if tabs.isEmpty {
@@ -161,15 +194,16 @@ extension DinoCLIClient {
             return
         }
 
-        for (idx, tab) in tabs.enumerated() {
+        let lines = tabs.enumerated().map { idx, tab -> String in
             let isActive = (tab["active"] as? Bool) ?? (tab["isActive"] as? Bool) ?? false
             let marker = isActive ? "*" : " "
             let id = tab["id"] as? String ?? ""
-            let url = tab["url"] as? String ?? ""
-            let title = tab["title"] as? String ?? ""
+            let url = DinoDOMSanitizer.stripBreakoutTokens(tab["url"] as? String ?? "")
+            let title = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: tab["title"] as? String ?? ""))
             let titleSuffix = title.isEmpty ? "" : " - \"\(title)\""
-            emitOutput("\(marker) [\(idx + 1)] \(id)  \(url)\(titleSuffix)")
+            return "\(marker) [\(idx + 1)] \(id)  \(url)\(titleSuffix)"
         }
+        emitOutput(DinoDOMSanitizer.wrapUntrusted(lines.joined(separator: "\n"), source: "tabs"))
         return
     }
 
@@ -223,6 +257,11 @@ extension DinoCLIClient {
             let json = try validateActionResponse(resp, command: "window close")
             emitOutput("Closed window: \(json["closedWindowId"] as? String ?? "")")
             return
+        }
+
+        if let unknownSub = sub, !unknownSub.isEmpty, unknownSub != "list" {
+            emitError("dino window: unknown subcommand '\(unknownSub)'. Expected list, new, focus, or close.")
+            throw CLIExitError(code: 1)
         }
 
         let resp = try request(method: "GET", path: "/windows", socketPath: socketPath, port: port)
@@ -401,6 +440,7 @@ extension DinoCLIClient {
         if let tid = resolvedTid { queryParts.append("tabId=\(encodeQueryComponent(tid))") }
         if let d = args.stringOption(["--domain", "-d"]) { queryParts.append("domain=\(encodeQueryComponent(d))") }
         if args.boolFlag(["--all-domains", "--all", "-a"]) { queryParts.append("allDomains=true") }
+        if args.boolFlag(["--raw"]) { queryParts.append("raw=true") }
         let qStr = queryParts.isEmpty ? "" : "?" + queryParts.joined(separator: "&")
 
         switch sub {
@@ -574,7 +614,7 @@ extension DinoCLIClient {
             let path = "/playbook/export?name=\(URLParser.encodeQueryComponent(name))"
             let resp = try request(method: "GET", path: path, socketPath: socketPath, port: port)
             guard resp.statusCode == 200 else {
-                emitError("dino playbook export: playbook '\(name)' not found")
+                _ = try validateActionResponse(resp, command: "playbook export")
                 throw CLIExitError(code: 1)
             }
             emitOutput(resp.bodyString)

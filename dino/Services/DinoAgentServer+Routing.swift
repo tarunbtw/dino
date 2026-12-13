@@ -70,10 +70,11 @@ extension DinoAgentServer {
             return
         }
 
-        // Parse query params once into a fast lookup table
+        // Parse query params once into a fast lookup table (decoding application/x-www-form-urlencoded '+' as space)
         let queryParams: [String: String] = {
-            guard !queryString.isEmpty,
-                  let items = URLComponents(string: "?" + queryString)?.queryItems else { return [:] }
+            let normalized = queryString.replacingOccurrences(of: "+", with: "%20")
+            guard !normalized.isEmpty,
+                  let items = URLComponents(string: "?" + normalized)?.queryItems else { return [:] }
             return Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, last in last })
         }()
 
@@ -280,8 +281,11 @@ extension DinoAgentServer {
         if method == "GET" && (cleanPath == "/" || cleanPath == "/status") {
             let (socketPath, unixSocketInfo) = unixSocketInfoPayload()
             let capabilities = capabilitiesPayload(socketPath: socketPath, unixSocketInfo: unixSocketInfo)
-            let liveTitle = (self.store?.activeTab?.webView.title?.isEmpty == false ? self.store?.activeTab?.webView.title : self.store?.activeTab?.title) ?? ""
-            let liveURL = (self.store?.activeTab?.webView.url?.absoluteString ?? self.store?.activeTab?.url?.absoluteString) ?? ""
+            let activeTab = self.store?.activeTab
+            let rawLiveTitle = (activeTab?.webViewIfLoaded?.title?.isEmpty == false ? activeTab?.webViewIfLoaded?.title : activeTab?.title) ?? ""
+            let liveTitle = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: rawLiveTitle))
+            let rawLiveURL = (activeTab?.webViewIfLoaded?.url?.absoluteString ?? activeTab?.url?.absoluteString) ?? ""
+            let liveURL = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: rawLiveURL))
             let isVerbose = (queryItem("verbose") == "true" || queryItem("verbose") == "1")
             let wantsCapabilities = isVerbose || (queryItem("capabilities") == "true" || queryItem("capabilities") == "1")
             var statusObj: [String: Any] = [

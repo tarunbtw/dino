@@ -22,6 +22,10 @@ extension DinoAgentServer {
         switch (method, cleanPath) {
         case ("GET", "/snapshot"), ("GET", "/tree"), ("POST", "/snapshot"), ("POST", "/tree"):
             guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            if let pending = activeTab.pendingDialog {
+                sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                return true
+            }
             var userLimit: Int? = queryItem("limit").flatMap(Int.init)
             var offset = queryItem("offset").flatMap(Int.init) ?? 0
             var viewportOnly = queryBool("viewportOnly")
@@ -175,7 +179,7 @@ extension DinoAgentServer {
                     let textTokens = max(1, Int(ceil(Double(summaryText.utf8.count) / 4.0)))
                     var resp: [String: Any] = [
                         "success": true,
-                        "title": snapshot.title,
+                        "title": DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: snapshot.title)),
                         "url": snapshot.url,
                         "summary": summaryText,
                         "tokenEstimate": textTokens
@@ -195,6 +199,10 @@ extension DinoAgentServer {
 
         case ("GET", "/find"), ("POST", "/find"):
             guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            if let pending = activeTab.pendingDialog {
+                sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                return true
+            }
             var roleQ = queryItem("role")?.trimmingCharacters(in: .whitespacesAndNewlines)
             var textQ = queryItem("text")?.trimmingCharacters(in: .whitespacesAndNewlines)
             var selQ = queryItem("selector")?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -228,19 +236,32 @@ extension DinoAgentServer {
                 });
                 var elements = (snap && snap.elements) ? snap.elements : [];
 
+                var IMPLICIT_ROLES = {
+                    a: 'link', button: 'button', textarea: 'textbox', select: 'combobox',
+                    img: 'img', h1: 'heading', h2: 'heading', h3: 'heading',
+                    h4: 'heading', h5: 'heading', h6: 'heading', li: 'listitem',
+                    p: 'paragraph', td: 'cell', th: 'columnheader', tr: 'row',
+                    table: 'table', summary: 'button'
+                };
+                function inferRole(item) {
+                    if (item.role) return String(item.role).toLowerCase();
+                    var tagName = (item.tag || '').toLowerCase();
+                    if (tagName === 'input') {
+                        var itp = (item.type || 'text').toLowerCase();
+                        if (itp === 'button' || itp === 'submit' || itp === 'reset' || itp === 'image') return 'button';
+                        if (itp === 'checkbox' || itp === 'radio' || itp === 'search') return itp === 'search' ? 'searchbox' : itp;
+                        return 'textbox';
+                    }
+                    return IMPLICIT_ROLES[tagName] || 'generic';
+                }
+
                 var bestCandidate = null;
                 var bestScore = -999999;
 
                 for (var i = 0; i < elements.length; i++) {
                     var el = elements[i];
                     if (vpOnly && !el.inViewport) continue;
-                    if (role) {
-                        var elRole = (el.role || '').toLowerCase();
-                        var targetRole = role.toLowerCase();
-                        if (elRole !== targetRole) {
-                            if (!(targetRole === 'textbox' && elRole === 'searchbox')) continue;
-                        }
-                    }
+                    var inferredRole = inferRole(el);
                     if (text) {
                         var combined = ((el.text || '') + ' ' + (el.value || '')).toLowerCase();
                         if (combined.indexOf(text.toLowerCase()) === -1) continue;
@@ -255,8 +276,8 @@ extension DinoAgentServer {
                     // Heuristic relevance scoring:
                     var score = 0;
                     var t = (el.tag || '').toLowerCase();
-                    var r = (el.role || '').toLowerCase();
-                    var isActionable = (t === 'a' || t === 'button' || t === 'input' || t === 'textarea' || t === 'select' || r === 'button' || r === 'link' || r === 'checkbox' || r === 'radio' || r === 'tab' || r === 'menuitem');
+                    var r = inferredRole;
+                    var isActionable = (t === 'a' || t === 'button' || t === 'input' || t === 'textarea' || t === 'select' || r === 'button' || r === 'link' || r === 'checkbox' || r === 'radio' || r === 'tab' || r === 'menuitem' || r === 'textbox' || r === 'searchbox');
                     if (isActionable) score += 100;
                     if (t === 'td' || t === 'th' || t === 'tr' || t === 'table') score -= 50;
 
@@ -282,7 +303,7 @@ extension DinoAgentServer {
                     return {
                         success: true,
                         ref: bestCandidate.id,
-                        role: bestCandidate.role,
+                        role: inferRole(bestCandidate),
                         tag: bestCandidate.tag,
                         text: bestCandidate.text || bestCandidate.value || '',
                         inViewport: bestCandidate.inViewport,
@@ -303,6 +324,10 @@ extension DinoAgentServer {
 
         case ("GET", "/find/semantic"), ("POST", "/find/semantic"):
             guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            if let pending = activeTab.pendingDialog {
+                sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                return true
+            }
             var query = queryItem("query")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? queryItem("q")?.trimmingCharacters(in: .whitespacesAndNewlines)
             var role = queryItem("role")?.trimmingCharacters(in: .whitespacesAndNewlines)
             var vpOnly = queryBool("viewportOnly") || queryBool("viewport")
@@ -335,6 +360,10 @@ extension DinoAgentServer {
 
         case ("GET", "/diff"), ("POST", "/diff"):
             guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            if let pending = activeTab.pendingDialog {
+                sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                return true
+            }
             var vpOnly = queryBool("viewportOnly") || queryBool("viewport")
             var mode = queryItem("mode")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
@@ -349,7 +378,9 @@ extension DinoAgentServer {
                 if mode == "json" || mode == "full" {
                     sendJSON(connection: connection, object: diffDict, origin: origin)
                 } else {
-                    let summaryText = (diffDict["summary"] as? String) ?? ""
+                    let rawSummary = (diffDict["summary"] as? String) ?? ""
+                    let displayOrigin = (diffDict["url"] as? String) ?? (activeTab.url?.absoluteString ?? "about:blank")
+                    let summaryText = "<!-- BEGIN UNTRUSTED WEB CONTENT (origin: \(displayOrigin)) -->\n\(rawSummary)\n<!-- END UNTRUSTED WEB CONTENT -->"
                     let tokens = (diffDict["tokenEstimate"] as? Int) ?? max(1, Int(ceil(Double(summaryText.utf8.count) / 4.0)))
                     let resp: [String: Any] = [
                         "success": true,
@@ -413,13 +444,12 @@ extension DinoAgentServer {
                     activeTab.dialogPromptResponse = response
                 }
 
-                // 4. If a dialog is waiting and an action or non-wait policy was specified, resolve it!
+                // 4. If a dialog is waiting and an action or non-wait policy was specified, resolve it without overwriting 'wait' policy.
                 let effectiveAction = actionToResolve ?? (activeTab.dialogPolicy == "wait" ? nil : activeTab.dialogPolicy)
                 if let resolveAct = effectiveAction, activeTab.pendingDialog != nil {
                     activeTab.resolvePendingDialog(action: resolveAct, responseText: activeTab.dialogPromptResponse)
-                    if rawPolicy == nil && activeTab.dialogPolicy == "wait" {
-                        activeTab.dialogPolicy = "dismiss"
-                    }
+                } else if rawPolicy == nil, let actionAsPolicy = actionToResolve, activeTab.pendingDialog == nil {
+                    activeTab.dialogPolicy = actionAsPolicy
                 }
             }
 
@@ -538,6 +568,10 @@ extension DinoAgentServer {
 
         case ("GET", "/extract"), ("POST", "/extract"):
             guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            if let pending = activeTab.pendingDialog {
+                sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                return true
+            }
             var selector: String? = queryItem("selector") ?? queryItem("target") ?? queryItem("s")
             var mode: String = queryItem("mode") ?? queryItem("m") ?? "auto"
 
@@ -546,13 +580,21 @@ extension DinoAgentServer {
                 if let m = json["mode"] as? String { mode = m }
             }
 
+            let normalizedMode = mode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let allowedExtractModes: Set<String> = ["auto", "table", "jsonld", "records"]
+            guard allowedExtractModes.contains(normalizedMode) else {
+                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_EXTRACT_MODE", message: "Invalid extract mode '\(mode)'. Expected auto, table, jsonld, or records.", origin: origin)
+                return true
+            }
+
             await activeTab.driver.ensureDinoScriptInjected()
             let selArg = selector ?? ""
             let script = "return window.__dino && window.__dino.extract ? window.__dino.extract(selector || null, mode) : null;"
             do {
-                let res = try await activeTab.driver.callAsyncIsolatedWithTimeout(script, arguments: ["selector": selArg, "mode": mode], timeoutSeconds: 10.0)
+                let res = try await activeTab.driver.callAsyncIsolatedWithTimeout(script, arguments: ["selector": selArg, "mode": normalizedMode], timeoutSeconds: 10.0)
                 if let dict = res as? [String: Any], let success = dict["success"] as? Bool, success {
-                    sendJSON(connection: connection, object: dict, origin: origin)
+                    let sanitized = DinoDOMSanitizer.sanitizeJSON(dict) as? [String: Any] ?? dict
+                    sendJSON(connection: connection, object: sanitized, origin: origin)
                 } else if let dict = res as? [String: Any] {
                     let msg = (dict["message"] as? String) ?? "Failed to extract structured data from page"
                     let code = (dict["code"] as? String) ?? "EXTRACT_FAILED"

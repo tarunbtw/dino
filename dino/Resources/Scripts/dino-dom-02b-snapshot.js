@@ -36,31 +36,39 @@
                 var vpW = window.innerWidth;
                 var vpH = window.innerHeight;
 
-                // Scoping root resolution for target filter
+                // Scoping root resolution for target filter (supports CSS/DOM refs and iframe refs like f1 or f1:e1)
                 var scopeRoot = document;
                 var resolvedTargetEl = null;
+                var targetFrameFilter = null;
                 if (targetFilter) {
-                    resolvedTargetEl = resolveLiveElement(this, targetFilter);
-                    if (resolvedTargetEl) {
-                        scopeRoot = resolvedTargetEl;
+                    var parsedTf = parseFrameTarget(targetFilter);
+                    if (parsedTf) {
+                        targetFrameFilter = { prefix: parsedTf.frameId + ':', exactId: (parsedTf.frameId + ':' + parsedTf.elementId).toLowerCase() };
+                    } else if (/^f\d+(?:\.\d+)*$/i.test(targetFilter.trim())) {
+                        targetFrameFilter = { prefix: targetFilter.trim().toLowerCase() + ':', exactId: null };
                     } else {
-                        var notFoundOrigin = stripBreakoutTokens(window.location.href || '');
-                        var notFoundSummary = '<!-- BEGIN UNTRUSTED WEB CONTENT (origin: ' + notFoundOrigin + ') -->\n[Page: ' + stripBreakoutTokens(document.title || 'Untitled') + ' | Target: ' + targetFilter + ' (not found) | URL: ' + notFoundOrigin + ']\nInteractive Elements (0 of 0):\n<!-- Target not found in DOM -->\n<!-- END UNTRUSTED WEB CONTENT -->';
-                        return {
-                            title: document.title || '',
-                            url: notFoundOrigin,
-                            target: targetFilter,
-                            tracked: null,
-                            viewportWidth: vpW,
-                            viewportHeight: vpH,
-                            totalElements: 0,
-                            filteredTotal: 0,
-                            unfilteredTotal: 0,
-                            elements: [],
-                            summary: notFoundSummary,
-                            securityBoundary: { untrusted: true, origin: notFoundOrigin },
-                            tokenEstimate: Math.round(notFoundSummary.length / 4)
-                        };
+                        resolvedTargetEl = resolveLiveElement(this, targetFilter);
+                        if (resolvedTargetEl) {
+                            scopeRoot = resolvedTargetEl;
+                        } else {
+                            var notFoundOrigin = stripBreakoutTokens(scrubSensitiveText(window.location.href || ''));
+                            var notFoundSummary = '<!-- BEGIN UNTRUSTED WEB CONTENT (origin: ' + notFoundOrigin + ') -->\n[Page: ' + stripBreakoutTokens(scrubSensitiveText(document.title || 'Untitled')) + ' | Target: ' + targetFilter + ' (not found) | URL: ' + notFoundOrigin + ']\nInteractive Elements (0 of 0):\n<!-- Target not found in DOM -->\n<!-- END UNTRUSTED WEB CONTENT -->';
+                            return {
+                                title: document.title || '',
+                                url: notFoundOrigin,
+                                target: targetFilter,
+                                tracked: null,
+                                viewportWidth: vpW,
+                                viewportHeight: vpH,
+                                totalElements: 0,
+                                filteredTotal: 0,
+                                unfilteredTotal: 0,
+                                elements: [],
+                                summary: notFoundSummary,
+                                securityBoundary: { untrusted: true, origin: notFoundOrigin },
+                                tokenEstimate: Math.round(notFoundSummary.length / 4)
+                            };
+                        }
                     }
                 }
 
@@ -159,12 +167,28 @@
                     }
                     if (isTextNode) {
                         if (!includeText || (!text && !val)) continue;
-                        // Skip parent container if an interactive child already has identical text
-                        var childControl = el.querySelector('a, button, input, textarea, select');
-                        if (childControl) {
-                            var cTxt = (childControl.innerText || childControl.textContent || '').trim();
-                            var pTxt = (el.innerText || el.textContent || '').trim();
-                            if (cTxt && pTxt === cTxt) continue;
+                        if ((tag === 'td' || tag === 'th' || tag === 'div' || tag === 'article' || tag === 'section') &&
+                            el.querySelector && el.querySelector('table, tr, td')) {
+                            continue;
+                        }
+                        if (el.querySelector) {
+                            var childControl = el.querySelector('a, button, input, textarea, select, [role="button"], [role="link"]');
+                            if (childControl) {
+                                var cTxt = (childControl.innerText || childControl.textContent || '').trim();
+                                var pTxt = (el.innerText || el.textContent || '').trim();
+                                if (cTxt && pTxt === cTxt) continue;
+                                if (tag === 'td' || tag === 'th' || tag === 'div' || tag === 'span') {
+                                    var ownClone = el.cloneNode ? el.cloneNode(true) : null;
+                                    if (ownClone) {
+                                        if (ownClone.querySelectorAll) {
+                                            var nestedControls = ownClone.querySelectorAll('a, button, input, textarea, select, [role="button"], [role="link"], span');
+                                            for (var nci = 0; nci < nestedControls.length; nci++) nestedControls[nci].remove();
+                                        }
+                                        var ownText = (ownClone.innerText || ownClone.textContent || '').replace(/\s+/g, ' ').trim();
+                                        if (ownText.length <= 15) continue;
+                                    }
+                                }
+                            }
                         }
                     }
                     var src = isImg ? (el.currentSrc || el.src || el.getAttribute('src') || null) : null;
@@ -316,101 +340,102 @@
                     });
                 }
 
-                // Cross-Origin / Nested Sub-Frame Piercing: aggregate elements from registered iframes
+                // Cross-Origin / Nested Sub-Frame Piercing: aggregate elements from registered frames
                 var iframes = [];
                 if (resolvedTargetEl) {
-                    if (resolvedTargetEl.tagName === 'IFRAME') {
+                    if (isFrameElement(resolvedTargetEl)) {
                         iframes = [resolvedTargetEl];
                     } else if (resolvedTargetEl.querySelectorAll) {
-                        iframes = Array.prototype.slice.call(resolvedTargetEl.querySelectorAll('iframe'));
+                        iframes = Array.prototype.slice.call(resolvedTargetEl.querySelectorAll(FRAME_SELECTOR));
                     }
                 } else {
-                    iframes = Array.prototype.slice.call(document.querySelectorAll('iframe'));
+                    iframes = Array.prototype.slice.call(document.querySelectorAll(FRAME_SELECTOR));
                 }
+                var processedFrameBoxes = {};
                 for (var fi = 0; fi < iframes.length; fi++) {
                     var ifr = iframes[fi];
+                    if (!isVisibleIframe(ifr)) continue;
                     var ifrRect = ifr.getBoundingClientRect();
-                    if (ifrRect.width <= 5 || ifrRect.height <= 5) continue;
-                    var ifrStyle = window.getComputedStyle(ifr);
-                    if (ifrStyle.display === 'none' || ifrStyle.visibility === 'hidden') continue;
 
-                    var frameId = ifr.getAttribute('data-dino-frame') || ('f' + (fi + 1));
-                    ifr.setAttribute('data-dino-frame', frameId);
+                    var frameId = resolveVisibleIframeId(ifr);
+                    if (!frameId) continue;
+                    processedFrameBoxes[frameId] = ifrRect;
 
                     try {
                         ifr.contentWindow.postMessage({ type: '__dino_frame_request_scan', __nonce: window.__dino_bridge_nonce || '', frameId: frameId }, '*');
                     } catch(err) {}
 
-                    var frameData = window.__dino_frames && window.__dino_frames[frameId];
-                    if (!frameData || !frameData.elements || frameData.elements.length === 0) {
-                        try {
-                            if (ifr.contentDocument && ifr.contentWindow) {
-                                var doc = ifr.contentDocument;
-                                var subEls = [];
-                                var subSel = 'a, button, input, textarea, select, details, summary, h1, h2, h3, h4, h5, h6, img, li, p, td, th, [role="button"], [role="link"], [role="checkbox"], [contenteditable="true"]';
-                                var foundSub = doc.querySelectorAll(subSel);
-                                var maxSubId = 0;
-                                for (var mi = 0; mi < foundSub.length; mi++) {
-                                    var existingSid = foundSub[mi].getAttribute('data-dino-id');
-                                    if (existingSid && existingSid.indexOf('e') === 0) {
-                                        var numSid = parseInt(existingSid.substring(1), 10);
-                                        if (!isNaN(numSid) && numSid > maxSubId) maxSubId = numSid;
-                                    }
-                                }
-                                for (var si = 0; si < foundSub.length; si++) {
-                                    var se = foundSub[si];
-                                    var sRect = se.getBoundingClientRect();
-                                    if (sRect.width <= 0 || sRect.height <= 0) continue;
-                                    var sStyle = ifr.contentWindow.getComputedStyle(se);
-                                    if (sStyle.display === 'none' || sStyle.visibility === 'hidden') continue;
-                                    var sid = se.getAttribute('data-dino-id');
-                                    if (!sid) {
-                                        sid = 'e' + (++maxSubId);
-                                        se.setAttribute('data-dino-id', sid);
-                                    }
-                                    var sTag = se.tagName.toLowerCase();
-                                    var sSens = isSensitiveField(se) || isSensitiveValue(se.value);
-                                    var sRawText = sSens
-                                        ? (se.getAttribute('aria-label') || se.placeholder || '')
-                                        : (se.getAttribute('aria-label') || se.placeholder || se.innerText || se.textContent || '');
-                                    var sText = stripBreakoutTokens(String(sRawText)).trim().replace(/\s+/g, ' ').substring(0, 120);
-                                    if (isSensitiveValue(sText)) sText = '[REDACTED]';
-                                    var sVal = sSens ? (se.value ? '[REDACTED]' : null) : ((se.value !== undefined && se.value !== '') ? stripBreakoutTokens(String(se.value)).substring(0, 50) : null);
-                                    subEls.push({
-                                        id: sid,
-                                        tag: sTag,
-                                        role: se.getAttribute('role') || sTag,
-                                        text: sText,
-                                        value: sVal,
-                                        type: se.type || null,
-                                        bounds: {
-                                            x: Math.round(sRect.left),
-                                            y: Math.round(sRect.top),
-                                            width: Math.round(sRect.width),
-                                            height: Math.round(sRect.height)
-                                        },
-                                        box: [
-                                            Math.round(sRect.top),
-                                            Math.round(sRect.left),
-                                            Math.round(sRect.width),
-                                            Math.round(sRect.height)
-                                        ],
-                                        norm: [
-                                            Math.max(0, Math.min(1000, Math.round((sRect.top / Math.max(1, vpH)) * 1000))),
-                                            Math.max(0, Math.min(1000, Math.round((sRect.left / Math.max(1, vpW)) * 1000))),
-                                            Math.max(0, Math.min(1000, Math.round(((sRect.top + sRect.height) / Math.max(1, vpH)) * 1000))),
-                                            Math.max(0, Math.min(1000, Math.round(((sRect.left + sRect.width) / Math.max(1, vpW)) * 1000)))
-                                        ]
-                                    });
-                                }
-                                if (subEls.length > 0) {
-                                    frameData = {
-                                        frameId: frameId,
-                                        elements: subEls
-                                    };
+                    var frameData = null;
+                    try {
+                        if (ifr.contentDocument && ifr.contentWindow) {
+                            var doc = ifr.contentDocument;
+                            var subEls = [];
+                            var subSel = 'a, button, input, textarea, select, details, summary, h1, h2, h3, h4, h5, h6, img, li, p, td, th, [role="button"], [role="link"], [role="checkbox"], [contenteditable="true"]';
+                            var foundSub = doc.querySelectorAll(subSel);
+                            var maxSubId = 0;
+                            for (var mi = 0; mi < foundSub.length; mi++) {
+                                var existingSid = foundSub[mi].getAttribute('data-dino-id');
+                                if (existingSid && existingSid.indexOf('e') === 0) {
+                                    var numSid = parseInt(existingSid.substring(1), 10);
+                                    if (!isNaN(numSid) && numSid > maxSubId) maxSubId = numSid;
                                 }
                             }
-                        } catch(e) {}
+                            for (var si = 0; si < foundSub.length; si++) {
+                                var se = foundSub[si];
+                                var sRect = se.getBoundingClientRect();
+                                if (sRect.width <= 0 || sRect.height <= 0) continue;
+                                var sStyle = ifr.contentWindow.getComputedStyle(se);
+                                if (sStyle.display === 'none' || sStyle.visibility === 'hidden') continue;
+                                var sid = se.getAttribute('data-dino-id');
+                                if (!sid) {
+                                    sid = 'e' + (++maxSubId);
+                                    se.setAttribute('data-dino-id', sid);
+                                }
+                                var sTag = se.tagName.toLowerCase();
+                                var sSens = isSensitiveField(se) || isSensitiveValue(se.value);
+                                var sRawText = sSens
+                                    ? (se.getAttribute('aria-label') || se.placeholder || '')
+                                    : (se.getAttribute('aria-label') || se.placeholder || se.innerText || se.textContent || '');
+                                var sText = stripBreakoutTokens(String(sRawText)).trim().replace(/\s+/g, ' ').substring(0, 120);
+                                if (isSensitiveValue(sText)) sText = '[REDACTED]';
+                                var sVal = sSens ? (se.value ? '[REDACTED]' : null) : ((se.value !== undefined && se.value !== '') ? stripBreakoutTokens(String(se.value)).substring(0, 50) : null);
+                                subEls.push({
+                                    id: sid,
+                                    tag: sTag,
+                                    role: se.getAttribute('role') || sTag,
+                                    text: sText,
+                                    value: sVal,
+                                    type: se.type || null,
+                                    bounds: {
+                                        x: Math.round(sRect.left),
+                                        y: Math.round(sRect.top),
+                                        width: Math.round(sRect.width),
+                                        height: Math.round(sRect.height)
+                                    },
+                                    box: [
+                                        Math.round(sRect.top),
+                                        Math.round(sRect.left),
+                                        Math.round(sRect.width),
+                                        Math.round(sRect.height)
+                                    ],
+                                    norm: [
+                                        Math.max(0, Math.min(1000, Math.round((sRect.top / Math.max(1, vpH)) * 1000))),
+                                        Math.max(0, Math.min(1000, Math.round((sRect.left / Math.max(1, vpW)) * 1000))),
+                                        Math.max(0, Math.min(1000, Math.round(((sRect.top + sRect.height) / Math.max(1, vpH)) * 1000))),
+                                        Math.max(0, Math.min(1000, Math.round(((sRect.left + sRect.width) / Math.max(1, vpW)) * 1000)))
+                                    ]
+                                });
+                            }
+                            if (subEls.length > 0) {
+                                frameData = {
+                                    frameId: frameId,
+                                    elements: subEls
+                                };
+                            }
+                        }
+                    } catch(e) {}
+                    if ((!frameData || !frameData.elements || frameData.elements.length === 0) && window.__dino_frames && window.__dino_frames[frameId]) {
+                        frameData = window.__dino_frames[frameId];
                     }
                     if (frameData && frameData.elements && frameData.elements.length > 0) {
                         for (var fei = 0; fei < frameData.elements.length; fei++) {
@@ -469,6 +494,60 @@
                     }
                 }
 
+                // Append nested cross-origin frame elements reported via intermediate parent frames (e.g. f2.1)
+                if (window.__dino_frames) {
+                    var nestedKeys = Object.keys(window.__dino_frames).sort();
+                    for (var nki = 0; nki < nestedKeys.length; nki++) {
+                        var nfId = nestedKeys[nki];
+                        if (processedFrameBoxes[nfId] || nfId.indexOf('.') === -1) continue;
+                        var rootFid = nfId.split('.')[0];
+                        var rootRect = processedFrameBoxes[rootFid];
+                        if (!rootRect) continue;
+                        var nfData = window.__dino_frames[nfId];
+                        if (!nfData || !nfData.elements || !nfData.elements.length) continue;
+                        var nOffX = rootRect.left + (nfData.offsetX || 0);
+                        var nOffY = rootRect.top + (nfData.offsetY || 0);
+                        for (var nfei = 0; nfei < nfData.elements.length; nfei++) {
+                            var nfel = nfData.elements[nfei];
+                            var nAbsX = Math.round(nOffX + nfel.bounds.x);
+                            var nAbsY = Math.round(nOffY + nfel.bounds.y);
+                            var nInVp = (Math.min(vpW, rootRect.right, nAbsX + nfel.bounds.width) > Math.max(0, rootRect.left, nAbsX)) &&
+                                        (Math.min(vpH, rootRect.bottom, nAbsY + nfel.bounds.height) > Math.max(0, rootRect.top, nAbsY));
+                            results.push({
+                                id: nfId + ':' + nfel.id,
+                                tag: nfel.tag,
+                                role: nfel.role,
+                                text: nfel.text,
+                                value: nfel.value,
+                                type: nfel.type,
+                                className: null,
+                                domId: nfel.domId || null,
+                                rank: null,
+                                isObscured: false,
+                                inViewport: nInVp,
+                                hasContextMenu: Boolean(nfel.hasContextMenu),
+                                disabled: Boolean(nfel.disabled),
+                                checked: Boolean(nfel.checked),
+                                selected: Boolean(nfel.selected),
+                                focused: false,
+                                readOnly: Boolean(nfel.readOnly),
+                                isInShadowRoot: false,
+                                src: null,
+                                alt: null,
+                                href: null,
+                                bounds: { x: nAbsX, y: nAbsY, width: nfel.bounds.width, height: nfel.bounds.height },
+                                box: [nAbsY, nAbsX, nfel.bounds.width, nfel.bounds.height],
+                                norm: [
+                                    Math.max(0, Math.min(1000, Math.round((nAbsY / Math.max(1, vpH)) * 1000))),
+                                    Math.max(0, Math.min(1000, Math.round((nAbsX / Math.max(1, vpW)) * 1000))),
+                                    Math.max(0, Math.min(1000, Math.round(((nAbsY + nfel.bounds.height) / Math.max(1, vpH)) * 1000))),
+                                    Math.max(0, Math.min(1000, Math.round(((nAbsX + nfel.bounds.width) / Math.max(1, vpW)) * 1000)))
+                                ]
+                            });
+                        }
+                    }
+                }
+
                 if (!this.elementsBounds) this.elementsBounds = {};
                 for (var ri = 0; ri < results.length; ri++) {
                     var rItem = results[ri];
@@ -509,6 +588,12 @@
                         var xa = (a.bounds && a.bounds.x !== undefined) ? a.bounds.x : 0;
                         var xb = (b.bounds && b.bounds.x !== undefined) ? b.bounds.x : 0;
                         return xa - xb;
+                    });
+                }
+                if (targetFrameFilter) {
+                    summaryCandidates = summaryCandidates.filter(function(item) {
+                        var idLow = String(item.id || '').toLowerCase();
+                        return targetFrameFilter.exactId ? (idLow === targetFrameFilter.exactId) : (idLow.indexOf(targetFrameFilter.prefix) === 0);
                     });
                 }
                 if (roleFilter) {
@@ -574,7 +659,10 @@
                 if (!isolateState) {
                     this._lastTrackedIds = curTrackedIds;
                     if (!targetFilter && typeof this._buildSnapshotMap === 'function') {
-                        this._lastSnapshotMap = this._buildSnapshotMap(results);
+                        var snapMap = this._buildSnapshotMap(viewportOnly ? summaryCandidates : results);
+                        if (!this._lastSnapshotMapByMode) this._lastSnapshotMapByMode = {};
+                        this._lastSnapshotMapByMode[viewportOnly ? 'vp' : 'full'] = snapMap;
+                        this._lastSnapshotMap = snapMap;
                     }
                 }
 
@@ -588,18 +676,53 @@
                 }
 
                 // Build compact markdown semantic summary for LLM prompt ingestion
-                var safeTitle = stripBreakoutTokens(document.title || 'Untitled');
-                var safeDisplayUrl = stripBreakoutTokens(displayUrl);
+                var safeTitle = stripBreakoutTokens(scrubSensitiveText(document.title || 'Untitled'));
+                var safeDisplayUrl = stripBreakoutTokens(scrubSensitiveText(displayUrl));
                 var headerParts = ['Page: ' + safeTitle];
                 if (targetFilter && resolvedTargetEl) headerParts.push('Target: ' + targetFilter);
                 if (depthLimit !== null) headerParts.push('MaxDepth: ' + depthLimit);
                 if (trackedInfo) headerParts.push('Tracked: +' + trackedInfo.added + ' -' + trackedInfo.removed);
                 headerParts.push('URL: ' + safeDisplayUrl);
 
+                var IMPLICIT_ROLES = {
+                    a: 'link', button: 'button', input: 'textbox', textarea: 'textbox',
+                    select: 'combobox', img: 'img', h1: 'heading', h2: 'heading', h3: 'heading',
+                    h4: 'heading', h5: 'heading', h6: 'heading', li: 'listitem', p: 'paragraph',
+                    td: 'cell', th: 'columnheader', tr: 'row', table: 'table', summary: 'button'
+                };
+                function compactElementForJSON(item, includeCoordsFlag) {
+                    var out = {
+                        id: item.id,
+                        tag: item.tag,
+                        text: scrubSensitiveText(item.text || '')
+                    };
+                    if (includeCoordsFlag && item.bounds) out.bounds = item.bounds;
+                    if (item.role && item.role !== item.tag && IMPLICIT_ROLES[item.tag] !== item.role) out.role = item.role;
+                    if (item.value !== null && item.value !== undefined && item.value !== '') out.value = scrubSensitiveText(item.value);
+                    if (item.type) out.type = item.type;
+                    if (item.domId) out.domId = item.domId;
+                    if (item.href) out.href = item.href;
+                    if (item.src) out.src = item.src;
+                    if (item.alt) out.alt = item.alt;
+                    if (item.isNew) out.isNew = true;
+                    if (item.disabled) out.disabled = true;
+                    if (item.checked) out.checked = true;
+                    if (item.selected) out.selected = true;
+                    if (item.focused) out.focused = true;
+                    if (item.readOnly) out.readOnly = true;
+                    if (item.isObscured) out.isObscured = true;
+                    if (item.hasContextMenu) out.hasContextMenu = true;
+                    if (item.isInShadowRoot) out.isInShadowRoot = true;
+                    if (includeCoordsFlag && item.inViewport === false) out.inViewport = false;
+                    if (includeCoordsFlag && item.norm) out.norm = item.norm;
+                    return out;
+                }
+
                 var hasMoreBeyondLimit = (limit >= 0 && offset + limit < totalCount);
+                var sectionLabel = includeText ? 'Page Elements' : 'Interactive Elements';
                 var summaryLines = [
                     '[' + headerParts.join(' | ') + ']',
-                    'Interactive Elements (' + pagedItems.length + ' of ' + totalCount + (hasMoreBeyondLimit ? ' | pass limit/offset for more' : '') + '):'
+                    sectionLabel + ' (' + pagedItems.length + ' of ' + totalCount + (hasMoreBeyondLimit ? ' | pass limit/offset for more' : '') + '):'
                 ];
 
                 var includeCoords = Boolean(options.coords || options.includeCoords);
@@ -610,12 +733,12 @@
                         desc += ' [' + item.norm.join(',') + ']';
                     }
                     if (item.isNew) desc += ' [NEW]';
-                    if (item.depth !== undefined && item.depth > 0) desc += ' (d=' + item.depth + ')';
+                    if (depthLimit !== null && item.depth !== undefined && item.depth > 0) desc += ' (d=' + item.depth + ')';
                     if (item.rank) desc += ' #' + item.rank;
                     desc += ' <' + item.tag;
                     if (item.domId) desc += ' id="' + item.domId + '"';
                     if (item.type) desc += ' type="' + item.type + '"';
-                    if (item.role && item.role !== item.tag) desc += ' role="' + item.role + '"';
+                    if (item.role && item.role !== item.tag && IMPLICIT_ROLES[item.tag] !== item.role) desc += ' role="' + item.role + '"';
                     if (item.href) {
                         var h = item.href;
                         if (h.length > 50) h = h.substring(0, 47) + '...';
@@ -626,19 +749,19 @@
                         if (s.length > 40) s = s.substring(0, 37) + '...';
                         desc += ' src="' + s + '"';
                     }
-                    if (item.className) {
+                    if ((item.tag === 'div' || item.tag === 'span') && !item.domId && !item.text && item.className) {
                         var c = item.className;
                         if (c.length > 25) c = c.substring(0, 22) + '...';
                         desc += ' class="' + c + '"';
                     }
-                    if (item.text) desc += ' "' + item.text + '"';
-                    if (item.value) desc += ' value="' + item.value + '"';
+                    if (item.text) desc += ' "' + scrubSensitiveText(item.text) + '"';
+                    if (item.value) desc += ' value="' + scrubSensitiveText(item.value) + '"';
                     if (item.checked) desc += ' checked';
                     if (item.disabled) desc += ' disabled';
                     if (item.selected) desc += ' selected';
                     if (item.focused) desc += ' focused';
                     if (item.isInShadowRoot) desc += ' shadow';
-                    if (!item.inViewport) desc += ' (offscreen)';
+                    if (!item.inViewport && !includeText) desc += ' (offscreen)';
                     desc += '>';
                     if (item.hasContextMenu) desc += ' (context-menu)';
                     if (item.tag === 'canvas') desc += ' (interactive-canvas)';
@@ -665,8 +788,8 @@
                 }
 
                 return {
-                    title: document.title || '',
-                    url: displayUrl,
+                    title: safeTitle === 'Untitled' && !(document.title || '') ? '' : safeTitle,
+                    url: safeDisplayUrl,
                     target: (targetFilter && resolvedTargetEl) ? targetFilter : null,
                     tracked: trackedInfo,
                     viewportWidth: vpW,
@@ -674,7 +797,7 @@
                     totalElements: totalCount,
                     filteredTotal: totalCount,
                     unfilteredTotal: results.length,
-                    elements: pagedItems,
+                    elements: pagedItems.map(function(it) { return compactElementForJSON(it, includeCoords); }),
                     summary: fullSummary,
                     securityBoundary: { untrusted: true, origin: displayUrl },
                     tokenEstimate: tokenEst
@@ -819,21 +942,27 @@
                 for (var k = 0; k < candidates.length; k++) {
                     var c = candidates[k];
                     var score = 0;
+                    var hasIdentityMatch = false;
                     var cTag = c.tagName.toLowerCase();
+                    if (domId && c.id && c.id !== domId && !(testId && c.getAttribute('data-testid') === testId)) {
+                        continue;
+                    }
                     if (tag && cTag === tag) score += 20;
-                    if (domId && c.id === domId) score += 50;
-                    if (name && c.getAttribute('name') === name) score += 35;
-                    if (testId && c.getAttribute('data-testid') === testId) score += 50;
+                    if (domId && c.id === domId) { score += 50; hasIdentityMatch = true; }
+                    if (name && c.getAttribute('name') === name) { score += 35; hasIdentityMatch = true; }
+                    if (testId && c.getAttribute('data-testid') === testId) { score += 50; hasIdentityMatch = true; }
                     if (type && c.getAttribute('type') === type) score += 20;
                     if (role && c.getAttribute('role') === role) score += 20;
-                    if (placeholder && c.placeholder === placeholder) score += 25;
-                    if (ariaLabel && c.getAttribute('aria-label') === ariaLabel) score += 30;
+                    if (placeholder && c.placeholder === placeholder) { score += 25; hasIdentityMatch = true; }
+                    if (ariaLabel && c.getAttribute('aria-label') === ariaLabel) { score += 30; hasIdentityMatch = true; }
 
                     var cText = (c.innerText || c.textContent || '').trim().replace(/\s+/g, ' ');
                     if (text && cText === text) {
                         score += 40;
+                        hasIdentityMatch = true;
                     } else if (text && cText && (cText.indexOf(text) !== -1 || text.indexOf(cText) !== -1)) {
                         score += 20;
+                        hasIdentityMatch = true;
                     }
 
                     if (className && c.className && typeof c.className === 'string') {
@@ -841,13 +970,13 @@
                         else if (c.className.indexOf(className) !== -1) score += 10;
                     }
 
-                    if (score > bestScore) {
+                    if (hasIdentityMatch && score > bestScore) {
                         bestScore = score;
                         bestEl = c;
                     }
                 }
 
-                if (bestScore >= 35 && bestEl) {
+                if (bestScore >= 45 && bestEl) {
                     return bestEl;
                 }
 

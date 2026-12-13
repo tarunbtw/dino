@@ -39,7 +39,7 @@ extension DinoAgentServer {
         sendJSON(connection: connection, object: ["success": true, "deletedCount": deletedCount, "domain": host], origin: origin)
     }
 
-    func executeGetCookies(tab: Tab, targetDomain: String?, allDomains: Bool, connection: DinoConnection, origin: String?) async {
+    func executeGetCookies(tab: Tab, targetDomain: String?, allDomains: Bool, shouldRedact: Bool = true, connection: DinoConnection, origin: String?) async {
         let cookieStore = tab.webView.configuration.websiteDataStore.httpCookieStore
         let allCookies = await cookieStore.allCookies()
         let host = (targetDomain?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? tab.url?.host ?? ""
@@ -49,9 +49,10 @@ extension DinoAgentServer {
             let cleanDomain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
             return cleanHost.isEmpty || cleanDomain == cleanHost || cleanHost.hasSuffix("." + cleanDomain) || cleanDomain.hasSuffix("." + cleanHost)
         }.map { cookie -> [String: Any] in
+            let safeValue = (shouldRedact && Self.isSensitiveSecretKey(cookie.name, value: cookie.value)) ? "[REDACTED]" : cookie.value
             var dict: [String: Any] = [
                 "name": cookie.name,
-                "value": cookie.value,
+                "value": safeValue,
                 "domain": cookie.domain,
                 "path": cookie.path,
                 "isSecure": cookie.isSecure,
@@ -75,7 +76,8 @@ extension DinoAgentServer {
         switch (method, cleanPath) {
         case ("GET", "/cookies"):
             guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
-            await executeGetCookies(tab: activeTab, targetDomain: queryItem("domain"), allDomains: queryBool("allDomains"), connection: connection, origin: origin)
+            let shouldRedact = queryItem("redact") != "false" && queryItem("raw") != "true"
+            await executeGetCookies(tab: activeTab, targetDomain: queryItem("domain"), allDomains: queryBool("allDomains"), shouldRedact: shouldRedact, connection: connection, origin: origin)
             return true
 
         case ("POST", "/cookies"):
@@ -100,7 +102,8 @@ extension DinoAgentServer {
             }
 
             if action == "get" {
-                await executeGetCookies(tab: activeTab, targetDomain: targetDomain, allDomains: allDomains, connection: connection, origin: origin)
+                let shouldRedact = queryItem("redact") != "false" && queryItem("raw") != "true" && (json["raw"] as? Bool != true)
+                await executeGetCookies(tab: activeTab, targetDomain: targetDomain, allDomains: allDomains, shouldRedact: shouldRedact, connection: connection, origin: origin)
                 return true
             }
 
@@ -223,7 +226,11 @@ extension DinoAgentServer {
                 return true
             }
             let deleted = await MainActor.run { DownloadManager.shared.deleteDownload(filenameOrPath: targetFile) }
-            sendJSON(connection: connection, object: ["success": deleted, "filename": targetFile], origin: origin)
+            guard deleted else {
+                sendError(connection: connection, status: "404 Not Found", code: "DOWNLOAD_NOT_FOUND", message: "Download '\(targetFile)' not found", origin: origin)
+                return true
+            }
+            sendJSON(connection: connection, object: ["success": true, "filename": targetFile], origin: origin)
             return true
 
         case ("GET", "/storage"):
@@ -262,11 +269,8 @@ extension DinoAgentServer {
             if shouldRedact {
                 func redactDict(_ dict: [String: String]) -> [String: String] {
                     var out: [String: String] = [:]
-                    let sensKeywords = ["api_key", "apikey", "secret", "password", "passwd", "passcode", "access_token", "auth_token", "refresh_token", "session_token", "sessionid", "private_key", "id_token"]
                     for (k, v) in dict {
-                        let lk = k.lowercased()
-                        let isSens = sensKeywords.contains(where: { lk.contains($0) }) || lk == "key" || lk == "pass" || lk == "token" || lk == "jwt" || lk == "secret" || lk == "auth" || v.hasPrefix("eyJ")
-                        out[k] = isSens ? "[REDACTED]" : v
+                        out[k] = Self.isSensitiveSecretKey(k, value: v) ? "[REDACTED]" : v
                     }
                     return out
                 }
@@ -293,7 +297,7 @@ extension DinoAgentServer {
                 }.map { c -> [String: Any] in
                     var d: [String: Any] = [
                         "name": c.name,
-                        "value": shouldRedact && (c.name.lowercased().contains("token") || c.name.lowercased().contains("auth") || c.name.lowercased().contains("session") || c.name.lowercased().contains("jwt") || c.value.hasPrefix("eyJ")) ? "[REDACTED]" : c.value,
+                        "value": shouldRedact && Self.isSensitiveSecretKey(c.name, value: c.value) ? "[REDACTED]" : c.value,
                         "domain": c.domain,
                         "path": c.path,
                         "isSecure": c.isSecure,
@@ -637,6 +641,7 @@ extension DinoAgentServer {
                 activeTab.mockRoutes.removeAll(where: { ($0["url"] as? String) == pattern })
                 activeTab.mockRoutes.append(["url": pattern, "block": true])
                 activeTab.syncMockRoutes()
+                await activeTab.syncBlockedContentRules()
                 sendJSON(connection: connection, object: ["success": true, "routed": true, "action": "block", "pattern": pattern], origin: origin)
                 return true
             } else {
@@ -667,6 +672,7 @@ extension DinoAgentServer {
             activeTab.blockedURLPatterns.removeAll()
             activeTab.mockRoutes.removeAll()
             activeTab.syncMockRoutes()
+            await activeTab.syncBlockedContentRules()
             sendJSON(connection: connection, object: ["success": true, "cleared": true], origin: origin)
             return true
 
@@ -738,6 +744,7 @@ extension DinoAgentServer {
                 }
             }
             activeTab.syncMockRoutes()
+            await activeTab.syncBlockedContentRules()
             sendJSON(connection: connection, object: ["success": true, "blocked": true, "count": activeTab.blockedURLPatterns.count, "url": blockUrl, "patterns": activeTab.blockedURLPatterns], origin: origin)
             return true
 
@@ -752,6 +759,7 @@ extension DinoAgentServer {
             activeTab.blockedURLPatterns.removeAll()
             activeTab.mockRoutes.removeAll(where: { ($0["block"] as? Bool ?? false) })
             activeTab.syncMockRoutes()
+            await activeTab.syncBlockedContentRules()
             sendJSON(connection: connection, object: ["success": true, "cleared": true], origin: origin)
             return true
 
@@ -805,5 +813,14 @@ extension DinoAgentServer {
         default:
             return false
         }
+    }
+
+    static func isSensitiveSecretKey(_ key: String, value: String = "") -> Bool {
+        let lk = key.lowercased()
+        let tokens = ["token", "secret", "password", "passwd", "passcode", "api_key", "apikey", "private_key", "auth", "sessionid", "session_id", "session-id", "sess_id", "connect.sid", "csrf"]
+        if tokens.contains(where: { lk.contains($0) }) {
+            return true
+        }
+        return lk == "key" || lk == "pass" || lk == "jwt" || lk.contains("_key") || value.hasPrefix("eyJ") || value.hasPrefix("AKIA")
     }
 }

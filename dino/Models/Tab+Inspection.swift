@@ -21,6 +21,7 @@ extension Tab {
     }
 
     func executeMediaControl(pause: Bool) {
+        guard let wv = webViewIfLoaded else { return }
         let js = """
         (function() {
             try {
@@ -45,11 +46,11 @@ extension Tab {
             }
         })();
         """
-        webView.evaluateJavaScript(js, completionHandler: nil)
+        wv.evaluateJavaScript(js, completionHandler: nil)
     }
 
     func checkMediaPlayback() {
-        guard !isBlank, !isInternalPage else { return }
+        guard !isBlank, !isInternalPage, tier != .cold, let wv = webViewIfLoaded else { return }
         let js = """
         (function() {
             try {
@@ -67,7 +68,7 @@ extension Tab {
             return false;
         })()
         """
-        webView.evaluateJavaScript(js) { [weak self] val, _ in
+        wv.evaluateJavaScript(js) { [weak self] val, _ in
             Task { @MainActor in
                 if let playing = val as? Bool {
                     self?.isPlayingAudio = playing
@@ -213,7 +214,7 @@ extension Tab {
                 guard let self, !self.isInternalPage else { return }
                 if !newTitle.isEmpty {
                     self.title = newTitle
-                } else if let url = self.url ?? self.webView.url,
+                } else if let url = self.url ?? self.webViewIfLoaded?.url,
                           (url.scheme == ExtensionManager.scheme || url.scheme == "webkit-extension"),
                           let host = url.host,
                           let ext = ExtensionManager.shared.installed.first(where: { $0.id == host }) {

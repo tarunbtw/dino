@@ -23,6 +23,9 @@ extension Tab {
     func load(url: URL) {
         self.navigationSeq += 1
         let seq = self.navigationSeq
+        self.supersededByMockSeq = 0
+        self.mockNavigation = nil
+        self.isPendingMockHTML = false
         self.lastNavigationStartTime = Date()
         self.lastNavigationError = nil
 
@@ -110,13 +113,9 @@ extension Tab {
             return
         }
 
-        observers.forEach { $0.invalidate() }
-        observers.removeAll()
-        webView.stopLoading()
-        detachContentHandlers(from: webView.configuration.userContentController)
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
-        webView.tab = nil
+        if let existing = webViewIfLoaded {
+            cleanupWebView(existing)
+        }
 
         let clonedConfig = (targetConfig.copy() as? WKWebViewConfiguration) ?? targetConfig
         let newUCC = clonedConfig.userContentController
@@ -124,8 +123,7 @@ extension Tab {
         let newWebView = Tab.makeConfiguredWebView(configuration: clonedConfig)
         self.activeExtensionHost = host
         objectWillChange.send()
-        self.webView = newWebView
-        bindWebView(newWebView, userContentController: newUCC)
+        replaceWebView(newWebView, userContentController: newUCC)
     }
 
     func goBack() {
@@ -196,7 +194,10 @@ extension Tab {
 
     func reload() {
         if isInternalPage { return }
-        self.currentNavigation = webView.reload()
+        if let nav = webView.reload() {
+            self.currentNavigation = nav
+            self.isLoading = true
+        }
     }
 
     func stopLoading() {

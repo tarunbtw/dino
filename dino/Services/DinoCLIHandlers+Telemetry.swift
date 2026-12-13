@@ -64,23 +64,29 @@ extension DinoCLIClient {
         }
 
         if let resultVal = json["result"] {
-            if let s = resultVal as? String {
-                emitOutput(s)
-            } else if let num = resultVal as? NSNumber {
-                emitOutput(num.stringValue)
-            } else if JSONSerialization.isValidJSONObject(resultVal),
-                      let d = try? JSONSerialization.data(withJSONObject: resultVal, options: [.prettyPrinted]),
-                      let pretty = String(data: d, encoding: .utf8) {
-                emitOutput(pretty)
-            } else if resultVal is NSNull {
-                emitOutput("null")
-            } else {
-                emitOutput("\(resultVal)")
-            }
+            emitOutput(Self.formatEvalResult(resultVal))
         }
         return
     }
 
+    /// Formats a decoded JSON `/evaluate` result value without conflating NSNumber booleans with 1/0.
+    static func formatEvalResult(_ resultVal: Any) -> String {
+        if let s = resultVal as? String {
+            return s
+        } else if let num = resultVal as? NSNumber {
+            if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                return num.boolValue ? "true" : "false"
+            }
+            return num.stringValue
+        } else if JSONSerialization.isValidJSONObject(resultVal),
+                  let d = try? JSONSerialization.data(withJSONObject: resultVal, options: [.prettyPrinted]),
+                  let pretty = String(data: d, encoding: .utf8) {
+            return pretty
+        } else if resultVal is NSNull {
+            return "null"
+        }
+        return "\(resultVal)"
+    }
 
     static func handleConsole(args: ParsedArgs, port: UInt16?, socketPath: String?) throws {
         var queryParts: [String] = []
@@ -113,11 +119,12 @@ extension DinoCLIClient {
             emitOutput("No console entries")
             return
         }
-        for e in entries {
+        let lines = entries.map { e in
             let lvl = (e["level"] as? String)?.uppercased() ?? "LOG"
             let msg = e["message"] as? String ?? ""
-            emitOutput("[\(lvl)] \(msg)")
+            return "[\(lvl)] \(msg)"
         }
+        emitOutput(DinoDOMSanitizer.wrapUntrusted(lines.joined(separator: "\n"), source: "console"))
         return
     }
 
@@ -157,29 +164,44 @@ extension DinoCLIClient {
             return
         }
         let bodyFilter = args.stringOption(["--body", "-b"])
+        let bodyFilterIndex = bodyFilter.flatMap { Int($0) }
+        var printedCount = 0
         for (idx, e) in entries.enumerated() {
             let method = e["method"] as? String ?? "GET"
             let url = e["url"] as? String ?? ""
+            if let bf = bodyFilter, !bf.isEmpty {
+                if let targetIdx = bodyFilterIndex {
+                    if idx != targetIdx { continue }
+                } else if !url.contains(bf) {
+                    continue
+                }
+            }
+            printedCount += 1
             let status = e["status"] as? Int ?? 0
             let duration = e["durationMs"] as? Double ?? 0
             let isError = (e["isError"] as? Bool) ?? (status >= 400 || status == 0)
             let mark = isError ? "❌" : "✓"
             let body = e["body"] as? String
+            let reqType = (e["type"] as? String ?? "fetch").lowercased()
             emitOutput("[\(idx)] \(mark) [\(status)] \(method) \(url) (\(String(format: "%.1f", duration))ms)")
             if showBody {
                 if let bf = bodyFilter, !bf.isEmpty {
-                    if "\(idx)" == bf || url.contains(bf) {
-                        if let b = body, !b.isEmpty {
-                            emitOutput("  Response Body:\n\(b)\n")
-                        } else {
-                            emitOutput("  Response Body: (none or binary)")
-                        }
+                    if let b = body, !b.isEmpty {
+                        emitOutput("  Response Body:\n\(DinoDOMSanitizer.wrapUntrusted(b, source: url))\n")
+                    } else if reqType == "document" {
+                        emitOutput("  Response Body: (none captured — inspect document HTML via 'dino snap' or 'dino extract'; --body captures fetch/XHR responses)")
+                    } else {
+                        emitOutput("  Response Body: (none or binary)")
                     }
                 } else if let b = body, !b.isEmpty {
-                    let preview = b.count > 300 ? String(b.prefix(300)) + "... [truncated, use --body <index|url> for full]" : b
+                    let safeBody = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: b))
+                    let preview = safeBody.count > 300 ? String(safeBody.prefix(300)) + "... [truncated, use --body <index|url> for full]" : safeBody
                     emitOutput("  Response: \(preview)")
                 }
             }
+        }
+        if let bf = bodyFilter, !bf.isEmpty, printedCount == 0 {
+            emitOutput("No network entries matching '\(bf)'")
         }
         return
     }
@@ -205,10 +227,16 @@ extension DinoCLIClient {
             let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj)
             let waitTimeoutSecs = max(5, (timeout / 1000) + 5)
             let resp = try request(method: "POST", path: "/downloads/wait", body: bodyData, timeoutSeconds: waitTimeoutSecs, socketPath: socketPath, port: port)
-            guard resp.statusCode == 200, let json = resp.jsonObject else {
-                let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
+            let json = resp.jsonObject
+            let ok = resp.statusCode == 200 && ((json?["success"] as? Bool) ?? true)
+            guard ok, let json else {
+                let errMsg = (json?["error"] as? String) ?? (json?["message"] as? String) ?? resp.bodyString
                 emitError("dino downloads: \(errMsg)")
                 throw CLIExitError(code: 1)
+            }
+            if args.boolFlag(["--json", "-j"]) {
+                emitOutput(resp.bodyString)
+                return
             }
             if let path = json["path"] as? String {
                 emitOutput("Downloaded: \(path)")
@@ -218,7 +246,7 @@ extension DinoCLIClient {
             return
         }
 
-        if sub == "delete" || sub == "remove" || sub == "rm" || args.boolFlag(["--delete", "-d"]) {
+        if sub == "delete" || sub == "remove" || sub == "rm" || args.boolFlag(["--delete", "-d"]) || args.stringOption(["--delete", "-d"]) != nil {
             let target = (args.positionals.count > 1 ? args.positionals[1] : nil) ?? args.stringOption(["--delete", "-d"])
             guard let filename = target, !filename.isEmpty else {
                 emitError("dino downloads delete: filename required (e.g. 'dino downloads delete file.csv')")

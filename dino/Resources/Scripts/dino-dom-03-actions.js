@@ -21,7 +21,7 @@
 
                     if (targetId) {
                         if (typeof targetId === 'string') {
-                            if (/^\[(f[0-9]+:)?[e][0-9]+\]$/i.test(targetId.trim())) {
+                            if (/^\[(f[0-9]+(?:\.[0-9]+)*:)?[e][0-9]+\]$/i.test(targetId.trim())) {
                                 targetId = targetId.trim().slice(1, -1);
                             }
                         }
@@ -37,16 +37,11 @@
                         if (frameTarget) {
                             var fId = frameTarget.frameId;
                             var eId = frameTarget.elementId;
-                            var ifr = document.querySelector('iframe[data-dino-frame="' + fId + '"]');
-                            if (!ifr && fId.indexOf('f') === 0) {
-                                var ifrIdx = parseInt(fId.substring(1), 10) - 1;
-                                var allIfrs = document.querySelectorAll('iframe');
-                                if (ifrIdx >= 0 && ifrIdx < allIfrs.length) {
-                                    ifr = allIfrs[ifrIdx];
-                                    try { ifr.setAttribute('data-dino-frame', fId); } catch(e) {}
-                                }
-                            }
-                            if (!ifr || !ifr.contentWindow) {
+                            var ifr = findVisibleIframeById(fId);
+                            var targetWin = (ifr && ifr.contentWindow)
+                                ? ifr.contentWindow
+                                : ((window.__dino_frames && window.__dino_frames[fId] && window.__dino_frames[fId].source) ? window.__dino_frames[fId].source : null);
+                            if (!targetWin) {
                                 return {
                                     success: false,
                                     code: 'FRAME_NOT_FOUND',
@@ -55,7 +50,7 @@
                                 };
                             }
                             try {
-                                if (ifr.contentDocument) {
+                                if (ifr && ifr.contentDocument) {
                                     var directSubEl = ifr.contentDocument.querySelector('[data-dino-id="' + eId + '"]');
                                     if (directSubEl) {
                                         el = directSubEl;
@@ -96,7 +91,7 @@
                                         elementId: eId,
                                         selector: undefined
                                     });
-                                    ifr.contentWindow.postMessage({
+                                    targetWin.postMessage({
                                         type: '__dino_frame_action',
                                         __nonce: window.__dino_bridge_nonce || '',
                                         target: eId,
@@ -157,7 +152,7 @@
                                 success: false,
                                 staleRef: true,
                                 code: 'STALE_REF',
-                                message: "Stale element reference '" + targetId + "': target was snapshotted as " + expectedDesc + " but currently resolves to " + currentDesc + " which is incompatible with '" + action + "'. The DOM shifted or reloaded. Please call dino_snap to get fresh element refs.",
+                                message: "Stale element reference '" + targetId + "': target was snapshotted as " + expectedDesc + " but currently resolves to " + currentDesc + " which is incompatible with '" + action + "'. The DOM shifted or reloaded. Re-snapshot via 'dino snap' to get fresh element refs.",
                                 elementId: targetId
                             };
                         }
@@ -169,7 +164,7 @@
 
                 if (targetId && !el && action !== 'scroll' && action !== 'press') {
                     var isExplicitSelector = Boolean(actionObj.selector && !actionObj.elementId);
-                    var isRefPattern = /^(f[0-9]+:)?[e][0-9]+$/i.test(targetId);
+                    var isRefPattern = /^(f[0-9]+(?:\.[0-9]+)*:)?[e][0-9]+$/i.test(targetId);
                     var isCssSelectorString = /^([#.\[:]|[a-z0-9_-]+[ >+~])/i.test(targetId);
                     if (isExplicitSelector || isCssSelectorString) {
                         return {
@@ -232,27 +227,45 @@
                                 cyC = Math.round(rectC.top + actionObj.y);
                             }
 
-                            // Occlusion hit-testing: reject obscured targets unless force: true
+                            // Occlusion & visibility checks: reject hidden, pointer-events:none, or obscured targets unless force: true
                             if (!actionObj.force) {
                                 try {
+                                    var cStyle = elWin.getComputedStyle(el);
+                                    if (cStyle.display === 'none' || cStyle.visibility === 'hidden') {
+                                        return {
+                                            success: false,
+                                            code: 'ELEMENT_HIDDEN',
+                                            message: "Target element '" + (targetId || 'element') + "' is hidden (" + (cStyle.display === 'none' ? 'display:none' : 'visibility:hidden') + "). Pass --force (or force: true) to click anyway.",
+                                            elementId: targetId
+                                        };
+                                    }
+                                    if (cStyle.pointerEvents === 'none') {
+                                        return {
+                                            success: false,
+                                            code: 'ELEMENT_OBSCURED',
+                                            message: "Target element '" + (targetId || 'element') + "' has pointer-events: none. Pass --force (or force: true) to click anyway.",
+                                            elementId: targetId
+                                        };
+                                    }
                                     var topEl = elDoc.elementFromPoint(cxC, cyC);
+                                    while (topEl && topEl.shadowRoot && typeof topEl.shadowRoot.elementFromPoint === 'function') {
+                                        var deeperEl = topEl.shadowRoot.elementFromPoint(cxC, cyC);
+                                        if (!deeperEl || deeperEl === topEl) break;
+                                        topEl = deeperEl;
+                                    }
                                     if (topEl && topEl !== el && !el.contains(topEl) && !topEl.contains(el)) {
-                                        var rootNode = el.getRootNode ? el.getRootNode() : null;
-                                        var host = (rootNode && rootNode.host) ? rootNode.host : null;
-                                        if (topEl !== host && (!host || !host.contains(topEl))) {
-                                            interceptorTag = topEl.tagName ? topEl.tagName.toLowerCase() : 'overlay';
-                                            return {
-                                                success: false,
-                                                code: 'ELEMENT_OBSCURED',
-                                                message: "Target element '" + (targetId || 'element') + "' is obscured by <" + interceptorTag + "> at (" + cxC + ", " + cyC + "). Pass force: true to click anyway.",
-                                                elementId: targetId,
-                                                obscured: true,
-                                                isObscured: true,
-                                                interceptedBy: interceptorTag,
-                                                occludedBy: interceptorTag,
-                                                centerCoordinates: { x: Math.round(cxC), y: Math.round(cyC) }
-                                            };
-                                        }
+                                        interceptorTag = topEl.tagName ? topEl.tagName.toLowerCase() : 'overlay';
+                                        return {
+                                            success: false,
+                                            code: 'ELEMENT_OBSCURED',
+                                            message: "Target element '" + (targetId || 'element') + "' is obscured by <" + interceptorTag + "> at (" + cxC + ", " + cyC + "). Pass --force (or force: true) to click anyway.",
+                                            elementId: targetId,
+                                            obscured: true,
+                                            isObscured: true,
+                                            interceptedBy: interceptorTag,
+                                            occludedBy: interceptorTag,
+                                            centerCoordinates: { x: Math.round(cxC), y: Math.round(cyC) }
+                                        };
                                     }
                                 } catch(e) {}
                             }

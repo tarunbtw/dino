@@ -23,12 +23,10 @@ enum WebKitPool {
     static func makeConfiguration(profile: DinoProfileType? = nil, isIncognito: Bool = false) -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
         let effectiveProfile = profile ?? DinoProfileManager.defaultProfile
-        if isIncognito || effectiveProfile == .ephemeral {
+        if isIncognito {
             config.websiteDataStore = WKWebsiteDataStore.nonPersistent()
-        } else if effectiveProfile == .agent {
-            config.websiteDataStore = DinoProfileManager.websiteDataStore(for: .agent)
         } else {
-            config.websiteDataStore = WKWebsiteDataStore.default()
+            config.websiteDataStore = DinoProfileManager.websiteDataStore(for: effectiveProfile)
         }
 
         if let proxyStr = DinoHeadlessManager.shared.proxyURLString,
@@ -44,7 +42,9 @@ enum WebKitPool {
             }
             config.websiteDataStore.proxyConfigurations = [proxyConfig]
         }
-        ExtensionManager.shared.attach(config)
+        if ExtensionManager.shared.store != nil {
+            ExtensionManager.shared.attach(config)
+        }
         
         // Enable modern web preferences with full desktop mode
         let prefs = WKWebpagePreferences()
@@ -236,7 +236,8 @@ enum WebKitPool {
             maskNative(console.error, 'error');
         })();
         """
-        ucc.addUserScript(WKUserScript(source: consoleInterceptor, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        ucc.addUserScript(WKUserScript(source: consoleInterceptor, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        ucc.addUserScript(WKUserScript(source: consoleInterceptor, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
 
         // Capture fetch and XMLHttpRequest network activity for Dino DevX Network Tab
         let networkInterceptor = """
@@ -366,7 +367,9 @@ enum WebKitPool {
                                         isError: true,
                                         error: 'Blocked by client'
                                     });
-                                    throw new TypeError('Failed to fetch (blocked by client)');
+                                    const blockErr = new TypeError('Failed to fetch (blocked by client)');
+                                    blockErr.__dinoLogged = true;
+                                    throw blockErr;
                                 }
                                 const mockStatus = matched.status || 200;
                                 const rawBody = matched.responseBody !== undefined ? matched.responseBody : (matched.body !== undefined ? matched.body : '');
@@ -413,15 +416,17 @@ enum WebKitPool {
                         });
                         return res;
                     } catch(err) {
-                        const duration = Math.round(performance.now() - startTime);
-                        sendNet({
-                            method: method,
-                            url: url,
-                            status: 0,
-                            duration: duration,
-                            type: 'fetch',
-                            error: err ? err.message : 'Network error'
-                        });
+                        if (!err || !err.__dinoLogged) {
+                            const duration = Math.round(performance.now() - startTime);
+                            sendNet({
+                                method: method,
+                                url: url,
+                                status: 0,
+                                duration: duration,
+                                type: 'fetch',
+                                error: err ? err.message : 'Network error'
+                            });
+                        }
                         throw err;
                     } finally {
                         window.__dino_inflight_count = Math.max(0, (window.__dino_inflight_count || 1) - 1);
@@ -557,15 +562,29 @@ enum WebKitPool {
                     var sel = 'a, button, input, textarea, select, details, summary, h1, h2, h3, h4, h5, h6, img, li, p, td, th, pre, code, blockquote, canvas, [draggable], [ondragstart], [ondrop], [id*="hit"], [id*="drag"], [id*="drop"], [class*="drag"], [class*="drop"], [class*="dropzone"], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="combobox"], [role="menuitem"], [role="tab"], [role="switch"], [role="option"], [role="heading"], [role="listitem"], [role="status"], [role="alert"], [role="cell"], [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
                     try {
                         var found = document.querySelectorAll(sel);
-                        var counter = 1;
+                        var seenFrameIds = {};
+                        var maxExisting = 0;
+                        var allTagged = document.querySelectorAll('[data-dino-id]');
+                        for (var ti = 0; ti < allTagged.length; ti++) {
+                            var ex = allTagged[ti].getAttribute('data-dino-id');
+                            if (ex && ex.indexOf('e') === 0) {
+                                var exN = parseInt(ex.substring(1), 10);
+                                if (!isNaN(exN) && exN > maxExisting) maxExisting = exN;
+                            }
+                        }
+                        var counter = maxExisting + 1;
                         for (var i = 0; i < found.length; i++) {
                             var el = found[i];
                             var rect = el.getBoundingClientRect();
                             if (rect.width <= 0 || rect.height <= 0) continue;
                             var style = window.getComputedStyle(el);
                             if (style.display === 'none' || style.visibility === 'hidden') continue;
-                            
-                            var id = el.getAttribute('data-dino-id') || ('e' + (counter++));
+
+                            var id = el.getAttribute('data-dino-id');
+                            if (!id || seenFrameIds[id]) {
+                                id = 'e' + (counter++);
+                            }
+                            seenFrameIds[id] = true;
                             el.setAttribute('data-dino-id', id);
                             var tag = el.tagName.toLowerCase();
                             var domId = el.id ? String(el.id).trim() : null;
@@ -653,7 +672,7 @@ enum WebKitPool {
                     return list;
                 }
 
-                function reportToTop(assignedId) {
+                function reportToTop(assignedId, offsetX, offsetY) {
                     try {
                         var fid = assignedId || window.__dino_frame_id || null;
                         var elements = scanFrameElements();
@@ -662,6 +681,8 @@ enum WebKitPool {
                             type: '__dino_frame_report',
                             __nonce: nonce,
                             frameId: fid,
+                            offsetX: offsetX || 0,
+                            offsetY: offsetY || 0,
                             url: window.location.href,
                             title: document.title || '',
                             elements: elements
@@ -671,6 +692,8 @@ enum WebKitPool {
                             try {
                                 window.webkit.messageHandlers.dinoFrameBridge.postMessage({
                                     frameId: fid,
+                                    offsetX: offsetX || 0,
+                                    offsetY: offsetY || 0,
                                     url: window.location.href,
                                     title: document.title || '',
                                     elementCount: elements.length,
@@ -684,18 +707,66 @@ enum WebKitPool {
                     }
                 }
 
-                // Listen for scan requests and action execution dispatched from top frame
+                // Listen for scan requests and action execution dispatched from top frame or parent frame
                 window.addEventListener('message', function(e) {
                     if (!e.data || typeof e.data !== 'object') return;
-                    if (e.source !== window.top || !window.__dino_bridge_nonce || e.data.__nonce !== window.__dino_bridge_nonce) return;
+                    if ((e.source !== window.top && e.source !== window.parent) || !window.__dino_bridge_nonce || e.data.__nonce !== window.__dino_bridge_nonce) return;
                     if (e.data.type === '__dino_frame_request_scan') {
                         if (e.data.frameId) {
                             window.__dino_frame_id = e.data.frameId;
                         }
                         var fid = e.data.frameId || window.__dino_frame_id || null;
-                        var rep = reportToTop(fid);
-                        if (e.ports && e.ports[0]) {
-                            try { e.ports[0].postMessage({ success: true, count: rep.elements.length, frameId: fid, report: rep }); } catch(err) {}
+                        var curOffsetX = e.data.offsetX || 0;
+                        var curOffsetY = e.data.offsetY || 0;
+                        var rep = reportToTop(fid, curOffsetX, curOffsetY);
+                        var nestedChannelsPending = 0;
+                        function finishScanReply() {
+                            if (e.ports && e.ports[0]) {
+                                try { e.ports[0].postMessage({ success: true, count: rep.elements.length, frameId: fid, report: rep }); } catch(err) {}
+                            }
+                        }
+                        try {
+                            var nested = document.querySelectorAll('iframe, frame');
+                            var nVisibleIdx = 0;
+                            for (var ni = 0; ni < nested.length; ni++) {
+                                var nIfr = nested[ni];
+                                var nRect = nIfr.getBoundingClientRect();
+                                if (nRect.width <= 5 || nRect.height <= 5) continue;
+                                var nStyle = window.getComputedStyle(nIfr);
+                                if (nStyle.display === 'none' || nStyle.visibility === 'hidden') continue;
+                                nVisibleIdx++;
+                                var childFid = (fid || 'f1') + '.' + nVisibleIdx;
+                                try {
+                                    var childCh = new MessageChannel();
+                                    nestedChannelsPending++;
+                                    childCh.port1.onmessage = function() {
+                                        nestedChannelsPending--;
+                                        if (nestedChannelsPending === 0) {
+                                            clearTimeout(nestedWaitTimer);
+                                            finishScanReply();
+                                        }
+                                    };
+                                    nIfr.contentWindow.postMessage({
+                                        type: '__dino_frame_request_scan',
+                                        __nonce: window.__dino_bridge_nonce || '',
+                                        frameId: childFid,
+                                        offsetX: curOffsetX + nRect.left,
+                                        offsetY: curOffsetY + nRect.top
+                                    }, '*', [childCh.port2]);
+                                } catch(nErr) {
+                                    if (nestedChannelsPending > 0) nestedChannelsPending--;
+                                }
+                            }
+                        } catch(nOuterErr) {}
+                        if (nestedChannelsPending === 0) {
+                            finishScanReply();
+                        } else {
+                            var nestedWaitTimer = setTimeout(function() {
+                                if (nestedChannelsPending > 0) {
+                                    nestedChannelsPending = 0;
+                                    finishScanReply();
+                                }
+                            }, 120);
                         }
                     } else if (e.data.type === '__dino_frame_action') {
                         var targetId = e.data.target;
@@ -742,6 +813,21 @@ enum WebKitPool {
                                 targetEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
                                 targetEl.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
                             }
+                            reportToTop(window.__dino_frame_id);
+                        } else if (act === 'hover') {
+                            var rH = targetEl.getBoundingClientRect ? targetEl.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+                            var cxH = Math.round(rH.left + (rH.width ? rH.width / 2 : 0));
+                            var cyH = Math.round(rH.top + (rH.height ? rH.height / 2 : 0));
+                            var pH = { bubbles: true, cancelable: true, view: window, clientX: cxH, clientY: cyH, screenX: cxH, screenY: cyH, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+                            var eH = { bubbles: false, cancelable: false, view: window, clientX: cxH, clientY: cyH, screenX: cxH, screenY: cyH, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+                            try {
+                                targetEl.dispatchEvent(new PointerEvent('pointerover', pH));
+                                targetEl.dispatchEvent(new PointerEvent('pointerenter', eH));
+                                targetEl.dispatchEvent(new PointerEvent('pointermove', pH));
+                            } catch(err) {}
+                            targetEl.dispatchEvent(new MouseEvent('mouseover', pH));
+                            targetEl.dispatchEvent(new MouseEvent('mouseenter', eH));
+                            targetEl.dispatchEvent(new MouseEvent('mousemove', pH));
                             reportToTop(window.__dino_frame_id);
                         } else if (act === 'clear') {
                             try { targetEl.focus(); } catch(err) {}

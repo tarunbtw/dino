@@ -146,6 +146,8 @@ final class DinoHeadlessManager: ObservableObject {
 
         // Configure activation policy to accessory (runs as background daemon without Dock icon or Menu bar)
         NSApplication.shared.setActivationPolicy(.accessory)
+        // Bound Foundation HTTP in-memory/disk cache on headless workers to curb idle RSS.
+        URLCache.shared = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 0, directory: nil)
 
         // Create an off-screen borderless window with buffered backing store
         // so WebKit's full rendering pipeline and CoreAnimation compositing remain active.
@@ -167,6 +169,9 @@ final class DinoHeadlessManager: ObservableObject {
         window.hidesOnDeactivate = false
         window.sharingType = .none
         window.animationBehavior = .none
+        let containerView = NSView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800))
+        containerView.autoresizingMask = [.width, .height]
+        window.contentView = containerView
         window.orderBack(nil)
         window.makeKey()
         self.offscreenWindow = window
@@ -174,6 +179,7 @@ final class DinoHeadlessManager: ObservableObject {
         // Initialize dedicated headless BrowserStore
         let browserStore = BrowserStore(headless: true)
         self.store = browserStore
+        AppWindowCoordinator.shared.registerHeadlessStore(browserStore, window: window)
 
         // Ensure headless worker boots with an initial tab ready for automation
         if browserStore.tabs.isEmpty {
@@ -212,27 +218,27 @@ final class DinoHeadlessManager: ObservableObject {
         print("[dino] Headless runtime initialized (1280x800, Profile: \(profile.rawValue), Auto-reap: \(autoReapEnabled ? "\(Int(idleTimeoutSeconds))s" : "disabled"))")
     }
 
-    /// Attaches any tab's webView to the offscreen host window so windowNumber and WebKit rendering are active.
+    /// Attaches any tab's webView to the offscreen host container so windowNumber and WebKit rendering remain isolated per tab.
     func attachTabWebView(_ webView: BrowserWebView) {
-        guard let window = offscreenWindow else { return }
-        if webView.window != window {
+        guard let container = offscreenWindow?.contentView else { return }
+        if webView.superview !== container {
             webView.frame = NSRect(x: 0, y: 0, width: 1280, height: 800)
             webView.autoresizingMask = [.width, .height]
-            if window.contentView == nil {
-                window.contentView = webView
-            } else {
-                window.contentView?.addSubview(webView)
-            }
+            webView.isHidden = (store?.activeTab?.webViewIfLoaded !== webView)
+            container.addSubview(webView)
         }
     }
 
-    /// Attaches the active webView as the primary offscreen content view.
+    /// Shows the active webView in the offscreen container and hides background siblings to avoid wasted compositing.
     private func attachWebView(_ webView: BrowserWebView) {
-        guard let window = offscreenWindow else { return }
-        if window.contentView != webView {
+        guard let container = offscreenWindow?.contentView else { return }
+        if webView.superview !== container {
             webView.frame = NSRect(x: 0, y: 0, width: 1280, height: 800)
             webView.autoresizingMask = [.width, .height]
-            window.contentView = webView
+            container.addSubview(webView)
+        }
+        for subview in container.subviews {
+            subview.isHidden = (subview !== webView)
         }
     }
 }

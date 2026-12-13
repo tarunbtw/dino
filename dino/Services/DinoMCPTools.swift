@@ -437,7 +437,7 @@ nonisolated extension DinoMCPServer {
                 "properties": [
                     "selector": ["type": "string", "description": "Optional CSS selector scoping extraction"],
                     "target": ["type": "string", "description": "Alias for selector"],
-                    "mode": ["type": "string", "enum": ["auto", "table", "list", "links", "article", "markdown"], "description": "Extraction mode"] as [String: Any],
+                    "mode": ["type": "string", "enum": ["auto", "table", "jsonld", "records"], "description": "Extraction mode"] as [String: Any],
                     "tabId": ["type": "string", "description": "Optional target tab UUID"]
                 ] as [String: Any],
                 "additionalProperties": false

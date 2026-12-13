@@ -280,6 +280,7 @@ final class BrowserStore: ObservableObject {
     let windowId: UUID
     let isPrivateWindow: Bool
     private let managedByCoordinator: Bool
+    private let isHeadlessMode: Bool
     @Published var windowCornerRadius: CGFloat? = nil
     var isBatchUpdating: Bool = false
 
@@ -309,7 +310,8 @@ final class BrowserStore: ObservableObject {
         self.windowId = windowId
         self.isPrivateWindow = isPrivate
         self.managedByCoordinator = managedByCoordinator
-        let isHeadlessMode = headless ?? DinoHeadlessManager.isHeadless
+        self.isHeadlessMode = headless ?? DinoHeadlessManager.isHeadless
+        let isHeadlessMode = self.isHeadlessMode
 
         if let sharedSpaces, !sharedSpaces.isEmpty {
             self.spaces = sharedSpaces
@@ -403,7 +405,9 @@ final class BrowserStore: ObservableObject {
            activeTab == nil || activeTab?.isBlank == true {
             isAddressBarFocused = true
         }
-        ExtensionManager.shared.start(with: self)
+        if !self.isHeadlessMode {
+            ExtensionManager.shared.start(with: self)
+        }
     }
 
     /// Persists open session tabs, spaces, and groups to disk (excluding background ghost tabs and incognito tabs).
@@ -553,15 +557,26 @@ final class BrowserStore: ObservableObject {
     }
 
     // MARK: - Memory Governor (Tiered Tab Virtualization)
-    static let maxActiveWarmTabs = 8
+    static let maxActiveWarmTabs = 5
+    static let maxHeadlessWarmTabs = 2
 
     /// Enforces the concurrency memory governor: preserves active and recent tabs in Hot/Warm tiers
     /// while virtualizing oldest idle background tabs to Cold tier to cap RAM usage.
     func enforceMemoryGovernor() {
-        guard tabs.count > Self.maxActiveWarmTabs else { return }
-        let inactiveTabs = tabs.filter { $0.id != activeTabId && !$0.isBlank && !$0.isInternalPage && !$0.isPlayingAudio }
-            .sorted(by: { $0.lastActiveTime > $1.lastActiveTime })
-        let demoteCandidates = inactiveTabs.dropFirst(Self.maxActiveWarmTabs - 1)
+        let limit = isHeadlessMode ? Self.maxHeadlessWarmTabs : Self.maxActiveWarmTabs
+        guard tabs.count > limit else { return }
+        let inactiveTabs = tabs.filter { tab in
+            tab.id != activeTabId
+                && tab.id != peekTab?.id
+                && !splitPairs.contains(where: { $0.contains(tab.id) })
+                && tab.tier != .cold
+                && tab.webViewIfLoaded != nil
+                && !tab.isBlank
+                && !tab.isInternalPage
+                && !tab.isPlayingAudio
+        }
+        .sorted(by: { $0.lastActiveTime > $1.lastActiveTime })
+        let demoteCandidates = inactiveTabs.dropFirst(max(0, limit - 1))
         for tab in demoteCandidates {
             tab.dehydrateToCold()
         }
@@ -587,9 +602,16 @@ final class BrowserStore: ObservableObject {
                 recentlyClosedTabs.removeLast()
             }
         }
+        let dataStoreToTrim = tabs.count <= 3 ? tab.webViewIfLoaded?.configuration.websiteDataStore : nil
         tabSnapshots.removeValue(forKey: id)
         tab.cleanup()
         ExtensionManager.shared.didCloseTab(id: id)
+        if let ds = dataStoreToTrim {
+            URLCache.shared.removeAllCachedResponses()
+            Task { @MainActor in
+                await ds.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast)
+            }
+        }
 
         // Dissolve any split pair containing this tab and record partner
         var nextActiveFromSplit: UUID? = nil
@@ -642,6 +664,9 @@ final class BrowserStore: ObservableObject {
                 }
             }
         }
+        tab.onDidFinishNavigation = { [weak self] in
+            self?.enforceMemoryGovernor()
+        }
     }
 
     /// Selects a tab by ID with smooth content transition.
@@ -657,7 +682,9 @@ final class BrowserStore: ObservableObject {
         }
         if tabs.contains(where: { $0.id == id }), activeTabId != id {
             let previousActiveId = activeTabId
-            captureActiveTabSnapshot()
+            if !isHeadlessMode {
+                captureActiveTabSnapshot()
+            }
             withAnimation(.easeInOut(duration: 0.18)) {
                 activeTabId = id
             }
@@ -681,8 +708,8 @@ final class BrowserStore: ObservableObject {
 
     /// Captures an in-memory thumbnail of the active web tab for ⌃Tab quick switcher and zero-flash wake.
     func captureActiveTabSnapshot() {
-        guard let current = activeTab, !current.isBlank, !current.isInternalPage else { return }
-        current.webView.takeSnapshot(with: nil) { [weak self, weak current] image, _ in
+        guard let current = activeTab, !current.isBlank, !current.isInternalPage, let wv = current.webViewIfLoaded else { return }
+        wv.takeSnapshot(with: nil) { [weak self, weak current] image, _ in
             guard let self = self, let current = current, let image = image else { return }
             Task { @MainActor in
                 self.tabSnapshots[current.id] = image

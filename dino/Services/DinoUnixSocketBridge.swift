@@ -75,8 +75,8 @@ nonisolated final class DinoUnixSocketBridge: @unchecked Sendable {
         if canonical.hasPrefix(dinoDir + "/") {
             return canonicalURL.pathExtension.lowercased() == "sock"
         }
-        if canonical.hasPrefix(tmpDir + "/") || canonical.hasPrefix("/tmp/dino-") || canonical.hasPrefix("/private/tmp/dino-") {
-            return !DinoAgentServer.isSensitivePath(canonical)
+        if canonical.hasPrefix("/tmp/") || canonical.hasPrefix("/private/tmp/") || canonical.hasPrefix(tmpDir + "/") {
+            return !DinoAgentServer.isSensitivePath(canonical) && canonicalURL.pathExtension.lowercased() == "sock"
         }
         return false
     }
@@ -121,7 +121,12 @@ nonisolated final class DinoUnixSocketBridge: @unchecked Sendable {
             if Self.isSafeSocketPath(socketPath) {
                 Self.configuredSocketPath = socketPath
             } else {
-                print("[dino] Warning: Ignoring unsafe socket path: \(socketPath)")
+                let err = "Disallowed socket path '\(socketPath)': must reside within ~/.dino or /tmp"
+                print("[dino] Error: \(err)")
+                stateLock.lock()
+                lastError = err
+                stateLock.unlock()
+                return
             }
         }
         queue.async { [weak self] in

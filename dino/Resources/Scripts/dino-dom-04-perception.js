@@ -50,11 +50,11 @@
                     var badgeLeft = Math.max(0, Math.min(vpW - 60, b.x));
                     var badgeTop = (b.y >= 14) ? (b.y - 12) : Math.max(0, b.y + 2);
 
-                    // Spatial collision avoidance: skip if another badge is within 12px horizontally and 10px vertically
+                    // Spatial collision avoidance: skip if another badge is within 26px horizontally and 14px vertically
                     var collides = false;
                     for (var oi = 0; oi < occupiedBoxes.length; oi++) {
                         var ob = occupiedBoxes[oi];
-                        if (Math.abs(badgeLeft - ob.x) < 12 && Math.abs(badgeTop - ob.y) < 10) {
+                        if (Math.abs(badgeLeft - ob.x) < 26 && Math.abs(badgeTop - ob.y) < 14) {
                             collides = true;
                             break;
                         }
@@ -92,8 +92,8 @@
             // 5. Waits for DOM mutation quiescence (stability)
             waitForStability: function(quietMs, timeoutMs) {
                 return new Promise(function(resolve) {
-                    var quiet = quietMs || 250;
                     var maxWait = timeoutMs || 5000;
+                    var quiet = Math.min(quietMs || 250, Math.max(40, Math.floor(maxWait * 0.6)));
                     var lastMutationTime = performance.now();
                     var mutationCount = 0;
                     var intervalTimer = null;
@@ -125,6 +125,17 @@
                     }
 
                     maxTimer = setTimeout(function() {
+                        for (var oi = 0; oi < observers.length; oi++) {
+                            try {
+                                var records = observers[oi].takeRecords();
+                                if (records && records.length > 0) recordMutation(records.length);
+                            } catch(e) {}
+                        }
+                        var isReady = (document.readyState === 'complete' || document.readyState === 'interactive');
+                        if (isReady && (mutationCount === 0 || (performance.now() - lastMutationTime) >= quiet)) {
+                            done({ success: true, message: 'DOM stabilized (' + mutationCount + ' mutations observed)', mutations: mutationCount });
+                            return;
+                        }
                         done({ success: false, reason: 'timeout', message: 'Exceeded max wait of ' + maxWait + 'ms (' + mutationCount + ' mutations observed)', mutations: mutationCount });
                     }, maxWait);
 
@@ -247,6 +258,7 @@
             // Computes compact DOM mutation diff between sequential actions
             getDiff: function(options) {
                 options = options || {};
+                var modeKey = options.viewportOnly ? 'vp' : 'full';
                 var snap = this.getSemanticTree({
                     limit: -1,
                     viewportOnly: options.viewportOnly || false,
@@ -256,7 +268,11 @@
                 var currentElements = (snap && snap.elements) ? snap.elements : [];
                 var currentMap = this._buildSnapshotMap(currentElements);
 
-                var prevMap = this._lastSnapshotMap;
+                if (!this._lastSnapshotMapByMode) this._lastSnapshotMapByMode = {};
+                var prevMap = this._lastSnapshotMapByMode[modeKey] || null;
+                if (!prevMap && !options.viewportOnly && this._lastSnapshotMap && !this._lastSnapshotMapByMode.vp) {
+                    prevMap = this._lastSnapshotMap;
+                }
                 var hasBaseline = Boolean(prevMap);
                 var added = [];
                 var removed = [];
@@ -303,6 +319,7 @@
                     added = currentElements.slice(0, Math.min(25, currentElements.length));
                 }
 
+                this._lastSnapshotMapByMode[modeKey] = currentMap;
                 this._lastSnapshotMap = currentMap;
 
                 var lines = [];
@@ -333,10 +350,21 @@
                         var rText = rItem.text ? ' "' + rItem.text.substring(0, 40) + '"' : '';
                         lines.push('[-] [' + rItem.id + '] <' + rItem.tag + rText + '>');
                     }
+                    function diffSnippet(fromStr, toStr) {
+                        var a = String(fromStr || ''), b = String(toStr || '');
+                        if (a.length <= 50 && b.length <= 50) return '"' + a + '" -> "' + b + '"';
+                        var diffIdx = 0;
+                        while (diffIdx < a.length && diffIdx < b.length && a.charCodeAt(diffIdx) === b.charCodeAt(diffIdx)) diffIdx++;
+                        var start = Math.max(0, diffIdx - 18);
+                        var pre = start > 0 ? '...' : '';
+                        var subA = a.substring(start, start + 48);
+                        var subB = b.substring(start, start + 48);
+                        return '"' + pre + subA + (a.length > start + 48 ? '...' : '') + '" -> "' + pre + subB + (b.length > start + 48 ? '...' : '') + '"';
+                    }
                     for (var c = 0; c < changed.length; c++) {
                         var cItem = changed[c];
                         var details = [];
-                        if (cItem.changes.text) details.push('text: "' + cItem.changes.text.from.substring(0, 30) + '" -> "' + cItem.changes.text.to.substring(0, 30) + '"');
+                        if (cItem.changes.text) details.push('text: ' + diffSnippet(cItem.changes.text.from, cItem.changes.text.to));
                         if (cItem.changes.value) details.push('value: "' + cItem.changes.value.from.substring(0, 20) + '" -> "' + cItem.changes.value.to.substring(0, 20) + '"');
                         if (cItem.changes.disabled !== null) details.push(cItem.changes.disabled ? 'disabled' : 'enabled');
                         if (cItem.changes.checked !== null) details.push(cItem.changes.checked ? 'checked' : 'unchecked');
@@ -731,8 +759,12 @@
                             ldList.push(parsed);
                         } catch(e) {}
                     }
-                    if (ldList.length > 0 || mode === 'jsonld') {
+                    if (ldList.length > 0) {
                         return { success: true, mode: 'jsonld', count: ldList.length, data: ldList };
+                    }
+                    if (mode === 'jsonld') {
+                        var msgLd = selector ? ('No extractable data found with selector: ' + selector) : 'No extractable data found for mode: jsonld';
+                        return { success: false, code: 'NO_DATA_EXTRACTED', message: msgLd };
                     }
                 }
 
@@ -783,18 +815,22 @@
                     if (!targetTable) targetTable = pickBestDataTable();
                     if (targetTable) {
                         var headers = [];
-                        var ths = targetTable.tHead
-                            ? targetTable.tHead.querySelectorAll('th, td')
-                            : targetTable.querySelectorAll('tr:first-child th, tr:first-child td');
-                        for (var h = 0; h < ths.length; h++) {
-                            var hText = stripBreakoutTokens(scrubSensitiveText((ths[h].innerText || ths[h].textContent || '').trim()));
-                            headers.push(hText || ('col_' + (h + 1)));
+                        var hasExplicitHeaders = Boolean(targetTable.tHead || targetTable.querySelector('tr:first-child th'));
+                        if (hasExplicitHeaders) {
+                            var firstRow = targetTable.querySelector('tr:first-child');
+                            var ths = targetTable.tHead
+                                ? targetTable.tHead.querySelectorAll('th, td')
+                                : (firstRow ? firstRow.querySelectorAll('th, td') : []);
+                            for (var h = 0; h < ths.length; h++) {
+                                var hText = stripBreakoutTokens(scrubSensitiveText((ths[h].innerText || ths[h].textContent || '').trim()));
+                                headers.push(hText || ('col_' + (h + 1)));
+                            }
                         }
                         var rows = [];
                         var trs = targetTable.querySelectorAll('tbody tr, tr');
                         for (var r = 0; r < trs.length; r++) {
                             var tr = trs[r];
-                            if (tr.querySelector('th') && r === 0) continue;
+                            if (hasExplicitHeaders && ((targetTable.tHead && targetTable.tHead.contains(tr)) || (r === 0 && tr.querySelector('th')))) continue;
                             var cells = tr.querySelectorAll('td');
                             if (cells.length === 0) continue;
                             var rowObj = {};
@@ -816,13 +852,22 @@
                 }
 
                 // 3. Repeated card / list records extraction
-                var targetSelector = selector || 'article, [role="article"], .item, .card, li';
+                var targetSelector = selector || 'article, [role="article"], tr.athing, .item, .card, li';
                 var matched = [];
                 try {
                     matched = document.querySelectorAll(targetSelector);
                 } catch(e) {}
 
                 if (matched.length > 0) {
+                    if (selector && matched.length === 1 && matched[0].children && matched[0].children.length >= 2) {
+                        var directItems = Array.prototype.slice.call(matched[0].children).filter(function(ch) {
+                            var chText = (ch.innerText || ch.textContent || '').trim();
+                            return chText || ch.querySelector('img, a');
+                        });
+                        if (directItems.length >= 2) {
+                            matched = directItems;
+                        }
+                    }
                     var records = [];
                     for (var m = 0; m < matched.length; m++) {
                         var item = matched[m];
@@ -847,7 +892,8 @@
                     return { success: true, mode: 'records', count: records.length, data: records };
                 }
 
-                return { success: false, code: 'NO_DATA_EXTRACTED', message: 'No extractable data found with selector: ' + (selector || 'auto') };
+                var emptyMsg = selector ? ('No extractable data found with selector: ' + selector) : ('No extractable data found for mode: ' + mode);
+                return { success: false, code: 'NO_DATA_EXTRACTED', message: emptyMsg };
             }
         };
 

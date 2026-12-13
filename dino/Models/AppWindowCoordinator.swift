@@ -174,6 +174,15 @@ final class AppWindowCoordinator: ObservableObject {
         }
     }
 
+    func registerHeadlessStore(_ store: BrowserStore, window: NSWindow) {
+        stores[store.windowId] = store
+        if !orderedIds.contains(store.windowId) {
+            orderedIds.append(store.windowId)
+        }
+        registerWindow(window, for: store.windowId)
+        activeWindowId = store.windowId
+    }
+
     func didBecomeKey(_ windowId: UUID) {
         activeWindowId = windowId
         if let store = stores[windowId] {

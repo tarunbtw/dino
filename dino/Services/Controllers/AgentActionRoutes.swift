@@ -165,6 +165,16 @@ extension DinoAgentServer {
                 sendError(connection: connection, status: "400 Bad Request", code: "MISSING_SCRIPT", message: "Missing script or expression string in body", origin: origin)
                 return true
             }
+            if script.utf8.count > 1_048_576 {
+                sendError(
+                    connection: connection,
+                    status: "413 Payload Too Large",
+                    code: "PAYLOAD_TOO_LARGE",
+                    message: "Evaluate script exceeds 1 MB limit (\(script.utf8.count) bytes).",
+                    origin: origin
+                )
+                return true
+            }
             let tid = extractTabId(queryItem: { queryItem?($0) }, bodyJSON: json)
             guard let activeTab = requireTab(id: tid, connection: connection, origin: origin) else { return true }
             let actionName = (json["action"] as? String) ?? cleanPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -188,34 +198,15 @@ extension DinoAgentServer {
                     return true
                 }
             }
+            if let pending = activeTab.pendingDialog {
+                sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                return true
+            }
             let worldParam = (json["world"] as? String)?.lowercased() ?? "isolated"
             let contentWorld: WKContentWorld = (worldParam == "page") ? .page : .defaultClient
 
             let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
-            let scriptToRun: String
-            let hasExplicitReturn = trimmed.contains("return ") || trimmed.contains("return\n") || trimmed.contains("return;")
-            if hasExplicitReturn {
-                scriptToRun = trimmed
-            } else if !trimmed.contains(";") && !trimmed.contains("\n") {
-                scriptToRun = "return (\(trimmed));"
-            } else {
-                let parts: [String]
-                if trimmed.contains("\n") {
-                    parts = trimmed.split(separator: "\n").map(String.init)
-                } else {
-                    parts = trimmed.split(separator: ";").map(String.init)
-                }
-                if let last = parts.last?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !last.isEmpty,
-                   !last.hasPrefix("const ") && !last.hasPrefix("let ") && !last.hasPrefix("var ") && !last.hasPrefix("if ") && !last.hasPrefix("for ") && !last.hasPrefix("while ") && !last.hasPrefix("function ") && !last.hasPrefix("class ") {
-                    let cleanLast = last.hasSuffix(";") ? String(last.dropLast()) : last
-                    let separator = trimmed.contains("\n") ? "\n" : "; "
-                    let prefix = parts.dropLast().joined(separator: separator)
-                    scriptToRun = prefix.isEmpty ? "return (\(cleanLast));" : "\(prefix)\(separator)return (\(cleanLast));"
-                } else {
-                    scriptToRun = trimmed
-                }
-            }
+            let scriptToRun = DinoAgentServer.prepareEvalScript(trimmed)
 
             enum EvalRaceResult: @unchecked Sendable {
                 case evaluated(Any?)
@@ -262,19 +253,7 @@ extension DinoAgentServer {
                 let evalResult: Any?
                 switch raceResult {
                 case .dialogAppeared(let pending):
-                    var pDict: [String: Any] = [
-                        "type": pending.type.rawValue,
-                        "message": pending.message
-                    ]
-                    if let def = pending.defaultText { pDict["defaultText"] = def }
-                    let resp: [String: Any] = [
-                        "success": true,
-                        "code": "PENDING_DIALOG",
-                        "hasPendingDialog": true,
-                        "lastDialog": (activeTab.lastDialog as Any?) ?? NSNull(),
-                        "pendingDialog": pDict
-                    ]
-                    sendJSON(connection: connection, object: resp, origin: origin)
+                    sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
                     return true
 
                 case .evaluated(let val):
@@ -316,6 +295,9 @@ extension DinoAgentServer {
                 let isCSP = nsErr.domain == "WKErrorDomain" && (errMsg.contains("Content Security Policy") || errMsg.contains("CSP") || errMsg.contains("Refused to evaluate"))
                 let isSyntax = errMsg.contains("SyntaxError") || errMsg.contains("Unexpected token")
                 let errCode = isCSP ? "EVAL_CSP" : (isSyntax ? "SYNTAX_ERROR" : "EVAL_ERROR")
+                if errMsg.count > 1024 {
+                    errMsg = String(errMsg.prefix(1024)) + "... [truncated]"
+                }
                 sendError(connection: connection, status: "422 Unprocessable Content", code: errCode, message: errMsg, origin: origin)
             }
             return true
@@ -323,5 +305,56 @@ extension DinoAgentServer {
         default:
             return false
         }
+    }
+
+    func sendPendingDialogConflict(pending: Tab.PendingDialog, activeTab: Tab, connection: DinoConnection, origin: String?) {
+        var pDict: [String: Any] = [
+            "type": pending.type.rawValue,
+            "message": pending.message
+        ]
+        if let def = pending.defaultText { pDict["defaultText"] = def }
+        let msg = "Cannot evaluate script while a JavaScript \(pending.type.rawValue) dialog is pending ('\(pending.message)'). Handle it via /dialog first."
+        sendJSON(connection: connection, status: "409 Conflict", object: [
+            "success": false,
+            "code": "PENDING_DIALOG",
+            "error": msg,
+            "hasPendingDialog": true,
+            "lastDialog": (activeTab.lastDialog as Any?) ?? NSNull(),
+            "pendingDialog": pDict
+        ], origin: origin)
+    }
+
+    static func prepareEvalScript(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return trimmed }
+
+        let statementPrefixes = [
+            "return ", "return;", "return(", "throw ", "const ", "let ", "var ",
+            "if ", "if(", "for ", "for(", "while ", "while(", "switch ", "switch(",
+            "try ", "try{", "function ", "async function ", "class ", "}", "//", "/*"
+        ]
+
+        if trimmed.hasPrefix("(") || (!trimmed.contains(";") && !trimmed.contains("\n")) {
+            if statementPrefixes.contains(where: { trimmed.hasPrefix($0) }) {
+                return trimmed
+            }
+            return "return await (\(trimmed));"
+        }
+
+        let isMultiline = trimmed.contains("\n")
+        let separator = isMultiline ? "\n" : "; "
+        var parts = trimmed.split(separator: isMultiline ? "\n" : ";").map(String.init)
+        while let tail = parts.last?.trimmingCharacters(in: .whitespacesAndNewlines), tail.isEmpty {
+            parts.removeLast()
+        }
+
+        if let last = parts.last?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !last.isEmpty,
+           !statementPrefixes.contains(where: { last.hasPrefix($0) }) {
+            let cleanLast = last.hasSuffix(";") ? String(last.dropLast()) : last
+            let prefix = parts.dropLast().joined(separator: separator)
+            return prefix.isEmpty ? "return await (\(cleanLast));" : "\(prefix)\(separator)return await (\(cleanLast));"
+        }
+        return trimmed
     }
 }

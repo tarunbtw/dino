@@ -169,12 +169,14 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     var historyForwardStack: [URL?] = []
 
     func updateNavigationState() {
+        let nativeBack = webViewIfLoaded?.canGoBack ?? historyCanGoBackCache
+        let nativeForward = webViewIfLoaded?.canGoForward ?? historyCanGoForwardCache
         let backAvailable = isInternalPage
             ? !historyBackStack.isEmpty
-            : (webView.canGoBack || !historyBackStack.isEmpty)
+            : (nativeBack || !historyBackStack.isEmpty)
         let forwardAvailable = isInternalPage
             ? !historyForwardStack.isEmpty
-            : (webView.canGoForward || !historyForwardStack.isEmpty)
+            : (nativeForward || !historyForwardStack.isEmpty)
         if self.canGoBack != backAvailable {
             self.canGoBack = backAvailable
         }
@@ -293,6 +295,7 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     @Published var lastFailedNavigationSeq: Int = 0
     @Published var lastNavigationStartTime: Date? = nil
     @Published var lastNavigationFinishTime: Date? = nil
+    var lastDocumentHTTPStatus: Int = 200
     var openerTabId: UUID? = nil
     
     // MARK: - Automation Driver
@@ -308,21 +311,107 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     var allowNextFileNavigation: Bool = false
     var activeExtensionHost: String? = nil
     weak var offlineNavigation: WKNavigation? = nil
+    var isPendingOfflineHTML: Bool = false
+    weak var mockNavigation: WKNavigation? = nil
+    var isPendingMockHTML: Bool = false
+    var supersededByMockSeq: Int = 0
+    var pendingMockStatus: Int = 200
+    var pendingMockBody: String? = nil
+    var onDidFinishNavigation: (() -> Void)? = nil
+    private weak var mockPageScript: WKUserScript? = nil
+    private weak var mockClientScript: WKUserScript? = nil
+    private var blockedContentRuleList: WKContentRuleList? = nil
+    private var savedInteractionState: Data? = nil
+    private var historyCanGoBackCache: Bool = false
+    private var historyCanGoForwardCache: Bool = false
+    private var storedCustomConfig: WKWebViewConfiguration? = nil
+    private var storedExactConfig: Bool = false
     var currentNavigation: WKNavigation? = nil
     var blockedURLPatterns: [String] = []
     var mockRoutes: [[String: Any]] = []
 
     func syncMockRoutes() {
-        guard !mockRoutes.isEmpty,
-              let data = try? JSONSerialization.data(withJSONObject: mockRoutes),
-              let json = String(data: data, encoding: .utf8) else {
-            webView.evaluateJavaScript("window.__dino_mock_routes = [];", in: nil, in: .page, completionHandler: nil)
-            webView.evaluateJavaScript("window.__dino_mock_routes = [];", in: nil, in: .defaultClient, completionHandler: nil)
+        let js: String
+        if !mockRoutes.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: mockRoutes),
+           let json = String(data: data, encoding: .utf8) {
+            js = "window.__dino_mock_routes = \(json);"
+        } else {
+            js = "window.__dino_mock_routes = [];"
+        }
+        guard let wv = webViewIfLoaded else { return }
+        wv.evaluateJavaScript(js, in: nil, in: .page, completionHandler: nil)
+        wv.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
+
+        // Persist mock routes at .atDocumentStart on the tab's UCC so inline <script> fetch() runs see them immediately on navigation.
+        let ucc = wv.configuration.userContentController
+        let preserved = ucc.userScripts.filter { $0 !== mockPageScript && $0 !== mockClientScript }
+        ucc.removeAllUserScripts()
+        for script in preserved {
+            ucc.addUserScript(script)
+        }
+        if !mockRoutes.isEmpty {
+            let pageScript = WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
+            let clientScript = WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient)
+            ucc.addUserScript(pageScript)
+            ucc.addUserScript(clientScript)
+            mockPageScript = pageScript
+            mockClientScript = clientScript
+        } else {
+            mockPageScript = nil
+            mockClientScript = nil
+        }
+    }
+
+    private static func contentBlockerRegex(forGlob pattern: String) -> String {
+        let escapedSet = Set<Character>([".", "+", "(", ")", "[", "]", "^", "$", "|", "{", "}", "\\"])
+        var out = "^"
+        for ch in pattern {
+            if ch == "*" {
+                out += ".*"
+            } else if ch == "?" {
+                out += "."
+            } else if escapedSet.contains(ch) {
+                out.append("\\")
+                out.append(ch)
+            } else {
+                out.append(ch)
+            }
+        }
+        out += "$"
+        return out
+    }
+
+    /// Syncs `blockedURLPatterns` as a compiled `WKContentRuleList` so WebKit blocks subresources (`<script>`, `<img>`, `<link>`) at the network layer.
+    func syncBlockedContentRules() async {
+        guard let wv = webViewIfLoaded else { return }
+        let ucc = wv.configuration.userContentController
+        let ruleIdentifier = "dino-block-\(id.uuidString)"
+        if let existing = blockedContentRuleList {
+            ucc.remove(existing)
+            blockedContentRuleList = nil
+        }
+        guard !blockedURLPatterns.isEmpty else {
+            try? await WKContentRuleListStore.default()?.removeContentRuleList(forIdentifier: ruleIdentifier)
             return
         }
-        let js = "window.__dino_mock_routes = \(json);"
-        webView.evaluateJavaScript(js, in: nil, in: .page, completionHandler: nil)
-        webView.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
+        let rules: [[String: Any]] = blockedURLPatterns.map { pattern in
+            [
+                "trigger": ["url-filter": Self.contentBlockerRegex(forGlob: pattern)],
+                "action": ["type": "block"]
+            ]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: rules),
+              let jsonStr = String(data: data, encoding: .utf8),
+              let store = WKContentRuleListStore.default(),
+              let compiled = try? await store.compileContentRuleList(forIdentifier: ruleIdentifier, encodedContentRuleList: jsonStr) else {
+            return
+        }
+        if let curExisting = blockedContentRuleList {
+            ucc.remove(curExisting)
+        }
+        ucc.add(compiled)
+        blockedContentRuleList = compiled
     }
     private var navigationSeqMap: [ObjectIdentifier: Int] = [:]
 
@@ -357,7 +446,58 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     }
     
     /// The retained custom web view for this tab.
-    var webView: BrowserWebView
+    private var _webView: BrowserWebView?
+
+    var webViewIfLoaded: BrowserWebView? { _webView }
+
+    var webView: BrowserWebView {
+        if let wv = _webView { return wv }
+        return buildAndBindWebView(restoreInteractionState: true)
+    }
+
+    func replaceWebView(_ newWebView: BrowserWebView, userContentController: WKUserContentController) {
+        self._webView = newWebView
+        bindWebView(newWebView, userContentController: userContentController)
+    }
+
+    @discardableResult
+    private func buildAndBindWebView(restoreInteractionState: Bool) -> BrowserWebView {
+        let extensionConfig = ExtensionManager.shared.configuration(for: self.url)
+        let baseConfig = storedCustomConfig ?? extensionConfig ?? WebKitPool.makeConfiguration(profile: self.profileType, isIncognito: self.isIncognito)
+        let effectiveConfig = storedExactConfig ? baseConfig : ((baseConfig.copy() as? WKWebViewConfiguration) ?? baseConfig)
+        if let currentURL = self.url,
+           (currentURL.scheme == ExtensionManager.scheme || currentURL.scheme == "webkit-extension"),
+           let host = currentURL.host,
+           ExtensionManager.shared.contexts[host]?.webViewConfiguration != nil {
+            self.activeExtensionHost = host
+        }
+        let ucc = effectiveConfig.userContentController
+        let wv = Self.makeConfiguredWebView(configuration: effectiveConfig)
+        self._webView = wv
+        bindWebView(wv, userContentController: ucc)
+        if restoreInteractionState, let state = savedInteractionState {
+            wv.interactionState = state
+            savedInteractionState = nil
+            lastActiveTime = Date()
+        }
+        return wv
+    }
+
+    func cleanupWebView(_ wv: BrowserWebView) {
+        observers.forEach { $0.invalidate() }
+        observers.removeAll()
+        if let blockedRule = blockedContentRuleList {
+            wv.configuration.userContentController.remove(blockedRule)
+            blockedContentRuleList = nil
+        }
+        detachContentHandlers(from: wv.configuration.userContentController)
+        wv.navigationDelegate = nil
+        wv.uiDelegate = nil
+        wv.tab = nil
+        wv.stopLoading()
+        wv.loadHTMLString("", baseURL: nil)
+        wv.removeFromSuperview()
+    }
     
     /// Optional hook called when web content requests opening a new window (e.g. target="_blank").
     var onOpenURLInNewTab: ((URL) -> Void)?
@@ -404,24 +544,33 @@ final class Tab: NSObject, Identifiable, ObservableObject {
 
         self.isBlank = (initialURL == nil || initialURL?.absoluteString == "about:blank")
         
-        let extensionConfig = ExtensionManager.shared.configuration(for: initialURL)
-        let baseConfig = configuration ?? extensionConfig ?? WebKitPool.makeConfiguration(profile: effectiveProfile, isIncognito: isIncognito)
-        // Preserve WebKit's exact configuration when invoked from createWebViewWith; copy pooled/shared configs per tab.
-        let effectiveConfig = exactConfiguration ? baseConfig : ((baseConfig.copy() as? WKWebViewConfiguration) ?? baseConfig)
-        if let initialURL = initialURL,
-           (initialURL.scheme == ExtensionManager.scheme || initialURL.scheme == "webkit-extension"),
-           let host = initialURL.host,
-           ExtensionManager.shared.contexts[host]?.webViewConfiguration != nil {
-            self.activeExtensionHost = host
-        }
-        let ucc = effectiveConfig.userContentController
+        self.storedCustomConfig = configuration
+        self.storedExactConfig = exactConfiguration
+        if lazy && initialURL != nil && configuration == nil {
+            self._webView = nil
+            super.init()
+            self.hasLoaded = false
+            self.tier = .cold
+        } else {
+            let extensionConfig = ExtensionManager.shared.configuration(for: initialURL)
+            let baseConfig = configuration ?? extensionConfig ?? WebKitPool.makeConfiguration(profile: effectiveProfile, isIncognito: isIncognito)
+            // Preserve WebKit's exact configuration when invoked from createWebViewWith; copy pooled/shared configs per tab.
+            let effectiveConfig = exactConfiguration ? baseConfig : ((baseConfig.copy() as? WKWebViewConfiguration) ?? baseConfig)
+            if let initialURL = initialURL,
+               (initialURL.scheme == ExtensionManager.scheme || initialURL.scheme == "webkit-extension"),
+               let host = initialURL.host,
+               ExtensionManager.shared.contexts[host]?.webViewConfiguration != nil {
+                self.activeExtensionHost = host
+            }
+            let ucc = effectiveConfig.userContentController
 
-        let webView = Self.makeConfiguredWebView(configuration: effectiveConfig)
-        self.webView = webView
-        
-        super.init()
-        
-        bindWebView(webView, userContentController: ucc)
+            let webView = Self.makeConfiguredWebView(configuration: effectiveConfig)
+            self._webView = webView
+
+            super.init()
+
+            bindWebView(webView, userContentController: ucc)
+        }
         
         if let initialURL = initialURL {
             if lazy {
@@ -456,6 +605,14 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         if DinoHeadlessManager.isHeadless {
             DinoHeadlessManager.shared.attachTabWebView(webView)
         }
+        if !mockRoutes.isEmpty || !blockedURLPatterns.isEmpty {
+            syncMockRoutes()
+            if !blockedURLPatterns.isEmpty {
+                Task { @MainActor [weak self] in
+                    await self?.syncBlockedContentRules()
+                }
+            }
+        }
     }
 
     /// Loads the URL if this tab was lazily preserved in the background on startup.
@@ -467,20 +624,48 @@ final class Tab: NSObject, Identifiable, ObservableObject {
 
     // MARK: - Tab Tier Virtualization (Hot / Warm / Cold)
 
-    /// Marks an idle background tab as cold, preserving its live DOM and JavaScript state.
-    func dehydrateToCold() {
-        guard tier != .cold, !isLoading, self.url != nil, !isBlank, !isInternalPage else { return }
+    /// Marks an idle background tab as cold, preserving its WKWebView interaction state and
+    /// tearing down the underlying WKWebView so WebContent OS processes and RAM are reclaimed.
+    func dehydrateToCold(force: Bool = false) {
+        guard tier != .cold, self.url != nil, !isBlank, !isInternalPage else { return }
+        if !force && (isLoading || isPlayingAudio) { return }
         tier = .cold
-        // ponytail: Do not navigate to about:blank. WebKit automatically suspends idle
-        // background WebContent processes without destroying DOM state, form inputs, or SPA sessions.
+        guard let wv = _webView else { return }
+        if force && wv.isLoading {
+            wv.stopLoading()
+            isLoading = false
+        }
+        if let liveURL = wv.url {
+            self.url = liveURL
+        }
+        if let liveTitle = wv.title?.trimmingCharacters(in: .whitespacesAndNewlines), !liveTitle.isEmpty {
+            self.title = liveTitle
+        }
+        self.historyCanGoBackCache = wv.canGoBack
+        self.historyCanGoForwardCache = wv.canGoForward
+        self.savedInteractionState = wv.interactionState as? Data
+        // Drop cached response bodies & WebKit memory cache when dehydrating idle tabs to curb RAM growth.
+        networkEntries = networkEntries.map {
+            $0.responseBody == nil ? $0 : NetworkEntry(id: $0.id, method: $0.method, url: $0.url, status: $0.status, durationMs: $0.durationMs, timestamp: $0.timestamp, type: $0.type, error: $0.error, responseBody: nil)
+        }
+        let ds = wv.configuration.websiteDataStore
+        cleanupWebView(wv)
+        self._webView = nil
+        updateNavigationState()
+        Task { @MainActor in
+            await ds.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast)
+        }
     }
 
     /// Rehydrates a cold tab back into the active foreground tier.
     func hydrateToHot() {
         lastActiveTime = Date()
         tier = .hot
-        // If webView never completed initial load (e.g. restored from lazy session), trigger load now.
-        if webView.url == nil, let u = self.url, !isBlank, !isInternalPage {
+        guard !isBlank, !isInternalPage else { return }
+        let hadSavedState = (savedInteractionState != nil)
+        let wv = self.webView
+        // If webView never completed initial load (e.g. restored from lazy session) or state had no item, load now.
+        if (!hadSavedState && wv.url == nil) || (wv.url == nil && wv.backForwardList.currentItem == nil), let u = self.url {
             load(url: u)
         }
     }
@@ -518,6 +703,7 @@ final class Tab: NSObject, Identifiable, ObservableObject {
 
     private static let contentHandlerSpecs: [(name: String, world: WKContentWorld)] = [
         ("dinoConsole", .page),
+        ("dinoConsole", .defaultClient),
         ("dinoNetwork", .page),
         ("dinoNetwork", .defaultClient),
         ("dinoInspect", .defaultClient),
@@ -594,11 +780,12 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         }
         onDialogAppeared = nil
         clearStagedUpload()
-        detachContentHandlers(from: webView.configuration.userContentController)
-        webView.stopLoading()
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
-        webView.tab = nil
+        if let wv = _webView {
+            cleanupWebView(wv)
+            _webView = nil
+        }
+        savedInteractionState = nil
+        onDidFinishNavigation = nil
         Task { [actionQueue] in
             await actionQueue.cancelAll()
         }

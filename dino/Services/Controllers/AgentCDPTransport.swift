@@ -27,8 +27,8 @@ func cdpTargetInfo(for tab: Tab?, serverPort: UInt16) -> [String: Any] {
         ]
     }
     let tabId = tab.id.uuidString
-    let title = (tab.webView.title?.isEmpty == false ? tab.webView.title : tab.title) ?? ""
-    let urlStr = (tab.webView.url?.absoluteString ?? tab.url?.absoluteString) ?? "about:blank"
+    let title = (tab.webViewIfLoaded?.title?.isEmpty == false ? tab.webViewIfLoaded?.title : tab.title) ?? ""
+    let urlStr = (tab.webViewIfLoaded?.url?.absoluteString ?? tab.url?.absoluteString) ?? "about:blank"
     var info: [String: Any] = [
         "targetId": tabId,
         "type": "page",
@@ -47,8 +47,8 @@ func cdpTargetInfo(for tab: Tab?, serverPort: UInt16) -> [String: Any] {
 @MainActor
 func cdpTargetJSON(for tab: Tab, serverPort: UInt16, token: String? = nil) -> [String: Any] {
     let tabId = tab.id.uuidString
-    let title = (tab.webView.title?.isEmpty == false ? tab.webView.title : tab.title) ?? ""
-    let urlStr = (tab.webView.url?.absoluteString ?? tab.url?.absoluteString) ?? "about:blank"
+    let title = (tab.webViewIfLoaded?.title?.isEmpty == false ? tab.webViewIfLoaded?.title : tab.title) ?? ""
+    let urlStr = (tab.webViewIfLoaded?.url?.absoluteString ?? tab.url?.absoluteString) ?? "about:blank"
     var wsUrl = "ws://127.0.0.1:\(serverPort)/devtools/page/\(tabId)"
     if let tok = token, !tok.isEmpty {
         wsUrl += "?token=\(tok)"
@@ -138,8 +138,8 @@ final class DinoCDPSessionManager {
 
     func notifyFrameNavigated(tab: Tab) {
         let frameId = tab.id.uuidString
-        let urlStr = tab.webView.url?.absoluteString ?? tab.url?.absoluteString ?? ""
-        let origin = tab.webView.url?.host ?? tab.url?.host ?? ""
+        let urlStr = tab.webViewIfLoaded?.url?.absoluteString ?? tab.url?.absoluteString ?? ""
+        let origin = tab.webViewIfLoaded?.url?.host ?? tab.url?.host ?? ""
         let frameObj: [String: Any] = [
             "frame": [
                 "id": frameId,
@@ -492,6 +492,7 @@ final class DinoCDPWebSocketSession {
         DinoHeadlessManager.shared.recordActivity()
         guard let data = text.data(using: .utf8),
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            sendText(#"{"id":null,"error":{"code":-32700,"message":"Parse error"}}"#)
             return
         }
 

@@ -20,6 +20,10 @@ extension DinoCLIManager {
         return "\(dinoDirectory)/dino-gui.pid"
     }
 
+    nonisolated static var guiPortFilePath: String {
+        return "\(dinoDirectory)/dino-gui.port"
+    }
+
     nonisolated static var legacyPidFilePath: String {
         return "\(dinoDirectory)/dino.pid"
     }
@@ -66,6 +70,32 @@ extension DinoCLIManager {
         try? FileManager.default.createDirectory(atPath: wDir, withIntermediateDirectories: true, attributes: [
             .posixPermissions: 0o700
         ])
+    }
+
+    nonisolated static func acquireFileLock(_ name: String) -> Int32 {
+        ensureDinoDirectory()
+        let lockPath = "\(dinoDirectory)/\(name)"
+        let fd = open(lockPath, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { return -1 }
+        if flock(fd, LOCK_EX) != 0 {
+            close(fd)
+            return -1
+        }
+        return fd
+    }
+
+    nonisolated static func releaseFileLock(_ fd: inout Int32) {
+        if fd >= 0 {
+            flock(fd, LOCK_UN)
+            close(fd)
+            fd = -1
+        }
+    }
+
+    nonisolated static func withFileLock<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
+        var fd = acquireFileLock(name)
+        defer { releaseFileLock(&fd) }
+        return try body()
     }
 
     nonisolated static func workerDescriptorPath(for pid: pid_t) -> String {
@@ -120,6 +150,16 @@ extension DinoCLIManager {
         return active.sorted(by: { $0.createdAt < $1.createdAt })
     }
 
+    /// Returns the actual HTTP port bound by the active Dino GUI instance (default 9222).
+    nonisolated static func getRunningGUIPort() -> UInt16 {
+        if let content = try? String(contentsOfFile: guiPortFilePath, encoding: .utf8),
+           let p = UInt16(content.trimmingCharacters(in: .whitespacesAndNewlines)),
+           p > 0 {
+            return p
+        }
+        return DinoAgentServer.defaultPort
+    }
+
     /// Returns the PID of the active Dino GUI browser if running.
     nonisolated static func getRunningGUIPID() -> pid_t? {
         let currentPid = getpid()
@@ -170,6 +210,9 @@ extension DinoCLIManager {
             let workerSock = workerSocketPath(for: pid)
             unlink(workerDescriptorPath(for: pid))
             unlink(workerSock)
+            if let configuredSock = DinoUnixSocketBridge.configuredSocketPath {
+                DinoUnixSocketBridge.safeUnlinkSocket(configuredSock)
+            }
             let defaultSock = "\(dinoDirectory)/dino.sock"
             var destBuf = [CChar](repeating: 0, count: Int(PATH_MAX))
             let len = readlink(defaultSock, &destBuf, destBuf.count - 1)
@@ -189,6 +232,7 @@ extension DinoCLIManager {
                let guiPid = Int32(guiContent.trimmingCharacters(in: .whitespacesAndNewlines)),
                guiPid == pid {
                 unlink(guiPidFilePath)
+                unlink(guiPortFilePath)
             }
             if let legacyContent = try? String(contentsOfFile: legacyPidFilePath, encoding: .utf8),
                let legacyPid = Int32(legacyContent.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -208,7 +252,7 @@ extension DinoCLIManager {
     ) -> TargetEndpoint {
         if let s = explicitSocket {
             let matchingWorker = getRunningWorkers().first(where: { $0.socketPath == s })
-            let p = explicitPort ?? matchingWorker?.port ?? (s.contains("worker-") ? 9223 : DinoAgentServer.defaultPort)
+            let p = explicitPort ?? matchingWorker?.port ?? 0
             return TargetEndpoint(socketPath: s, port: p, targetType: "custom")
         }
         if let p = explicitPort {
@@ -220,9 +264,10 @@ extension DinoCLIManager {
         let workers = getRunningWorkers()
 
         if preferGUI {
+            let guiRunning = (guiPID != nil)
             return TargetEndpoint(
-                socketPath: guiPID != nil ? DinoUnixSocketBridge.defaultSocketPath : nil,
-                port: DinoAgentServer.defaultPort,
+                socketPath: guiRunning ? DinoUnixSocketBridge.defaultSocketPath : nil,
+                port: guiRunning ? getRunningGUIPort() : 0,
                 targetType: "gui"
             )
         }
@@ -251,7 +296,7 @@ extension DinoCLIManager {
         if guiPID != nil {
             return TargetEndpoint(
                 socketPath: DinoUnixSocketBridge.defaultSocketPath,
-                port: DinoAgentServer.defaultPort,
+                port: getRunningGUIPort(),
                 targetType: "gui"
             )
         }
@@ -284,6 +329,7 @@ extension DinoCLIManager {
             childArgs.append(contentsOf: ["--port", "\(p)"])
         }
         if let s = socket {
+            guard DinoUnixSocketBridge.isSafeSocketPath(s) else { return nil }
             childArgs.append(contentsOf: ["--socket", s])
         }
         if let prx = proxy {
@@ -326,9 +372,10 @@ extension DinoCLIManager {
                 if kill(childPid, 0) != 0 { break }
                 let workers = getRunningWorkers()
                 if let found = workers.first(where: { $0.pid == childPid }) {
+                    let hasExplicitSocket = (socket != nil)
                     let sockHealthy = FileManager.default.fileExists(atPath: found.socketPath) &&
                         (DinoCLIClient.sendUnixSocketRequest(method: "GET", path: "/health", body: nil, socketPath: found.socketPath, timeoutSeconds: 1)?.statusCode == 200)
-                    let httpHealthy = !sockHealthy &&
+                    let httpHealthy = !sockHealthy && !hasExplicitSocket &&
                         (DinoCLIClient.sendHTTPRequest(method: "GET", path: "/health", body: nil, port: found.port, timeoutSeconds: 1)?.statusCode == 200)
                     if sockHealthy || httpHealthy {
                         workerDesc = found
@@ -338,15 +385,14 @@ extension DinoCLIManager {
                 Thread.sleep(forTimeInterval: 0.05)
             }
 
-            if kill(childPid, 0) == 0 {
-                return workerDesc ?? DinoWorkerDescriptor(
-                    pid: childPid,
-                    port: port ?? (getRunningGUIPID() != nil ? 9223 : DinoAgentServer.defaultPort),
-                    socketPath: socket ?? workerSocketPath(for: childPid),
-                    profile: selectedProfile,
-                    createdAt: Date().timeIntervalSince1970
-                )
+            if let ready = workerDesc {
+                return ready
             }
+            if kill(childPid, 0) == 0 {
+                terminateProcess(childPid)
+            }
+            unlink(workerDescriptorPath(for: childPid))
+            unlink(socket ?? workerSocketPath(for: childPid))
             return nil
         } catch {
             return nil
@@ -362,6 +408,10 @@ extension DinoCLIManager {
         noReap: Bool
     ) {
         ensureDinoDirectory()
+        if let s = socket, !DinoUnixSocketBridge.isSafeSocketPath(s) {
+            emitError("[dino] Unsafe or disallowed socket path '\(s)'. Must reside inside ~/.dino or /tmp.")
+            exit(1)
+        }
         let guiPid = getRunningGUIPID()
         let selectedProfile = profile ?? "agent"
 
@@ -393,14 +443,43 @@ extension DinoCLIManager {
         exit(0)
     }
 
-    static func handleStop(stopAll: Bool = false, stopWorkersOnly: Bool = false, stopGUIOnly: Bool = false) {
+    static func handleStop(
+        stopAll: Bool = false,
+        stopWorkersOnly: Bool = false,
+        stopGUIOnly: Bool = false,
+        port: UInt16? = nil,
+        socket: String? = nil
+    ) {
         let guiPid = getRunningGUIPID()
         let workers = getRunningWorkers()
+
+        if !stopAll && !stopWorkersOnly && !stopGUIOnly, (port != nil || socket != nil) {
+            let targetSock = socket.map { DinoUnixSocketBridge.resolvePath($0) }
+            let matched = workers.filter { w in
+                (port == nil || w.port == port) && (targetSock == nil || w.socketPath == targetSock)
+            }
+            if !matched.isEmpty {
+                for w in matched {
+                    terminateProcess(w.pid)
+                    unlink(workerDescriptorPath(for: w.pid))
+                    unlink(w.socketPath)
+                }
+                print("[dino] Stopped \(matched.count) targeted headless worker(s)")
+                exit(0)
+            }
+            if guiPid != nil && (port == nil || port == DinoAgentServer.defaultPort) && (targetSock == nil || targetSock == DinoUnixSocketBridge.defaultSocketPath) {
+                print("[dino] Target belongs to Dino GUI (PID \(guiPid!)). Run 'dino stop --gui' or 'dino stop --all' to quit GUI.")
+                exit(0)
+            }
+            emitError("[dino] No headless worker found matching target (\(port.map { "port \($0)" } ?? targetSock ?? "")).")
+            exit(1)
+        }
 
         if stopGUIOnly {
             if let gui = guiPid {
                 terminateProcess(gui)
                 unlink(guiPidFilePath)
+                unlink(guiPortFilePath)
                 unlink(DinoUnixSocketBridge.defaultSocketPath)
                 print("[dino] Dino GUI (PID \(gui)) stopped")
             } else {
@@ -438,6 +517,7 @@ extension DinoCLIManager {
             if let gui = guiPid {
                 terminateProcess(gui)
                 unlink(guiPidFilePath)
+                unlink(guiPortFilePath)
                 unlink(DinoUnixSocketBridge.defaultSocketPath)
                 stoppedCount += 1
                 print("[dino] Stopped all Dino instances (GUI + \(workers.count) worker(s))")
@@ -479,7 +559,7 @@ extension DinoCLIManager {
         exit(0)
     }
 
-    static func terminateProcess(_ pid: pid_t) {
+    nonisolated static func terminateProcess(_ pid: pid_t) {
         kill(pid, SIGTERM)
         for _ in 0..<20 {
             usleep(50_000)
@@ -500,7 +580,7 @@ extension DinoCLIManager {
 
         if let gui = guiPid {
             print("Dino GUI: running (PID \(gui))")
-            print("  HTTP: http://127.0.0.1:9222")
+            print("  HTTP: http://127.0.0.1:\(getRunningGUIPort())")
             print("  IPC Socket: \(DinoUnixSocketBridge.defaultSocketPath)")
         } else {
             print("Dino GUI: stopped")

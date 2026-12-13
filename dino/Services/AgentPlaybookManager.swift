@@ -60,7 +60,7 @@ final class AgentPlaybookManager: ObservableObject {
     func playbookFileURL(for name: String) -> URL? {
         guard !name.contains("/"), !name.contains("\\") else { return nil }
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, clean != ".", clean != ".." else {
+        guard !clean.isEmpty, !clean.hasPrefix(".") else {
             return nil
         }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_. "))
@@ -91,10 +91,17 @@ final class AgentPlaybookManager: ObservableObject {
         return actions
     }
 
-    func delete(name: String) {
-        guard let fileURL = playbookFileURL(for: name) else { return }
-        try? FileManager.default.removeItem(at: fileURL)
-        refreshSavedList()
+    @discardableResult
+    func delete(name: String) -> Bool {
+        guard let fileURL = playbookFileURL(for: name),
+              FileManager.default.fileExists(atPath: fileURL.path) else { return false }
+        do {
+            try FileManager.default.removeItem(at: fileURL)
+            refreshSavedList()
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Deterministically replays an action trajectory on the target tab with optional parameter interpolation.
