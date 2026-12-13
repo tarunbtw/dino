@@ -351,11 +351,16 @@ nonisolated enum HTTPRequestParser {
         var headers: [String: String] = [:]
         for line in headerLines {
             if line.isEmpty { break }
-            if let colonIdx = line.firstIndex(of: ":") {
-                let key = line[..<colonIdx].trimmingCharacters(in: .whitespaces).lowercased()
-                let val = line[line.index(after: colonIdx)...].trimmingCharacters(in: .whitespaces)
-                headers[key] = val
+            guard let colonIdx = line.firstIndex(of: ":") else {
+                return .failure(.malformedRequest)
             }
+            let rawKey = line[..<colonIdx]
+            let key = rawKey.trimmingCharacters(in: .whitespaces).lowercased()
+            guard !key.isEmpty, !rawKey.contains(where: \.isWhitespace) else {
+                return .failure(.malformedRequest)
+            }
+            let val = line[line.index(after: colonIdx)...].trimmingCharacters(in: .whitespaces)
+            headers[key] = val
         }
 
         var bodyData = rawBodyData

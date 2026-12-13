@@ -266,11 +266,8 @@ extension DinoAgentServer {
             if shouldRedact {
                 func redactDict(_ dict: [String: String]) -> [String: String] {
                     var out: [String: String] = [:]
-                    let sensKeywords = ["api_key", "apikey", "secret", "password", "passwd", "passcode", "access_token", "auth_token", "refresh_token", "session_token", "sessionid", "private_key", "id_token"]
                     for (k, v) in dict {
-                        let lk = k.lowercased()
-                        let isSens = sensKeywords.contains(where: { lk.contains($0) }) || lk == "key" || lk == "pass" || lk == "token" || lk == "jwt" || lk == "secret" || lk == "auth" || v.hasPrefix("eyJ")
-                        out[k] = isSens ? "[REDACTED]" : v
+                        out[k] = Self.isSensitiveSecretKey(k, value: v) ? "[REDACTED]" : v
                     }
                     return out
                 }
@@ -297,7 +294,7 @@ extension DinoAgentServer {
                 }.map { c -> [String: Any] in
                     var d: [String: Any] = [
                         "name": c.name,
-                        "value": shouldRedact && (c.name.lowercased().contains("token") || c.name.lowercased().contains("auth") || c.name.lowercased().contains("session") || c.name.lowercased().contains("jwt") || c.value.hasPrefix("eyJ")) ? "[REDACTED]" : c.value,
+                        "value": shouldRedact && Self.isSensitiveSecretKey(c.name, value: c.value) ? "[REDACTED]" : c.value,
                         "domain": c.domain,
                         "path": c.path,
                         "isSecure": c.isSecure,
@@ -809,5 +806,14 @@ extension DinoAgentServer {
         default:
             return false
         }
+    }
+
+    static func isSensitiveSecretKey(_ key: String, value: String = "") -> Bool {
+        let lk = key.lowercased()
+        let tokens = ["token", "secret", "password", "passwd", "passcode", "api_key", "apikey", "private_key", "auth", "sessionid"]
+        if tokens.contains(where: { lk.contains($0) }) {
+            return true
+        }
+        return lk == "key" || lk == "pass" || lk == "jwt" || value.hasPrefix("eyJ")
     }
 }

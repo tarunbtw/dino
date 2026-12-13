@@ -599,7 +599,7 @@ enum DinoCLIClient {
 
         case "tabs", "tab":
             emitOutput("""
-            Usage: dino tabs [subcommand] [args] [options]
+            Usage: dino \(cmd) [subcommand] [args] [options]
 
             Inspect and manage browser tabs.
 
@@ -612,7 +612,7 @@ enum DinoCLIClient {
 
         case "windows", "window":
             emitOutput("""
-            Usage: dino windows [subcommand] [args] [options]
+            Usage: dino \(cmd) [subcommand] [args] [options]
 
             Inspect and manage browser windows.
 

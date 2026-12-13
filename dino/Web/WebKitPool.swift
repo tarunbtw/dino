@@ -559,15 +559,29 @@ enum WebKitPool {
                     var sel = 'a, button, input, textarea, select, details, summary, h1, h2, h3, h4, h5, h6, img, li, p, td, th, pre, code, blockquote, canvas, [draggable], [ondragstart], [ondrop], [id*="hit"], [id*="drag"], [id*="drop"], [class*="drag"], [class*="drop"], [class*="dropzone"], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="combobox"], [role="menuitem"], [role="tab"], [role="switch"], [role="option"], [role="heading"], [role="listitem"], [role="status"], [role="alert"], [role="cell"], [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
                     try {
                         var found = document.querySelectorAll(sel);
-                        var counter = 1;
+                        var seenFrameIds = {};
+                        var maxExisting = 0;
+                        var allTagged = document.querySelectorAll('[data-dino-id]');
+                        for (var ti = 0; ti < allTagged.length; ti++) {
+                            var ex = allTagged[ti].getAttribute('data-dino-id');
+                            if (ex && ex.indexOf('e') === 0) {
+                                var exN = parseInt(ex.substring(1), 10);
+                                if (!isNaN(exN) && exN > maxExisting) maxExisting = exN;
+                            }
+                        }
+                        var counter = maxExisting + 1;
                         for (var i = 0; i < found.length; i++) {
                             var el = found[i];
                             var rect = el.getBoundingClientRect();
                             if (rect.width <= 0 || rect.height <= 0) continue;
                             var style = window.getComputedStyle(el);
                             if (style.display === 'none' || style.visibility === 'hidden') continue;
-                            
-                            var id = el.getAttribute('data-dino-id') || ('e' + (counter++));
+
+                            var id = el.getAttribute('data-dino-id');
+                            if (!id || seenFrameIds[id]) {
+                                id = 'e' + (counter++);
+                            }
+                            seenFrameIds[id] = true;
                             el.setAttribute('data-dino-id', id);
                             var tag = el.tagName.toLowerCase();
                             var domId = el.id ? String(el.id).trim() : null;

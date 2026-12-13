@@ -312,7 +312,13 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     var activeExtensionHost: String? = nil
     weak var offlineNavigation: WKNavigation? = nil
     var isPendingOfflineHTML: Bool = false
+    weak var mockNavigation: WKNavigation? = nil
+    var isPendingMockHTML: Bool = false
+    var pendingMockStatus: Int = 200
+    var pendingMockBody: String? = nil
     var onDidFinishNavigation: (() -> Void)? = nil
+    private weak var mockPageScript: WKUserScript? = nil
+    private weak var mockClientScript: WKUserScript? = nil
     private var savedInteractionState: Data? = nil
     private var historyCanGoBackCache: Bool = false
     private var historyCanGoForwardCache: Bool = false
@@ -323,17 +329,36 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     var mockRoutes: [[String: Any]] = []
 
     func syncMockRoutes() {
-        guard let wv = webViewIfLoaded else { return }
-        guard !mockRoutes.isEmpty,
-              let data = try? JSONSerialization.data(withJSONObject: mockRoutes),
-              let json = String(data: data, encoding: .utf8) else {
-            wv.evaluateJavaScript("window.__dino_mock_routes = [];", in: nil, in: .page, completionHandler: nil)
-            wv.evaluateJavaScript("window.__dino_mock_routes = [];", in: nil, in: .defaultClient, completionHandler: nil)
-            return
+        let js: String
+        if !mockRoutes.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: mockRoutes),
+           let json = String(data: data, encoding: .utf8) {
+            js = "window.__dino_mock_routes = \(json);"
+        } else {
+            js = "window.__dino_mock_routes = [];"
         }
-        let js = "window.__dino_mock_routes = \(json);"
+        guard let wv = webViewIfLoaded else { return }
         wv.evaluateJavaScript(js, in: nil, in: .page, completionHandler: nil)
         wv.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
+
+        // Persist mock routes at .atDocumentStart on the tab's UCC so inline <script> fetch() runs see them immediately on navigation.
+        let ucc = wv.configuration.userContentController
+        let preserved = ucc.userScripts.filter { $0 !== mockPageScript && $0 !== mockClientScript }
+        ucc.removeAllUserScripts()
+        for script in preserved {
+            ucc.addUserScript(script)
+        }
+        if !mockRoutes.isEmpty {
+            let pageScript = WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
+            let clientScript = WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient)
+            ucc.addUserScript(pageScript)
+            ucc.addUserScript(clientScript)
+            mockPageScript = pageScript
+            mockClientScript = clientScript
+        } else {
+            mockPageScript = nil
+            mockClientScript = nil
+        }
     }
     private var navigationSeqMap: [ObjectIdentifier: Int] = [:]
 
@@ -521,6 +546,9 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         setupObservers()
         if DinoHeadlessManager.isHeadless {
             DinoHeadlessManager.shared.attachTabWebView(webView)
+        }
+        if !mockRoutes.isEmpty {
+            syncMockRoutes()
         }
     }
 

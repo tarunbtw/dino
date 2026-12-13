@@ -29,13 +29,67 @@ extension Tab: WKNavigationDelegate {
 
         // Security scheme & network block validation
         if let targetURL = navigationAction.request.url {
+            if isPendingMockHTML {
+                decisionHandler(.allow, preferences)
+                return
+            }
             let urlString = targetURL.absoluteString
+            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
             for pattern in self.blockedURLPatterns {
-                if urlString.contains(pattern) || (pattern.contains("*") && matchesGlob(urlString, pattern: pattern)) {
+                if Self.matchesRoutePattern(urlString, pattern: pattern) {
                     appendConsoleEntry(level: .warn, message: "[Network Block] Cancelled navigation matching '\(pattern)': \(urlString)")
+                    if isMainFrame {
+                        let msg = "Navigation blocked by route rule '\(pattern)'"
+                        self.isLoading = false
+                        self.lastNavigationFinishTime = Date()
+                        self.lastNavigationError = msg
+                        self.lastFailedNavigationSeq = self.navigationSeq
+                        self.networkEntries.append(NetworkEntry(
+                            method: (navigationAction.request.httpMethod ?? "GET").uppercased(),
+                            url: urlString,
+                            status: 0,
+                            durationMs: 0,
+                            type: "document",
+                            error: msg
+                        ))
+                    }
                     decisionHandler(.cancel, preferences)
                     return
                 }
+            }
+
+            if isMainFrame && (navigationAction.request.httpMethod ?? "GET").uppercased() == "GET",
+               let matchedMock = self.mockRoutes.first(where: { m in
+                   guard let pattern = m["url"] as? String, !(m["block"] as? Bool ?? false) else { return false }
+                   if let mMethod = (m["method"] as? String)?.uppercased(), mMethod != "GET" { return false }
+                   return Self.matchesRoutePattern(urlString, pattern: pattern)
+               }) {
+                let mockStatus = (matchedMock["status"] as? Int) ?? 200
+                let bodyStr: String
+                let defaultCT: String
+                if let rawObj = matchedMock["responseBody"] ?? matchedMock["body"] {
+                    if !(rawObj is String), JSONSerialization.isValidJSONObject(rawObj),
+                       let data = try? JSONSerialization.data(withJSONObject: rawObj),
+                       let jsonText = String(data: data, encoding: .utf8) {
+                        bodyStr = jsonText
+                        defaultCT = "application/json"
+                    } else {
+                        bodyStr = "\(rawObj)"
+                        let trimmed = bodyStr.trimmingCharacters(in: .whitespacesAndNewlines)
+                        defaultCT = (trimmed.hasPrefix("{") || trimmed.hasPrefix("[")) ? "application/json" : (trimmed.hasPrefix("<") ? "text/html" : "text/plain")
+                    }
+                } else {
+                    bodyStr = ""
+                    defaultCT = "text/plain"
+                }
+                let mimeType = (matchedMock["contentType"] as? String) ?? defaultCT
+                self.pendingMockStatus = mockStatus
+                self.pendingMockBody = bodyStr
+                self.isPendingMockHTML = true
+                self.mockNavigation = webView.load(Data(bodyStr.utf8), mimeType: mimeType, characterEncodingName: "utf-8", baseURL: targetURL)
+                self.isPendingMockHTML = false
+                decisionHandler(.cancel, preferences)
+                return
             }
 
             // Domain allowlist policy enforcement
@@ -284,6 +338,26 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if self.isPendingMockHTML || navigation === self.mockNavigation {
+            self.mockNavigation = navigation
+            self.isPendingMockHTML = false
+            self.currentNavigation = navigation
+            self.lastDocumentHTTPStatus = self.pendingMockStatus
+            self.lastNavigationError = nil
+            let targetUrl = webView.url?.absoluteString ?? self.url?.absoluteString ?? ""
+            self.networkEntries.append(NetworkEntry(
+                method: "GET",
+                url: targetUrl,
+                status: self.pendingMockStatus,
+                durationMs: 0,
+                type: "document",
+                error: self.pendingMockStatus >= 400 ? "HTTP \(self.pendingMockStatus)" : nil,
+                responseBody: self.pendingMockBody
+            ))
+            self.pendingMockBody = nil
+            self.updateNavigationState()
+            return
+        }
         if self.isPendingOfflineHTML || navigation === self.offlineNavigation {
             self.offlineNavigation = navigation
             self.isPendingOfflineHTML = false
@@ -422,8 +496,39 @@ extension Tab: WKNavigationDelegate {
         webView.reload()
     }
 
-    private func matchesGlob(_ string: String, pattern: String) -> Bool {
-        let regexPattern = "^" + NSRegularExpression.escapedPattern(for: pattern).replacingOccurrences(of: "\\*", with: ".*") + "$"
-        return (try? NSRegularExpression(pattern: regexPattern, options: .caseInsensitive))?.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)) != nil
+    static func matchesRoutePattern(_ urlString: String, pattern: String) -> Bool {
+        guard !pattern.isEmpty, !urlString.isEmpty else { return false }
+        if pattern == "*" || pattern == "**" { return true }
+        if !pattern.contains("*") {
+            return urlString.contains(pattern)
+        }
+        let parsedURL = URL(string: urlString)
+        let path = parsedURL?.path ?? ""
+        let pathAndQuery: String = {
+            guard let parsedURL else { return path }
+            if let q = parsedURL.query, !q.isEmpty { return "\(path)?\(q)" }
+            return path
+        }()
+        let escaped = NSRegularExpression.escapedPattern(for: pattern)
+            .replacingOccurrences(of: "\\*\\*", with: ".*")
+            .replacingOccurrences(of: "\\*", with: ".*")
+        let regexPattern = "^\(escaped)$"
+        guard let regex = try? NSRegularExpression(pattern: regexPattern, options: .caseInsensitive) else {
+            return urlString.contains(pattern)
+        }
+        for candidate in [urlString, path, pathAndQuery] where !candidate.isEmpty {
+            let range = NSRange(candidate.startIndex..<candidate.endIndex, in: candidate)
+            if regex.firstMatch(in: candidate, range: range) != nil {
+                return true
+            }
+        }
+        if !pattern.contains("://"),
+           let looseRegex = try? NSRegularExpression(pattern: String(regexPattern.dropFirst()), options: .caseInsensitive) {
+            let range = NSRange(urlString.startIndex..<urlString.endIndex, in: urlString)
+            if looseRegex.firstMatch(in: urlString, range: range) != nil {
+                return true
+            }
+        }
+        return false
     }
 }

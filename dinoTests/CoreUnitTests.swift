@@ -874,5 +874,25 @@ final class CoreUnitTests: XCTestCase {
         XCTAssertEqual(DinoCLIClient.formatEvalResult(kCFBooleanFalse as NSNumber), "false")
         XCTAssertEqual(DinoCLIClient.formatEvalResult(NSNumber(value: 1)), "1")
         XCTAssertEqual(DinoCLIClient.formatEvalResult(NSNumber(value: 0)), "0")
+
+        // 5. Malformed header lines without ':' fail HTTP parser cleanly (400 before auth)
+        let badHeaderReq = "GET /tabs HTTP/1.1\r\nHost: 127.0.0.1:9222\r\nBadHeaderNoColon\r\n\r\n"
+        if case .failure(let err) = HTTPRequestParser.parse(Data(badHeaderReq.utf8)) {
+            XCTAssertEqual(err, .malformedRequest)
+        } else {
+            XCTFail("Expected malformedRequest for header without colon")
+        }
+
+        // 6. Sensitive secret key redaction matches api_token and variants uniformly
+        XCTAssertTrue(DinoAgentServer.isSensitiveSecretKey("api_token"))
+        XCTAssertTrue(DinoAgentServer.isSensitiveSecretKey("access_token"))
+        XCTAssertTrue(DinoAgentServer.isSensitiveSecretKey("password"))
+        XCTAssertTrue(DinoAgentServer.isSensitiveSecretKey("custom_key", value: "eyJhbGciOiJIUzI1NiJ9"))
+        XCTAssertFalse(DinoAgentServer.isSensitiveSecretKey("theme", value: "dark"))
+
+        // 7. Route glob matcher supports SKILL.md '*/api/...' patterns and wildcard schemes
+        XCTAssertTrue(Tab.matchesRoutePattern("http://127.0.0.1:18101/api/user", pattern: "*/api/user"))
+        XCTAssertTrue(Tab.matchesRoutePattern("http://127.0.0.1:18101/api/mocked-endpoint?x=1", pattern: "*/api/mocked-endpoint*"))
+        XCTAssertFalse(Tab.matchesRoutePattern("http://127.0.0.1:18101/other/path", pattern: "*/api/user"))
     }
 }

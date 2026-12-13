@@ -623,4 +623,25 @@ test('extract expands container card children, snap strips untrusted_web_page ta
   // Role filtering resolves native controls even when sparse JSON omits implicit role
   const btnSnap = dino.getSemanticTree({ role: 'button', limit: 50 });
   assert.ok(btnSnap.elements.some((el) => el.tag === 'button'));
+
+  // snap -t f1 and f1:e1 scope cross-origin iframe elements instead of returning not-found
+  sandbox.window.__dino_frames = {
+    f1: {
+      frameId: 'f1',
+      offsetX: 0,
+      offsetY: 0,
+      elements: [
+        { id: 'e1', tag: 'h3', text: 'Frame Heading', bounds: { x: 4, y: 4, width: 100, height: 20 } },
+        { id: 'e2', tag: 'button', text: 'Frame Btn', bounds: { x: 4, y: 30, width: 80, height: 24 } },
+      ],
+      source: {},
+    },
+  };
+  const scopedFrame = dino.getSemanticTree({ target: 'f1', limit: 50 });
+  assert.equal(scopedFrame.elements.length, 2);
+  assert.equal(scopedFrame.elements[1].id, 'f1:e2');
+
+  const scopedFrameEl = dino.getSemanticTree({ target: 'f1:e2', limit: 50 });
+  assert.equal(scopedFrameEl.elements.length, 1);
+  assert.equal(scopedFrameEl.elements[0].id, 'f1:e2');
 });

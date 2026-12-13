@@ -576,7 +576,7 @@ extension DinoCLIClient {
             let path = "/playbook/export?name=\(URLParser.encodeQueryComponent(name))"
             let resp = try request(method: "GET", path: path, socketPath: socketPath, port: port)
             guard resp.statusCode == 200 else {
-                emitError("dino playbook export: playbook '\(name)' not found")
+                _ = try validateActionResponse(resp, command: "playbook export")
                 throw CLIExitError(code: 1)
             }
             emitOutput(resp.bodyString)

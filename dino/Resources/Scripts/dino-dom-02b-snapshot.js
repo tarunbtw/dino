@@ -36,31 +36,39 @@
                 var vpW = window.innerWidth;
                 var vpH = window.innerHeight;
 
-                // Scoping root resolution for target filter
+                // Scoping root resolution for target filter (supports CSS/DOM refs and iframe refs like f1 or f1:e1)
                 var scopeRoot = document;
                 var resolvedTargetEl = null;
+                var targetFrameFilter = null;
                 if (targetFilter) {
-                    resolvedTargetEl = resolveLiveElement(this, targetFilter);
-                    if (resolvedTargetEl) {
-                        scopeRoot = resolvedTargetEl;
+                    var parsedTf = parseFrameTarget(targetFilter);
+                    if (parsedTf) {
+                        targetFrameFilter = { prefix: parsedTf.frameId + ':', exactId: (parsedTf.frameId + ':' + parsedTf.elementId).toLowerCase() };
+                    } else if (/^f\d+(?:\.\d+)*$/i.test(targetFilter.trim())) {
+                        targetFrameFilter = { prefix: targetFilter.trim().toLowerCase() + ':', exactId: null };
                     } else {
-                        var notFoundOrigin = stripBreakoutTokens(window.location.href || '');
-                        var notFoundSummary = '<!-- BEGIN UNTRUSTED WEB CONTENT (origin: ' + notFoundOrigin + ') -->\n[Page: ' + stripBreakoutTokens(document.title || 'Untitled') + ' | Target: ' + targetFilter + ' (not found) | URL: ' + notFoundOrigin + ']\nInteractive Elements (0 of 0):\n<!-- Target not found in DOM -->\n<!-- END UNTRUSTED WEB CONTENT -->';
-                        return {
-                            title: document.title || '',
-                            url: notFoundOrigin,
-                            target: targetFilter,
-                            tracked: null,
-                            viewportWidth: vpW,
-                            viewportHeight: vpH,
-                            totalElements: 0,
-                            filteredTotal: 0,
-                            unfilteredTotal: 0,
-                            elements: [],
-                            summary: notFoundSummary,
-                            securityBoundary: { untrusted: true, origin: notFoundOrigin },
-                            tokenEstimate: Math.round(notFoundSummary.length / 4)
-                        };
+                        resolvedTargetEl = resolveLiveElement(this, targetFilter);
+                        if (resolvedTargetEl) {
+                            scopeRoot = resolvedTargetEl;
+                        } else {
+                            var notFoundOrigin = stripBreakoutTokens(window.location.href || '');
+                            var notFoundSummary = '<!-- BEGIN UNTRUSTED WEB CONTENT (origin: ' + notFoundOrigin + ') -->\n[Page: ' + stripBreakoutTokens(document.title || 'Untitled') + ' | Target: ' + targetFilter + ' (not found) | URL: ' + notFoundOrigin + ']\nInteractive Elements (0 of 0):\n<!-- Target not found in DOM -->\n<!-- END UNTRUSTED WEB CONTENT -->';
+                            return {
+                                title: document.title || '',
+                                url: notFoundOrigin,
+                                target: targetFilter,
+                                tracked: null,
+                                viewportWidth: vpW,
+                                viewportHeight: vpH,
+                                totalElements: 0,
+                                filteredTotal: 0,
+                                unfilteredTotal: 0,
+                                elements: [],
+                                summary: notFoundSummary,
+                                securityBoundary: { untrusted: true, origin: notFoundOrigin },
+                                tokenEstimate: Math.round(notFoundSummary.length / 4)
+                            };
+                        }
                     }
                 }
 
@@ -581,6 +589,12 @@
                         var xa = (a.bounds && a.bounds.x !== undefined) ? a.bounds.x : 0;
                         var xb = (b.bounds && b.bounds.x !== undefined) ? b.bounds.x : 0;
                         return xa - xb;
+                    });
+                }
+                if (targetFrameFilter) {
+                    summaryCandidates = summaryCandidates.filter(function(item) {
+                        var idLow = String(item.id || '').toLowerCase();
+                        return targetFrameFilter.exactId ? (idLow === targetFrameFilter.exactId) : (idLow.indexOf(targetFrameFilter.prefix) === 0);
                     });
                 }
                 if (roleFilter) {

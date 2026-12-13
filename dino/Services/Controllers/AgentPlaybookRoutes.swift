@@ -12,6 +12,14 @@ extension DinoAgentServer {
     func handlePlaybookRoute(method: String, cleanPath: String, bodyData: Data?, queryItem: (String) -> String?, connection: DinoConnection, origin: String?) async -> Bool {
         let manager = AgentPlaybookManager.shared
 
+        func validatedName(_ rawName: String?) -> String? {
+            guard let rawName, !rawName.isEmpty, manager.playbookFileURL(for: rawName) != nil else {
+                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PLAYBOOK_NAME", message: "Invalid playbook name '\(rawName ?? "")'", origin: origin)
+                return nil
+            }
+            return rawName
+        }
+
         switch (method, cleanPath) {
         case ("POST", "/playbook/record"):
             var name = "playbook_\(Int(Date().timeIntervalSince1970))"
@@ -22,15 +30,12 @@ extension DinoAgentServer {
             } else if let qn = queryItem("name"), !qn.isEmpty {
                 name = qn
             }
-            guard manager.playbookFileURL(for: name) != nil else {
-                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PLAYBOOK_NAME", message: "Invalid playbook name '\(name)'", origin: origin)
-                return true
-            }
-            manager.startRecording(name: name)
+            guard let validName = validatedName(name) else { return true }
+            manager.startRecording(name: validName)
             sendJSON(connection: connection, object: [
                 "success": true,
                 "recording": true,
-                "name": name,
+                "name": validName,
                 "message": "Playbook recording started"
             ], origin: origin)
             return true
@@ -61,10 +66,12 @@ extension DinoAgentServer {
                    let actData = try? JSONSerialization.data(withJSONObject: actionsArr) {
                     actionsToReplay = try? JSONDecoder().decode([DinoAction].self, from: actData)
                 } else if let name = json["name"] as? String {
-                    actionsToReplay = manager.load(name: name)
+                    guard let validName = validatedName(name) else { return true }
+                    actionsToReplay = manager.load(name: validName)
                 }
             } else if let name = queryItem("name") {
-                actionsToReplay = manager.load(name: name)
+                guard let validName = validatedName(name) else { return true }
+                actionsToReplay = manager.load(name: validName)
             }
 
             guard let actions = actionsToReplay, !actions.isEmpty else {
@@ -96,10 +103,11 @@ extension DinoAgentServer {
             return true
 
         case ("GET", "/playbook/export"):
-            guard let name = queryItem("name"), !name.isEmpty else {
+            guard let rawName = queryItem("name"), !rawName.isEmpty else {
                 sendError(connection: connection, status: "400 Bad Request", code: "MISSING_NAME", message: "Missing required 'name' query parameter", origin: origin)
                 return true
             }
+            guard let name = validatedName(rawName) else { return true }
             guard let actions = manager.load(name: name),
                   let data = try? JSONEncoder().encode(actions) else {
                 sendError(connection: connection, status: "404 Not Found", code: "NOT_FOUND", message: "Playbook '\(name)' not found", origin: origin)
@@ -114,14 +122,11 @@ extension DinoAgentServer {
                let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] {
                 name = json["name"] as? String
             }
-            guard let playbookName = name, !playbookName.isEmpty else {
+            guard let rawName = name, !rawName.isEmpty else {
                 sendError(connection: connection, status: "400 Bad Request", code: "MISSING_NAME", message: "Missing required 'name'", origin: origin)
                 return true
             }
-            guard manager.playbookFileURL(for: playbookName) != nil else {
-                sendError(connection: connection, status: "400 Bad Request", code: "INVALID_PLAYBOOK_NAME", message: "Invalid playbook name '\(playbookName)'", origin: origin)
-                return true
-            }
+            guard let playbookName = validatedName(rawName) else { return true }
             guard manager.delete(name: playbookName) else {
                 sendError(connection: connection, status: "404 Not Found", code: "NOT_FOUND", message: "Playbook '\(playbookName)' not found", origin: origin)
                 return true
