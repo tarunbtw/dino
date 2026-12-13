@@ -75,7 +75,7 @@ nonisolated enum CrxDownloader {
         var components = URLComponents(string: "https://clients2.google.com/service/update2/crx")!
         components.queryItems = [
             URLQueryItem(name: "response", value: "redirect"),
-            URLQueryItem(name: "prodversion", value: "130.0.0.0"),
+            URLQueryItem(name: "prodversion", value: "140.0.0.0"),
             URLQueryItem(name: "acceptformat", value: "crx3"),
             URLQueryItem(name: "x", value: "id=\(id)&installsource=ondemand&uc")
         ]
@@ -196,7 +196,7 @@ nonisolated enum CrxDownloader {
             if let pubKey = proof[1]?.first,
                let sig = proof[2]?.first,
                Data(SHA256.hash(data: pubKey).prefix(16)) == crxIdBytes,
-               verifyRSAPSSSignature(publicKeySPKI: pubKey, signature: sig, message: signedPayload) {
+               verifyRSASignature(publicKeySPKI: pubKey, signature: sig, message: signedPayload) {
                 verified = true
                 break
             }
@@ -230,7 +230,7 @@ nonisolated enum CrxDownloader {
         return key.isValidSignature(sig, for: message)
     }
 
-    private static func verifyRSAPSSSignature(publicKeySPKI: Data, signature: Data, message: Data) -> Bool {
+    private static func verifyRSASignature(publicKeySPKI: Data, signature: Data, message: Data) -> Bool {
         let keyBytes = extractRSAPKCS1FromSPKI(publicKeySPKI) ?? publicKeySPKI
         let attrs: [CFString: Any] = [
             kSecAttrKeyType: kSecAttrKeyTypeRSA,
@@ -240,6 +240,12 @@ nonisolated enum CrxDownloader {
             return false
         }
         return SecKeyVerifySignature(
+            secKey,
+            .rsaSignatureMessagePKCS1v15SHA256,
+            message as CFData,
+            signature as CFData,
+            nil
+        ) || SecKeyVerifySignature(
             secKey,
             .rsaSignatureMessagePSSSHA256,
             message as CFData,

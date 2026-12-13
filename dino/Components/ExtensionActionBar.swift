@@ -77,7 +77,8 @@ struct ExtensionActionButton: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactilePressStyle(scale: 0.95))
+        .animation(.easeOut(duration: 0.14), value: isHovered)
         .background(ExtensionAnchor(id: extensionItem.id, windowId: windowId))
         .onHover { isHovered = $0 }
         .help(action?.label ?? extensionItem.name)

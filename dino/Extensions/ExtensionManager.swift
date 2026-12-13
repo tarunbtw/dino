@@ -39,6 +39,7 @@ final class ExtensionManager: NSObject, ObservableObject {
     @Published private(set) var contexts: [String: WKWebExtensionContext] = [:]
     @Published private(set) var actionsChanged: Int = 0
     @Published private(set) var busy: String? = nil
+    private var lastLoadError: String? = nil
 
     /// Active browser store reference.
     weak var store: BrowserStore?
@@ -244,10 +245,15 @@ final class ExtensionManager: NSObject, ObservableObject {
         return declared.filter { unsupportedAPIs.contains($0) && seen.insert($0).inserted }
     }
 
-    /// Loads an extension from its staged directory, optionally prompting once for requested permissions & website access.
+    /// Loads an extension from its staged directory, automatically enabling declared permissions on first setup
+    /// and initializing its background service worker / DNR rulesets immediately.
     func load(_ item: InstalledExtension, promptInstallConsent: Bool = false) async -> Bool {
+        lastLoadError = nil
         let rawFolder = ExtensionManager.extensionsFolder.appendingPathComponent(item.id, isDirectory: true)
-        guard FileManager.default.fileExists(atPath: rawFolder.path) else { return false }
+        guard FileManager.default.fileExists(atPath: rawFolder.path) else {
+            lastLoadError = "Extension files are missing on disk."
+            return false
+        }
 
         let warnings = ExtensionManager.compatibilityWarnings(in: rawFolder)
         if !warnings.isEmpty {
@@ -264,15 +270,14 @@ final class ExtensionManager: NSObject, ObservableObject {
                 try ExtensionShims.prepareStagedCopy(from: rawFolder, into: preparedFolder)
             }.value
         } catch {
+            lastLoadError = error.localizedDescription
             NSLog("[Dino Extensions] Failed preparing %@: %@", item.id, error.localizedDescription)
             return false
         }
 
         do {
             let extensionObj = try await WKWebExtension(resourceBaseURL: preparedFolder)
-            if promptInstallConsent {
-                await runInstallConsentPrompt(for: extensionObj, item: item)
-            }
+            ensureDefaultGrantsIfNeeded(for: extensionObj, item: item, force: promptInstallConsent)
             let context = WKWebExtensionContext(for: extensionObj)
             context.uniqueIdentifier = item.id
             context.isInspectable = true
@@ -281,7 +286,7 @@ final class ExtensionManager: NSObject, ObservableObject {
                 context.baseURL = stable
             }
 
-            // Apply only explicitly approved permissions and host patterns (prompting via delegate when needed).
+            // Apply explicitly approved permissions and host patterns.
             let approvedPerms = Self.approvedPermissionSet(for: item.id)
             for permission in extensionObj.requestedPermissions where approvedPerms.contains(permission.rawValue) {
                 context.setPermissionStatus(.grantedExplicitly, for: permission)
@@ -311,8 +316,10 @@ final class ExtensionManager: NSObject, ObservableObject {
             try controller.load(context)
             contexts[item.id] = context
             actionsChanged += 1
+            try? await context.loadBackgroundContent()
             return true
         } catch {
+            lastLoadError = error.localizedDescription
             NSLog("[Dino Extensions] Failed to load %@: %@", item.id, error.localizedDescription)
             return false
         }
@@ -356,7 +363,20 @@ final class ExtensionManager: NSObject, ObservableObject {
         installed.append(installedExt)
         save()
 
-        _ = await load(installedExt, promptInstallConsent: true)
+        guard await load(installedExt, promptInstallConsent: true) else {
+            let reason = lastLoadError ?? "Failed to load extension into WebKit."
+            remove(id: id)
+            throw ExtensionLoadError.loadFailed(reason)
+        }
+    }
+
+    private enum ExtensionLoadError: LocalizedError {
+        case loadFailed(String)
+        var errorDescription: String? {
+            switch self {
+            case .loadFailed(let msg): return msg
+            }
+        }
     }
 
     /// Loads an unpacked developer extension folder without mutating the user's source directory.
@@ -376,7 +396,11 @@ final class ExtensionManager: NSObject, ObservableObject {
         installed.append(installedExt)
         save()
 
-        _ = await load(installedExt, promptInstallConsent: true)
+        guard await load(installedExt, promptInstallConsent: true) else {
+            let reason = lastLoadError ?? "Failed to load extension into WebKit."
+            remove(id: installedExt.id)
+            throw ExtensionLoadError.loadFailed(reason)
+        }
     }
 
     /// Toggles an extension enabled/disabled.
@@ -421,6 +445,7 @@ final class ExtensionManager: NSObject, ObservableObject {
     private static func permKey(_ id: String) -> String { "dino.extension.perms.\(id)" }
     private static func patternKey(_ id: String) -> String { "dino.extension.patterns.\(id)" }
     private static func shimPermKey(_ id: String) -> String { "dino.extension.shimPerms.\(id)" }
+    private static func configuredKey(_ id: String) -> String { "dino.extension.configured.\(id)" }
 
     static func approvedPermissionSet(for id: String) -> Set<String> {
         Set(UserDefaults.standard.stringArray(forKey: permKey(id)) ?? [])
@@ -459,34 +484,46 @@ final class ExtensionManager: NSObject, ObservableObject {
         actionsChanged += 1
     }
 
-    private func runInstallConsentPrompt(for ext: WKWebExtension, item: InstalledExtension) async {
-        let perms = ext.requestedPermissions.map(\.rawValue).sorted()
-        let patterns = ext.allRequestedMatchPatterns.map(\.string).sorted()
-        let missingPerms = perms.filter { !Self.approvedPermissionSet(for: item.id).contains($0) }
-        let missingPatterns = patterns.filter { !Self.approvedPatternSet(for: item.id).contains($0) }
-        guard !missingPerms.isEmpty || !missingPatterns.isEmpty else { return }
-
-        var summary: [String] = []
-        if !missingPerms.isEmpty {
-            summary.append("Permissions: \(missingPerms.joined(separator: ", "))")
+    private func ensureDefaultGrantsIfNeeded(for ext: WKWebExtension, item: InstalledExtension, force: Bool) {
+        let key = Self.configuredKey(item.id)
+        guard force || !UserDefaults.standard.bool(forKey: key) else { return }
+        let perms = ext.requestedPermissions.map(\.rawValue)
+        let patterns = ext.allRequestedMatchPatterns.map(\.string)
+        if !perms.isEmpty {
+            Self.addApprovedPermissions(perms, for: item.id)
         }
-        if !missingPatterns.isEmpty {
-            let preview = missingPatterns.prefix(4).joined(separator: ", ")
-            let suffix = missingPatterns.count > 4 ? " (+\(missingPatterns.count - 4) more)" : ""
-            summary.append("Websites: \(preview)\(suffix)")
+        if !patterns.isEmpty {
+            Self.addApprovedPatterns(patterns, for: item.id)
         }
+        UserDefaults.standard.set(true, forKey: key)
+    }
 
-        let alert = NSAlert()
-        alert.messageText = "Grant \"\(item.name)\" Permissions?"
-        alert.informativeText = summary.joined(separator: "\n\n") + "\n\nGranting website access allows extensions like wallets and blockers to run immediately on pages you visit."
-        alert.addButton(withTitle: "Allow All")
-        alert.addButton(withTitle: "Extension Only")
-        alert.alertStyle = .informational
-        if alert.runModal() == .alertFirstButtonReturn {
-            Self.addApprovedPermissions(missingPerms, for: item.id)
-            Self.addApprovedPatterns(missingPatterns, for: item.id)
-        } else {
-            Self.addApprovedPermissions(missingPerms, for: item.id)
+    private static func humanReadablePermissions(_ rawPerms: [String]) -> [String] {
+        let labels: [String: String] = [
+            "activeTab": "Access the active tab when you click it",
+            "cookies": "Read and manage site cookies",
+            "tabs": "See open tab titles and addresses",
+            "clipboardWrite": "Copy text to your clipboard",
+            "clipboardRead": "Read text from your clipboard",
+            "webNavigation": "Observe page navigation events",
+            "webRequest": "Inspect and filter network requests",
+            "declarativeNetRequest": "Block or filter network requests",
+            "declarativeNetRequestFeedback": "See blocked request counts",
+            "declarativeNetRequestWithHostAccess": "Filter requests on allowed sites",
+            "scripting": "Modify webpage content and styles",
+            "bookmarks": "Read and organize your bookmarks",
+            "history": "Read your browsing history",
+            "downloads": "Manage browser downloads",
+            "notifications": "Show system notifications",
+            "contextMenus": "Add right-click menu items",
+            "menus": "Add menu items"
+        ]
+        let hidden: Set<String> = ["nativeMessaging", "alarms", "storage", "unlimitedStorage", "offscreen"]
+        var seen = Set<String>()
+        return rawPerms.compactMap { perm -> String? in
+            if hidden.contains(perm) { return nil }
+            let text = labels[perm] ?? perm
+            return seen.insert(text).inserted ? text : nil
         }
     }
 
@@ -506,6 +543,7 @@ final class ExtensionManager: NSObject, ObservableObject {
         UserDefaults.standard.removeObject(forKey: permKey(id))
         UserDefaults.standard.removeObject(forKey: patternKey(id))
         UserDefaults.standard.removeObject(forKey: shimPermKey(id))
+        UserDefaults.standard.removeObject(forKey: configuredKey(id))
         UserDefaults.standard.removeObject(forKey: "dino.extension.approved.\(id)")
         UserDefaults.standard.removeObject(forKey: "dino.extension.matches.approved.\(id)")
     }
@@ -559,19 +597,21 @@ final class ExtensionManager: NSObject, ObservableObject {
         return contexts[host]?.webViewConfiguration
     }
 
-    /// Activates an extension: opens its popup or fires its action.
+    /// Activates an extension: runs WebKit's action gesture (which grants activeTab and opens declared popups)
+    /// and falls back to dynamically shimmed popups if none was declared in manifest.json.
     func activate(_ id: String) {
         guard let context = contexts[id] else { return }
         if ExtensionPopup.shared.closes(id) { return }
 
         let activeAdapter = store?.activeTab.flatMap { adapter(for: $0) }
-
-        if let url = ExtensionManager.popupURL(for: context) {
-            ExtensionPopup.shared.show(url, for: context, from: anchor(for: id))
-            return
-        }
-
         context.performAction(for: activeAdapter)
+
+        let manifest = context.webExtension.manifest
+        let action = (manifest["action"] ?? manifest["browser_action"]) as? [String: Any]
+        let hasManifestPopup = (action?["default_popup"] as? String)?.isEmpty == false
+        if !hasManifestPopup, let url = ExtensionManager.popupURL(for: context) {
+            ExtensionPopup.shared.show(url, for: context, from: anchor(for: id))
+        }
     }
 
     /// Resolves the declared or dynamically updated popup URL for an extension's action.
@@ -730,7 +770,7 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
         for extensionContext: WKWebExtensionContext,
         completionHandler: @escaping (Error?) -> Void
     ) {
-        let url = action.popupWebView?.url ?? ExtensionManager.popupURL(for: extensionContext)
+        let url = ExtensionManager.popupURL(for: extensionContext) ?? action.popupWebView?.url
         action.closePopup()
         if let url {
             ExtensionPopup.shared.show(url, for: extensionContext, from: anchor(for: extensionContext.uniqueIdentifier))
@@ -771,10 +811,15 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
             return (permissions, nil)
         }
 
-        let permList = missing.map(\.rawValue).sorted().joined(separator: ", ")
+        let friendly = Self.humanReadablePermissions(missing.map(\.rawValue).sorted())
+        if friendly.isEmpty {
+            Self.addApprovedPermissions(missing.map(\.rawValue), for: id)
+            return (permissions, nil)
+        }
+
         let alert = NSAlert()
-        alert.messageText = "Allow \"\(extName)\" to access permissions?"
-        alert.informativeText = "This extension is requesting access to:\n\(permList)\n\nDo you want to grant these permissions?"
+        alert.messageText = "Allow \"\(extName)\" additional capabilities?"
+        alert.informativeText = friendly.joined(separator: "\n")
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Deny")
         alert.alertStyle = .informational
