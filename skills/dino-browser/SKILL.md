@@ -69,7 +69,7 @@ All commands run via `dino <command> [options]`. Global driver flags: `--tab <id
 
 - **Element References (`[eN]`)**: Every interactive element is tagged with a deterministic ID (`[e1]`, `[e2]`). Pass directly to `click`, `type`, `hover`, `drag`.
 - **Scroll Into View**: Use `dino scroll to <eN>` or `dino scroll to "#selector"` to scroll any offscreen element directly to the center of the viewport.
-- **Cross-Origin & Nested Iframes (`[f1:eN]`, `[f2.1:eN]`)**: Interactive controls inside subframes and nested subframes (OAuth, Stripe, embeds) are pierced with `[f1:e2]` or `[f2.1:e1]` refs. Non-interactive text nodes inside cross-origin iframes are omitted from `snap`/`diff`; verify visual changes with `dino shot`.
+- **Cross-Origin & Nested Iframes (`[f1:eN]`, `[f2.1:eN]`)**: Interactive controls and readable text inside subframes and nested subframes (OAuth, Stripe, embeds) are pierced with `[f1:e2]` or `[f2.1:e1]` refs; verify layout/images with `dino shot`.
 - **Piping References**: Use `dino find --ref-only` for direct shell composition: `dino click $(dino find --ref-only -r button --text "Submit")`.
 - **Wait Modes**:
   - `mode: "auto"` (Default): Awaits network idle, pending navigation, and DOM mutation bursts.

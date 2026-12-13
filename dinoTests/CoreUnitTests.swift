@@ -1070,4 +1070,45 @@ final class CoreUnitTests: XCTestCase {
             }
         }
     }
+
+    @MainActor
+    func testV6EdgeCasesSocketValidationGUIPortAndTierError() throws {
+        // 1. Socket whitelist allows /tmp/*.sock and /private/tmp/*.sock while rejecting disallowed paths
+        XCTAssertTrue(DinoUnixSocketBridge.isSafeSocketPath("/tmp/dino_explicit.sock"))
+        XCTAssertTrue(DinoUnixSocketBridge.isSafeSocketPath("/private/tmp/dino_explicit.sock"))
+        XCTAssertFalse(DinoUnixSocketBridge.isSafeSocketPath("/tmp/not_a_socket.txt"))
+        XCTAssertFalse(DinoUnixSocketBridge.isSafeSocketPath("/dev/null/foo.sock"))
+        DinoCLIClient.outputSink = { _, _ in }
+        defer { DinoCLIClient.outputSink = nil }
+        XCTAssertNil(DinoCLIManager.spawnWorker(socket: "/dev/null/foo.sock"))
+
+        // 2. getRunningGUIPort reads dynamic GUI port file when present and defaults to 9222 otherwise
+        let portPath = DinoCLIManager.guiPortFilePath
+        let origData = try? Data(contentsOf: URL(fileURLWithPath: portPath))
+        defer {
+            if let origData {
+                try? origData.write(to: URL(fileURLWithPath: portPath))
+            } else {
+                try? FileManager.default.removeItem(atPath: portPath)
+            }
+        }
+        try "9227\n".write(toFile: portPath, atomically: true, encoding: .utf8)
+        XCTAssertEqual(DinoCLIManager.getRunningGUIPort(), 9227)
+        try? FileManager.default.removeItem(atPath: portPath)
+        XCTAssertEqual(DinoCLIManager.getRunningGUIPort(), DinoAgentServer.defaultPort)
+
+        // 3. Invalid tier string fails specifically with invalid tier error before resolving target tab
+        var errs: [String] = []
+        DinoCLIClient.outputSink = { msg, isErr in if isErr { errs.append(msg) } }
+        XCTAssertThrowsError(
+            try DinoCLIClient.handleTabs(
+                args: DinoCLIClient.parseArguments(["tier", "1", "bogus"], command: "tab"),
+                port: nil,
+                socketPath: nil
+            )
+        ) { err in
+            XCTAssertEqual((err as? DinoCLIClient.CLIExitError)?.code, 1)
+        }
+        XCTAssertTrue(errs.last?.contains("invalid tier 'bogus'") == true)
+    }
 }

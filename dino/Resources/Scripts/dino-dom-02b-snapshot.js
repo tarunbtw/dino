@@ -942,21 +942,27 @@
                 for (var k = 0; k < candidates.length; k++) {
                     var c = candidates[k];
                     var score = 0;
+                    var hasIdentityMatch = false;
                     var cTag = c.tagName.toLowerCase();
+                    if (domId && c.id && c.id !== domId && !(testId && c.getAttribute('data-testid') === testId)) {
+                        continue;
+                    }
                     if (tag && cTag === tag) score += 20;
-                    if (domId && c.id === domId) score += 50;
-                    if (name && c.getAttribute('name') === name) score += 35;
-                    if (testId && c.getAttribute('data-testid') === testId) score += 50;
+                    if (domId && c.id === domId) { score += 50; hasIdentityMatch = true; }
+                    if (name && c.getAttribute('name') === name) { score += 35; hasIdentityMatch = true; }
+                    if (testId && c.getAttribute('data-testid') === testId) { score += 50; hasIdentityMatch = true; }
                     if (type && c.getAttribute('type') === type) score += 20;
                     if (role && c.getAttribute('role') === role) score += 20;
-                    if (placeholder && c.placeholder === placeholder) score += 25;
-                    if (ariaLabel && c.getAttribute('aria-label') === ariaLabel) score += 30;
+                    if (placeholder && c.placeholder === placeholder) { score += 25; hasIdentityMatch = true; }
+                    if (ariaLabel && c.getAttribute('aria-label') === ariaLabel) { score += 30; hasIdentityMatch = true; }
 
                     var cText = (c.innerText || c.textContent || '').trim().replace(/\s+/g, ' ');
                     if (text && cText === text) {
                         score += 40;
+                        hasIdentityMatch = true;
                     } else if (text && cText && (cText.indexOf(text) !== -1 || text.indexOf(cText) !== -1)) {
                         score += 20;
+                        hasIdentityMatch = true;
                     }
 
                     if (className && c.className && typeof c.className === 'string') {
@@ -964,13 +970,13 @@
                         else if (c.className.indexOf(className) !== -1) score += 10;
                     }
 
-                    if (score > bestScore) {
+                    if (hasIdentityMatch && score > bestScore) {
                         bestScore = score;
                         bestEl = c;
                     }
                 }
 
-                if (bestScore >= 35 && bestEl) {
+                if (bestScore >= 45 && bestEl) {
                     return bestEl;
                 }
 

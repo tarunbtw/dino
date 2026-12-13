@@ -302,18 +302,21 @@
                     var txt = (cloned.innerText || cloned.textContent || '').trim();
                     if (txt) return txt;
                 }
-                // Adjacent label ONLY for form controls (prevents <label> text bleeding onto unrelated links/buttons)
+                if (el.placeholder) return el.placeholder.trim();
+                if (el.getAttribute('title')) return el.getAttribute('title').trim();
+                // Adjacent unassociated label fallback ONLY when placeholder/title are absent and label has no own control
                 if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') {
                     var prev = el.previousElementSibling;
                     var next = el.nextElementSibling;
                     var adjLabel = (prev && prev.tagName === 'LABEL') ? prev : ((next && next.tagName === 'LABEL') ? next : null);
-                    if (adjLabel) {
-                        var adjText = (adjLabel.innerText || adjLabel.textContent || '').trim();
-                        if (adjText) return adjText;
+                    if (adjLabel && (!adjLabel.querySelector || !adjLabel.querySelector('input, select, textarea'))) {
+                        var adjFor = adjLabel.getAttribute && adjLabel.getAttribute('for');
+                        if (!adjFor || adjFor === el.id) {
+                            var adjText = (adjLabel.innerText || adjLabel.textContent || '').trim();
+                            if (adjText) return adjText;
+                        }
                     }
                 }
-                if (el.placeholder) return el.placeholder.trim();
-                if (el.getAttribute('title')) return el.getAttribute('title').trim();
                 if (el.tagName === 'INPUT' && (el.type === 'submit' || el.type === 'button') && el.value) {
                     return String(el.value).trim();
                 }

@@ -395,19 +395,22 @@ final class DinoAgentServer: ObservableObject {
                             print("[dino] Headless agent server listening on http://127.0.0.1:\(self.port) (Socket: \(workerSocket))")
                         } else {
                             DinoUnixSocketBridge.shared.start(port: self.port, token: self.token)
+                            FileManager.default.createFile(
+                                atPath: DinoCLIManager.guiPortFilePath,
+                                contents: Data("\(self.port)\n".utf8),
+                                attributes: [.posixPermissions: 0o600]
+                            )
                             print("[dino] Agent server listening on http://127.0.0.1:\(self.port)")
                         }
                         DinoCLIManager.releaseFileLock(&self.startupPortLockFd)
                     case .failed(let error):
                         print("[dino] Agent server error: \(error)")
                         self.stop()
-                        if DinoHeadlessManager.isHeadless {
-                            if !isExplicitPort && retryAttempt < 5 {
-                                self.start(port: nil, store: self.store, retryAttempt: retryAttempt + 1)
-                            } else {
-                                DinoCLIManager.cleanupOnExit()
-                                exit(1)
-                            }
+                        if !isExplicitPort && retryAttempt < 5 {
+                            self.start(port: nil, store: self.store, retryAttempt: retryAttempt + 1)
+                        } else if DinoHeadlessManager.isHeadless {
+                            DinoCLIManager.cleanupOnExit()
+                            exit(1)
                         }
                     case .cancelled:
                         self.isStarting = false

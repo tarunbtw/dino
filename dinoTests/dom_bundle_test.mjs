@@ -788,7 +788,7 @@ test('getCssSelector disambiguates shared radio [name] via [value] and frame hel
   assert.equal(posted[0].frameId, 'f1');
 });
 
-test('snap -v followed by diff -v does not falsely report offscreen elements removed, and empty extract includes mode', () => {
+test('snap -v followed by diff -v does not falsely report offscreen elements removed, and empty extract includes mode', async () => {
   const inVp = makeElement('button', { id: 'in-vp', text: 'InView' });
   const offVp = makeElement('button', { id: 'off-vp', text: 'OffView' });
   offVp.getBoundingClientRect = () => ({ left: 10, top: 2400, width: 100, height: 30, right: 110, bottom: 2430 });
@@ -829,4 +829,52 @@ test('snap -v followed by diff -v does not falsely report offscreen elements rem
   };
   const liveTree = frameDino.getSemanticTree({ limit: 20 });
   assert.ok(liveTree.elements.some((el) => el.id === 'f1:e1' && el.text === 'Live Same Btn'), 'live same-origin contentDocument must override stale cached frame data');
+
+  // Adjacent <label> wrapping its own control must not bleed label text onto preceding placeholder input
+  const adjInput = makeElement('input', { id: 'pbQuery', type: 'text', placeholder: 'Search' });
+  adjInput.placeholder = 'Search';
+  const radioInLabel = makeElement('input', { type: 'radio', name: 'plan', value: 'free' });
+  const siblingRadioLabel = makeElement('label', { text: 'Free' });
+  siblingRadioLabel.children.push(radioInLabel);
+  siblingRadioLabel.querySelector = (sel) => (sel.includes('input') ? radioInLabel : null);
+  adjInput.nextElementSibling = siblingRadioLabel;
+  const { dino: adjDino } = createHarness([adjInput, radioInLabel]);
+  const adjSnap = adjDino.getSemanticTree({ limit: 10 });
+  const inputNode = adjSnap.elements.find((e) => e.domId === 'pbQuery');
+  assert.equal(inputNode.text, 'Search');
+
+  // Unassociated preceding <label> must not override explicit placeholder
+  const looseInput = makeElement('input', { id: 'w', type: 'text', placeholder: 'ph-w' });
+  looseInput.placeholder = 'ph-w';
+  const looseLbl = makeElement('label', { text: 'Loose Label' });
+  looseInput.previousElementSibling = looseLbl;
+  const looseSnap = createHarness([looseInput]).dino.getSemanticTree({ limit: 10 });
+  assert.equal(looseSnap.elements.find((e) => e.domId === 'w').text, 'ph-w');
+
+  // Deleted mid-page button must raise STALE_REF rather than healing onto unrelated sibling button
+  const ephemeralBtn = makeElement('button', { id: 'ephemeral-btn', text: 'Remove Me' });
+  const staleKillBtn = makeElement('button', { id: 'stale-kill', text: 'Kill Target' });
+  const { dino: staleDino, sandbox: staleSandbox } = createHarness([ephemeralBtn, staleKillBtn]);
+  staleSandbox.document.elementFromPoint = () => ephemeralBtn;
+  staleDino.getSemanticTree({ limit: -1 });
+  ephemeralBtn.isConnected = false;
+  staleSandbox.document.querySelector = () => null;
+  staleSandbox.document.querySelectorAll = (sel) => (sel.includes('button') ? [staleKillBtn] : []);
+  const staleRes = await staleDino.performAction({ type: 'click', elementId: 'e1' });
+  assert.equal(staleRes.success, false);
+  assert.equal(staleRes.code, 'STALE_REF');
+
+  // snap --all -> shadow DOM mutation -> diff reports changed shadow button
+  const host = makeElement('div', { id: 'sh-host' });
+  const shBtn = makeElement('button', { id: 's1-btn', text: 'Shadow1 Btn' });
+  const shRoot = { host, querySelectorAll: () => [shBtn] };
+  shBtn.getRootNode = () => shRoot;
+  host.shadowRoot = shRoot;
+  const { dino: shDino } = createHarness([host]);
+  shDino.getSemanticTree({ limit: -1, viewportOnly: false });
+  shBtn.innerText = 'S1_OK';
+  shBtn.textContent = 'S1_OK';
+  const shDiff = shDino.getDiff({ viewportOnly: false });
+  assert.equal(shDiff.changedCount, 1);
+  assert.equal(shDiff.changed[0].changes.text.to, 'S1_OK');
 });

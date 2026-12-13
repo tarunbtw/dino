@@ -156,9 +156,12 @@ extension DinoCLIClient {
             }
             let target = args.positionals[1]
             let tierVal = args.positionals[2].lowercased()
-            guard ["hot", "warm", "cold"].contains(tierVal),
-                  let resolvedId = try resolveTabId(target, port: port, socketPath: socketPath) else {
-                emitError("dino tab tier: invalid target '\(target)' or tier '\(tierVal)' (expected hot, warm, or cold)")
+            guard ["hot", "warm", "cold"].contains(tierVal) else {
+                emitError("dino tab tier: invalid tier '\(args.positionals[2])' (expected hot, warm, or cold)")
+                throw CLIExitError(code: 1)
+            }
+            guard let resolvedId = try resolveTabId(target, port: port, socketPath: socketPath) else {
+                emitError("dino tab tier: tab not found '\(target)'")
                 throw CLIExitError(code: 1)
             }
             let bodyData = try? JSONSerialization.data(withJSONObject: ["tabId": resolvedId, "tier": tierVal])
