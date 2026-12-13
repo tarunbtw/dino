@@ -13,7 +13,7 @@ import sys
 import urllib.parse
 from typing import Optional, Dict, Any, List, Union
 
-__version__ = "0.74.0"
+__version__ = "0.75.0"
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
