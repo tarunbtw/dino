@@ -18,7 +18,6 @@ struct VerticalSidebarView: View {
     @State private var dragOffset: CGFloat = 0
     @State private var isSettling: Bool = false
     @State private var isHoveringNewTab: Bool = false
-    @State private var dragStartWidth: Double? = nil
     @State private var groupFrames: [UUID: CGRect] = [:]
 
     private let tabRowHeight: CGFloat = Theme.rowHeight
@@ -140,9 +139,6 @@ struct VerticalSidebarView: View {
                 Theme.frame.ignoresSafeArea()
             }
         }
-        .overlay(alignment: .trailing) {
-            sidebarResizeHandle
-        }
     }
 
     // MARK: - Header Section
@@ -237,33 +233,6 @@ struct VerticalSidebarView: View {
             OverflowButton(store: store)
         }
         .padding(.bottom, Theme.pageInset)
-    }
-
-    // MARK: - Sidebar Resize Handle
-    private var sidebarResizeHandle: some View {
-        Rectangle()
-            .fill(Color.clear)
-            .frame(width: 6)
-            .contentShape(Rectangle().inset(by: -3))
-            .systemCursor(.resizeLeftRight)
-            .gesture(
-                DragGesture(minimumDistance: 1)
-                    .onChanged { value in
-                        let startWidth = dragStartWidth ?? settings.sidebarWidth
-                        if dragStartWidth == nil {
-                            dragStartWidth = startWidth
-                        }
-                        settings.sidebarWidth = min(360, max(180, startWidth + Double(value.translation.width)))
-                    }
-                    .onEnded { _ in
-                        dragStartWidth = nil
-                    }
-            )
-            .onTapGesture(count: 2) {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-                    settings.sidebarWidth = 240
-                }
-            }
     }
 
     // MARK: - Loose Tab Items (Unified Split Rows)

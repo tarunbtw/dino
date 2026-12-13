@@ -116,7 +116,6 @@ struct BrowserView: View {
             .padding([.trailing, .bottom], Theme.pageInset)
             .padding(.leading, leadingPad)
             .animation(.spring(response: 0.24, dampingFraction: 0.88), value: settings.isSidebarCollapsed)
-            .animation(.spring(response: 0.24, dampingFraction: 0.88), value: settings.sidebarWidth)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .zIndex(0)
 
@@ -169,6 +168,11 @@ struct BrowserView: View {
                     .frame(width: currentSidebarWidth)
                     .transition(.move(edge: .leading))
                     .zIndex(50)
+
+                SidebarResizeDivider(settings: settings)
+                    .padding(.leading, currentSidebarWidth - 1)
+                    .ignoresSafeArea()
+                    .zIndex(120)
             }
 
             // Auto-hide hover peek overlay (when sidebar is collapsed)
@@ -288,6 +292,7 @@ struct BrowserView: View {
                 Theme.frame.ignoresSafeArea()
             }
         }
+        .coordinateSpace(name: "BrowserWindowSpace")
         .preferredColorScheme(.dark)
         .tint(settings.accentColor)
         .onExitCommand {
@@ -898,8 +903,41 @@ struct CursorRectView: NSViewRepresentable {
 
 final class CursorNSView: NSView {
     var cursor: NSCursor = .arrow
+    private var trackingArea: NSTrackingArea?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.cursorUpdate, .mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        cursor.set()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        cursor.set()
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        cursor.set()
+    }
 
     override func resetCursorRects() {
         discardCursorRects()
@@ -910,6 +948,69 @@ final class CursorNSView: NSView {
 extension View {
     func systemCursor(_ cursor: NSCursor) -> some View {
         background(CursorRectView(cursor: cursor))
+    }
+}
+
+private struct SidebarResizeDivider: View {
+    @ObservedObject var settings: SettingsStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+    @State private var dragStartWidth: Double? = nil
+    @State private var cursorPushed = false
+
+    private var isDragging: Bool { dragStartWidth != nil }
+    private var isActive: Bool { isHovering || isDragging }
+
+    var body: some View {
+        Rectangle()
+            .fill(isDragging ? Color.accentColor.opacity(0.65) : Color.white.opacity(0.14))
+            .frame(width: 1)
+            .frame(maxHeight: .infinity)
+            .opacity(isActive ? 1 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isDragging)
+            .frame(width: 10)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .systemCursor(.resizeLeftRight)
+            .onHover { hovering in
+                isHovering = hovering
+            }
+            .onChange(of: isActive) { _, active in
+                updateCursor(active)
+            }
+            .onDisappear {
+                updateCursor(false)
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .named("BrowserWindowSpace"))
+                    .onChanged { value in
+                        if dragStartWidth == nil {
+                            dragStartWidth = settings.sidebarWidth
+                        }
+                        let startWidth = dragStartWidth ?? settings.sidebarWidth
+                        settings.sidebarWidth = min(360, max(180, startWidth + Double(value.translation.width)))
+                    }
+                    .onEnded { _ in
+                        dragStartWidth = nil
+                    }
+            )
+            .onTapGesture(count: 2) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.88)) {
+                    settings.sidebarWidth = 240
+                }
+            }
+            .help("Drag to resize sidebar (double-click to reset)")
+    }
+
+    private func updateCursor(_ active: Bool) {
+        if active && !cursorPushed {
+            NSCursor.resizeLeftRight.push()
+            cursorPushed = true
+        } else if !active && cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
     }
 }
 
