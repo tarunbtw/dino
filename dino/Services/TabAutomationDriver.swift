@@ -208,12 +208,17 @@ final class TabAutomationDriver {
     /// Waits for in-flight web view navigation to settle up to a given timeout.
     @discardableResult
     func waitForNavigationSettled(timeout: TimeInterval = 4.0, pollIntervalMs: UInt64 = 25) async -> Bool {
-        guard let webView = _tab?.webView, webView.isLoading else { return true }
+        func isBusy() -> Bool {
+            guard let tab = _tab, let webView = tab.webViewIfLoaded else { return false }
+            if tab.isLoading || webView.isLoading { return true }
+            return tab.supersededByMockSeq > 0 && tab.supersededByMockSeq >= tab.navigationSeq
+        }
+        guard isBusy() else { return true }
         let deadline = Date().addingTimeInterval(timeout)
-        while let currentWebView = _tab?.webView, currentWebView.isLoading && Date() < deadline {
+        while isBusy() && Date() < deadline {
             try? await Task.sleep(nanoseconds: pollIntervalMs * 1_000_000)
         }
-        return !(_tab?.webView.isLoading ?? false)
+        return !isBusy()
     }
 
     // MARK: - Perception
@@ -566,7 +571,15 @@ final class TabAutomationDriver {
             return await window.__dino.waitForStability(quietMs, timeoutMs);
         })();
         """
-        let (_, webView) = try requireTab()
+        let (tab, webView) = try requireTab()
+        if let pending = tab.pendingDialog {
+            return [
+                "success": false,
+                "code": "PENDING_DIALOG",
+                "reason": "pending_dialog",
+                "message": "Cannot wait for stability while JavaScript \(pending.type.rawValue) dialog is pending ('\(pending.message)')."
+            ]
+        }
         return try await withCheckedThrowingContinuation { continuation in
             let once = ResumeOnce(continuation)
             let timeoutTask = Task {
@@ -574,8 +587,24 @@ final class TabAutomationDriver {
                 try? await Task.sleep(nanoseconds: UInt64(sleepTime * 1_000_000_000))
                 once.resume(returning: ["success": false, "reason": "timeout", "message": "Exceeded max wait of \(timeoutMs)ms"])
             }
+            let dialogPollTask = Task { @MainActor [weak tab] in
+                while !Task.isCancelled {
+                    if let pending = tab?.pendingDialog {
+                        timeoutTask.cancel()
+                        once.resume(returning: [
+                            "success": false,
+                            "code": "PENDING_DIALOG",
+                            "reason": "pending_dialog",
+                            "message": "Cannot wait for stability while JavaScript \(pending.type.rawValue) dialog is pending ('\(pending.message)')."
+                        ])
+                        return
+                    }
+                    try? await Task.sleep(nanoseconds: 30_000_000)
+                }
+            }
             webView.callAsyncJavaScript(script, arguments: ["quietMs": quietMs, "timeoutMs": remainingTimeoutMs], in: nil, in: .defaultClient) { result in
                 timeoutTask.cancel()
+                dialogPollTask.cancel()
                 switch result {
                 case .success(let val):
                     if let dict = val as? [String: Any] {

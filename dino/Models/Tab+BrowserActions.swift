@@ -23,6 +23,9 @@ extension Tab {
     func load(url: URL) {
         self.navigationSeq += 1
         let seq = self.navigationSeq
+        self.supersededByMockSeq = 0
+        self.mockNavigation = nil
+        self.isPendingMockHTML = false
         self.lastNavigationStartTime = Date()
         self.lastNavigationError = nil
 

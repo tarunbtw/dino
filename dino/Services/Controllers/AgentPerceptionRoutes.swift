@@ -22,6 +22,10 @@ extension DinoAgentServer {
         switch (method, cleanPath) {
         case ("GET", "/snapshot"), ("GET", "/tree"), ("POST", "/snapshot"), ("POST", "/tree"):
             guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            if let pending = activeTab.pendingDialog {
+                sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                return true
+            }
             var userLimit: Int? = queryItem("limit").flatMap(Int.init)
             var offset = queryItem("offset").flatMap(Int.init) ?? 0
             var viewportOnly = queryBool("viewportOnly")
@@ -175,7 +179,7 @@ extension DinoAgentServer {
                     let textTokens = max(1, Int(ceil(Double(summaryText.utf8.count) / 4.0)))
                     var resp: [String: Any] = [
                         "success": true,
-                        "title": snapshot.title,
+                        "title": DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: snapshot.title)),
                         "url": snapshot.url,
                         "summary": summaryText,
                         "tokenEstimate": textTokens
@@ -195,6 +199,10 @@ extension DinoAgentServer {
 
         case ("GET", "/find"), ("POST", "/find"):
             guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            if let pending = activeTab.pendingDialog {
+                sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                return true
+            }
             var roleQ = queryItem("role")?.trimmingCharacters(in: .whitespacesAndNewlines)
             var textQ = queryItem("text")?.trimmingCharacters(in: .whitespacesAndNewlines)
             var selQ = queryItem("selector")?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -316,6 +324,10 @@ extension DinoAgentServer {
 
         case ("GET", "/find/semantic"), ("POST", "/find/semantic"):
             guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            if let pending = activeTab.pendingDialog {
+                sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                return true
+            }
             var query = queryItem("query")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? queryItem("q")?.trimmingCharacters(in: .whitespacesAndNewlines)
             var role = queryItem("role")?.trimmingCharacters(in: .whitespacesAndNewlines)
             var vpOnly = queryBool("viewportOnly") || queryBool("viewport")
@@ -348,6 +360,10 @@ extension DinoAgentServer {
 
         case ("GET", "/diff"), ("POST", "/diff"):
             guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            if let pending = activeTab.pendingDialog {
+                sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                return true
+            }
             var vpOnly = queryBool("viewportOnly") || queryBool("viewport")
             var mode = queryItem("mode")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
@@ -552,6 +568,10 @@ extension DinoAgentServer {
 
         case ("GET", "/extract"), ("POST", "/extract"):
             guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
+            if let pending = activeTab.pendingDialog {
+                sendPendingDialogConflict(pending: pending, activeTab: activeTab, connection: connection, origin: origin)
+                return true
+            }
             var selector: String? = queryItem("selector") ?? queryItem("target") ?? queryItem("s")
             var mode: String = queryItem("mode") ?? queryItem("m") ?? "auto"
 
@@ -566,7 +586,8 @@ extension DinoAgentServer {
             do {
                 let res = try await activeTab.driver.callAsyncIsolatedWithTimeout(script, arguments: ["selector": selArg, "mode": mode], timeoutSeconds: 10.0)
                 if let dict = res as? [String: Any], let success = dict["success"] as? Bool, success {
-                    sendJSON(connection: connection, object: dict, origin: origin)
+                    let sanitized = DinoDOMSanitizer.sanitizeJSON(dict) as? [String: Any] ?? dict
+                    sendJSON(connection: connection, object: sanitized, origin: origin)
                 } else if let dict = res as? [String: Any] {
                     let msg = (dict["message"] as? String) ?? "Failed to extract structured data from page"
                     let code = (dict["code"] as? String) ?? "EXTRACT_FAILED"

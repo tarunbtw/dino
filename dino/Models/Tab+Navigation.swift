@@ -29,12 +29,12 @@ extension Tab: WKNavigationDelegate {
 
         // Security scheme & network block validation
         if let targetURL = navigationAction.request.url {
-            if isPendingMockHTML {
+            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+            if isPendingMockHTML && isMainFrame {
                 decisionHandler(.allow, preferences)
                 return
             }
             let urlString = targetURL.absoluteString
-            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
             for pattern in self.blockedURLPatterns {
                 if Self.matchesRoutePattern(urlString, pattern: pattern) {
                     appendConsoleEntry(level: .warn, message: "[Network Block] Cancelled navigation matching '\(pattern)': \(urlString)")
@@ -83,12 +83,19 @@ extension Tab: WKNavigationDelegate {
                     defaultCT = "text/plain"
                 }
                 let mimeType = (matchedMock["contentType"] as? String) ?? defaultCT
-                self.pendingMockStatus = mockStatus
-                self.pendingMockBody = bodyStr
-                self.isPendingMockHTML = true
-                self.mockNavigation = webView.load(Data(bodyStr.utf8), mimeType: mimeType, characterEncodingName: "utf-8", baseURL: targetURL)
-                self.isPendingMockHTML = false
+                let seq = self.navigationSeq
+                self.supersededByMockSeq = seq
                 decisionHandler(.cancel, preferences)
+                DispatchQueue.main.async { [weak self, weak webView] in
+                    guard let self, let webView, self.navigationSeq == seq else { return }
+                    self.pendingMockStatus = mockStatus
+                    self.pendingMockBody = bodyStr
+                    self.isPendingMockHTML = true
+                    let nav = webView.load(Data(bodyStr.utf8), mimeType: mimeType, characterEncodingName: "utf-8", baseURL: targetURL)
+                    self.mockNavigation = nav
+                    self.currentNavigation = nav
+                    self.recordNavigation(nav, for: seq)
+                }
                 return
             }
 
@@ -233,6 +240,13 @@ extension Tab: WKNavigationDelegate {
         if let curNav = self.currentNavigation, navigation != curNav {
             return
         }
+        if navigation === self.mockNavigation {
+            self.mockNavigation = nil
+            self.isPendingMockHTML = false
+            if self.supersededByMockSeq == navSeq {
+                self.supersededByMockSeq = 0
+            }
+        }
         self.allowNextFileNavigation = false
         self.isLoading = false
         self.committedNavigationSeq = navSeq
@@ -330,6 +344,7 @@ extension Tab: WKNavigationDelegate {
         let navSeq = sequence(for: navigation) ?? self.navigationSeq
         guard navSeq >= self.navigationSeq else { return }
         self.committedNavigationSeq = navSeq
+        self.isPendingMockHTML = false
         self.lastNavigationError = nil
         self.syncMockRoutes()
         self.updateNavigationState()
@@ -340,8 +355,8 @@ extension Tab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if self.isPendingMockHTML || navigation === self.mockNavigation {
             self.mockNavigation = navigation
-            self.isPendingMockHTML = false
             self.currentNavigation = navigation
+            self.isLoading = true
             self.lastDocumentHTTPStatus = self.pendingMockStatus
             self.lastNavigationError = nil
             let targetUrl = webView.url?.absoluteString ?? self.url?.absoluteString ?? ""
@@ -398,6 +413,9 @@ extension Tab: WKNavigationDelegate {
 
     private func isSupersededOrCancelled(_ error: Error, navigation: WKNavigation!) -> Bool {
         let nsErr = error as NSError
+        if self.supersededByMockSeq > 0 && self.supersededByMockSeq == self.navigationSeq && navigation !== self.mockNavigation {
+            return true
+        }
         if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
             return true
         }
@@ -412,6 +430,9 @@ extension Tab: WKNavigationDelegate {
 
     private func handleNavigationFailure(_ error: Error, label: String) {
         allowNextFileNavigation = false
+        isPendingMockHTML = false
+        mockNavigation = nil
+        supersededByMockSeq = 0
         isLoading = false
         lastNavigationFinishTime = Date()
         lastNavigationError = error.localizedDescription

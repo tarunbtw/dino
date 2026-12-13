@@ -355,8 +355,8 @@ nonisolated final class DinoMCPServer {
                 }
                 let summary = dict["summary"] as? String ?? ""
                 let tokens = dict["tokenEstimate"] as? Int ?? 0
-                let urlStr = dict["url"] as? String ?? ""
-                let title = dict["title"] as? String ?? ""
+                let urlStr = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: dict["url"] as? String ?? ""))
+                let title = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: dict["title"] as? String ?? ""))
                 let text = "=== Dino Semantic Perception ===\nTokens: ~\(tokens)\nURL: \(urlStr)\nTitle: \(title)\n\n\(summary)"
                 sendToolText(id: id, text: text)
             }

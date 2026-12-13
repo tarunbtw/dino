@@ -93,7 +93,8 @@ extension DinoAgentServer {
             let tabsList: [[String: Any]] = store.tabs.map { tab -> [String: Any] in
                 let rawTitle = (tab.webViewIfLoaded?.title?.isEmpty == false ? tab.webViewIfLoaded?.title : tab.title) ?? ""
                 let title = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: rawTitle))
-                let urlStr = (tab.webViewIfLoaded?.url?.absoluteString ?? tab.url?.absoluteString) ?? ""
+                let rawUrlStr = (tab.webViewIfLoaded?.url?.absoluteString ?? tab.url?.absoluteString) ?? ""
+                let urlStr = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: rawUrlStr))
                 let isActive = tab.id == store.activeTabId
                 return [
                     "id": tab.id.uuidString,
@@ -158,8 +159,9 @@ extension DinoAgentServer {
                 // snapshot or evaluate scripts without triggering NAVIGATION_BUSY race conditions.
                 _ = await newTab.driver.waitForNavigationSettled(timeout: 8.0)
             }
-            let newTitle = (newTab.webViewIfLoaded?.title?.isEmpty == false ? newTab.webViewIfLoaded?.title : newTab.title) ?? ""
-            let newURL = (newTab.webViewIfLoaded?.url?.absoluteString ?? newTab.url?.absoluteString) ?? ""
+            let rawNewTitle = (newTab.webViewIfLoaded?.title?.isEmpty == false ? newTab.webViewIfLoaded?.title : newTab.title) ?? ""
+            let newTitle = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: rawNewTitle))
+            let newURL = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: (newTab.webViewIfLoaded?.url?.absoluteString ?? newTab.url?.absoluteString) ?? ""))
             sendJSON(connection: connection, object: [
                 "success": true,
                 "tabId": newTab.id.uuidString,
@@ -350,7 +352,8 @@ extension DinoAgentServer {
                     if method == "GET" {
                         let rawTitle = (tab.webViewIfLoaded?.title?.isEmpty == false ? tab.webViewIfLoaded?.title : tab.title) ?? ""
                 let title = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: rawTitle))
-                        let urlStr = (tab.webViewIfLoaded?.url?.absoluteString ?? tab.url?.absoluteString) ?? ""
+                        let rawUrlStr = (tab.webViewIfLoaded?.url?.absoluteString ?? tab.url?.absoluteString) ?? ""
+                        let urlStr = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: rawUrlStr))
                         let isActive = tab.id == store.activeTabId
                         sendJSON(connection: connection, object: [
                             "success": true,

@@ -149,6 +149,11 @@ extension DinoCLIClient {
             return
         }
 
+        if let unknownSub = sub, !unknownSub.isEmpty, unknownSub != "list" {
+            emitError("dino tab: unknown subcommand '\(unknownSub)'. Expected list, new, focus, switch, or close.")
+            throw CLIExitError(code: 1)
+        }
+
         // Default: list all tabs in clean tabular form
         let resp = try request(method: "GET", path: "/tabs", socketPath: socketPath, port: port)
         guard resp.statusCode == 200, let json = resp.jsonObject, let tabs = json["tabs"] as? [[String: Any]] else {

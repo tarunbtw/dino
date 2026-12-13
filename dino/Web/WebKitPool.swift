@@ -724,11 +724,15 @@ enum WebKitPool {
                         }
                         try {
                             var nested = document.querySelectorAll('iframe');
+                            var nVisibleIdx = 0;
                             for (var ni = 0; ni < nested.length; ni++) {
                                 var nIfr = nested[ni];
                                 var nRect = nIfr.getBoundingClientRect();
                                 if (nRect.width <= 5 || nRect.height <= 5) continue;
-                                var childFid = (fid || 'f1') + '.' + (ni + 1);
+                                var nStyle = window.getComputedStyle(nIfr);
+                                if (nStyle.display === 'none' || nStyle.visibility === 'hidden') continue;
+                                nVisibleIdx++;
+                                var childFid = (fid || 'f1') + '.' + nVisibleIdx;
                                 try {
                                     var childCh = new MessageChannel();
                                     nestedChannelsPending++;

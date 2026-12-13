@@ -37,15 +37,7 @@
                         if (frameTarget) {
                             var fId = frameTarget.frameId;
                             var eId = frameTarget.elementId;
-                            var ifr = document.querySelector('iframe[data-dino-frame="' + fId + '"]');
-                            if (!ifr && /^f\d+$/i.test(fId)) {
-                                var ifrIdx = parseInt(fId.substring(1), 10) - 1;
-                                var allIfrs = document.querySelectorAll('iframe');
-                                if (ifrIdx >= 0 && ifrIdx < allIfrs.length) {
-                                    ifr = allIfrs[ifrIdx];
-                                    try { ifr.setAttribute('data-dino-frame', fId); } catch(e) {}
-                                }
-                            }
+                            var ifr = findVisibleIframeById(fId);
                             var targetWin = (ifr && ifr.contentWindow)
                                 ? ifr.contentWindow
                                 : ((window.__dino_frames && window.__dino_frames[fId] && window.__dino_frames[fId].source) ? window.__dino_frames[fId].source : null);

@@ -282,8 +282,10 @@ extension DinoAgentServer {
             let (socketPath, unixSocketInfo) = unixSocketInfoPayload()
             let capabilities = capabilitiesPayload(socketPath: socketPath, unixSocketInfo: unixSocketInfo)
             let activeTab = self.store?.activeTab
-            let liveTitle = (activeTab?.webViewIfLoaded?.title?.isEmpty == false ? activeTab?.webViewIfLoaded?.title : activeTab?.title) ?? ""
-            let liveURL = (activeTab?.webViewIfLoaded?.url?.absoluteString ?? activeTab?.url?.absoluteString) ?? ""
+            let rawLiveTitle = (activeTab?.webViewIfLoaded?.title?.isEmpty == false ? activeTab?.webViewIfLoaded?.title : activeTab?.title) ?? ""
+            let liveTitle = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: rawLiveTitle))
+            let rawLiveURL = (activeTab?.webViewIfLoaded?.url?.absoluteString ?? activeTab?.url?.absoluteString) ?? ""
+            let liveURL = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: rawLiveURL))
             let isVerbose = (queryItem("verbose") == "true" || queryItem("verbose") == "1")
             let wantsCapabilities = isVerbose || (queryItem("capabilities") == "true" || queryItem("capabilities") == "1")
             var statusObj: [String: Any] = [

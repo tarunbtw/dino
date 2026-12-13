@@ -15,6 +15,53 @@
                 .replace(/<\/?\s*untrusted_web_page[^>]*>/gi, '');
         }
 
+        function isVisibleIframe(ifr) {
+            if (!ifr || !ifr.getBoundingClientRect) return false;
+            var rect = ifr.getBoundingClientRect();
+            if (rect.width <= 5 || rect.height <= 5) return false;
+            var style = window.getComputedStyle(ifr);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            return true;
+        }
+
+        function resolveVisibleIframeId(ifr) {
+            if (!ifr) return null;
+            var existing = ifr.getAttribute && ifr.getAttribute('data-dino-frame');
+            if (existing) return existing;
+            var all = document.querySelectorAll('iframe');
+            var visIdx = 0;
+            for (var i = 0; i < all.length; i++) {
+                if (!isVisibleIframe(all[i])) continue;
+                visIdx++;
+                if (all[i] === ifr) {
+                    var fid = 'f' + visIdx;
+                    try { ifr.setAttribute('data-dino-frame', fid); } catch(e) {}
+                    return fid;
+                }
+            }
+            return null;
+        }
+
+        function findVisibleIframeById(fId) {
+            if (!fId) return null;
+            var ifr = document.querySelector('iframe[data-dino-frame="' + fId + '"]');
+            if (ifr) return ifr;
+            if (/^f\d+$/i.test(fId)) {
+                var targetIdx = parseInt(fId.substring(1), 10);
+                var all = document.querySelectorAll('iframe');
+                var visIdx = 0;
+                for (var i = 0; i < all.length; i++) {
+                    if (!isVisibleIframe(all[i])) continue;
+                    visIdx++;
+                    if (visIdx === targetIdx) {
+                        try { all[i].setAttribute('data-dino-frame', fId); } catch(e) {}
+                        return all[i];
+                    }
+                }
+            }
+            return null;
+        }
+
         function resolveLiveElement(dino, id) {
             if (!id) return null;
             var rawId = (typeof id === 'string' && id.indexOf('#') === 0) ? id.substring(1) : id;
@@ -159,6 +206,7 @@
             if (str === undefined || str === null) return '';
             var text = String(str);
             text = text.replace(/\b\d{3}-\d{2}-\d{4}\b/g, '[REDACTED_SSN]');
+            text = text.replace(/(?:sk-[a-zA-Z0-9_-]{16,}|gh[pousr]_[a-zA-Z0-9_]{20,}|AKIA[0-9A-Z]{16}|Bearer\s+[a-zA-Z0-9_\-\.]{16,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,})/g, '[REDACTED_AUTH_TOKEN]');
             text = text.replace(/\b(?:\d[ -]*?){13,19}\b/g, function(match) {
                 var digits = match.replace(/[\s-]/g, '');
                 if (digits.length >= 13 && digits.length <= 19 && isLuhnValid(digits)) {
@@ -491,8 +539,8 @@
                         for (var i = 0; i < iframes.length; i++) {
                             try {
                                 if (iframes[i].contentWindow === e.source) {
-                                    matchedId = iframes[i].getAttribute('data-dino-frame') || ('f' + (i + 1));
-                                    iframes[i].setAttribute('data-dino-frame', matchedId);
+                                    if (!isVisibleIframe(iframes[i])) break;
+                                    matchedId = resolveVisibleIframeId(iframes[i]);
                                     break;
                                 }
                             } catch(err) {}

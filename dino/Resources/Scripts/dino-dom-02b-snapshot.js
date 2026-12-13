@@ -51,8 +51,8 @@
                         if (resolvedTargetEl) {
                             scopeRoot = resolvedTargetEl;
                         } else {
-                            var notFoundOrigin = stripBreakoutTokens(window.location.href || '');
-                            var notFoundSummary = '<!-- BEGIN UNTRUSTED WEB CONTENT (origin: ' + notFoundOrigin + ') -->\n[Page: ' + stripBreakoutTokens(document.title || 'Untitled') + ' | Target: ' + targetFilter + ' (not found) | URL: ' + notFoundOrigin + ']\nInteractive Elements (0 of 0):\n<!-- Target not found in DOM -->\n<!-- END UNTRUSTED WEB CONTENT -->';
+                            var notFoundOrigin = stripBreakoutTokens(scrubSensitiveText(window.location.href || ''));
+                            var notFoundSummary = '<!-- BEGIN UNTRUSTED WEB CONTENT (origin: ' + notFoundOrigin + ') -->\n[Page: ' + stripBreakoutTokens(scrubSensitiveText(document.title || 'Untitled')) + ' | Target: ' + targetFilter + ' (not found) | URL: ' + notFoundOrigin + ']\nInteractive Elements (0 of 0):\n<!-- Target not found in DOM -->\n<!-- END UNTRUSTED WEB CONTENT -->';
                             return {
                                 title: document.title || '',
                                 url: notFoundOrigin,
@@ -354,13 +354,11 @@
                 var processedFrameBoxes = {};
                 for (var fi = 0; fi < iframes.length; fi++) {
                     var ifr = iframes[fi];
+                    if (!isVisibleIframe(ifr)) continue;
                     var ifrRect = ifr.getBoundingClientRect();
-                    if (ifrRect.width <= 5 || ifrRect.height <= 5) continue;
-                    var ifrStyle = window.getComputedStyle(ifr);
-                    if (ifrStyle.display === 'none' || ifrStyle.visibility === 'hidden') continue;
 
-                    var frameId = ifr.getAttribute('data-dino-frame') || ('f' + (fi + 1));
-                    ifr.setAttribute('data-dino-frame', frameId);
+                    var frameId = resolveVisibleIframeId(ifr);
+                    if (!frameId) continue;
                     processedFrameBoxes[frameId] = ifrRect;
 
                     try {
@@ -674,8 +672,8 @@
                 }
 
                 // Build compact markdown semantic summary for LLM prompt ingestion
-                var safeTitle = stripBreakoutTokens(document.title || 'Untitled');
-                var safeDisplayUrl = stripBreakoutTokens(displayUrl);
+                var safeTitle = stripBreakoutTokens(scrubSensitiveText(document.title || 'Untitled'));
+                var safeDisplayUrl = stripBreakoutTokens(scrubSensitiveText(displayUrl));
                 var headerParts = ['Page: ' + safeTitle];
                 if (targetFilter && resolvedTargetEl) headerParts.push('Target: ' + targetFilter);
                 if (depthLimit !== null) headerParts.push('MaxDepth: ' + depthLimit);
@@ -692,11 +690,11 @@
                     var out = {
                         id: item.id,
                         tag: item.tag,
-                        text: item.text || ''
+                        text: scrubSensitiveText(item.text || '')
                     };
                     if (includeCoordsFlag && item.bounds) out.bounds = item.bounds;
                     if (item.role && item.role !== item.tag && IMPLICIT_ROLES[item.tag] !== item.role) out.role = item.role;
-                    if (item.value !== null && item.value !== undefined && item.value !== '') out.value = item.value;
+                    if (item.value !== null && item.value !== undefined && item.value !== '') out.value = scrubSensitiveText(item.value);
                     if (item.type) out.type = item.type;
                     if (item.domId) out.domId = item.domId;
                     if (item.href) out.href = item.href;
@@ -752,8 +750,8 @@
                         if (c.length > 25) c = c.substring(0, 22) + '...';
                         desc += ' class="' + c + '"';
                     }
-                    if (item.text) desc += ' "' + item.text + '"';
-                    if (item.value) desc += ' value="' + item.value + '"';
+                    if (item.text) desc += ' "' + scrubSensitiveText(item.text) + '"';
+                    if (item.value) desc += ' value="' + scrubSensitiveText(item.value) + '"';
                     if (item.checked) desc += ' checked';
                     if (item.disabled) desc += ' disabled';
                     if (item.selected) desc += ' selected';
@@ -786,8 +784,8 @@
                 }
 
                 return {
-                    title: document.title || '',
-                    url: displayUrl,
+                    title: safeTitle === 'Untitled' && !(document.title || '') ? '' : safeTitle,
+                    url: safeDisplayUrl,
                     target: (targetFilter && resolvedTargetEl) ? targetFilter : null,
                     tracked: trackedInfo,
                     viewportWidth: vpW,

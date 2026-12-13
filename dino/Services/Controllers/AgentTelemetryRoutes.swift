@@ -638,6 +638,7 @@ extension DinoAgentServer {
                 activeTab.mockRoutes.removeAll(where: { ($0["url"] as? String) == pattern })
                 activeTab.mockRoutes.append(["url": pattern, "block": true])
                 activeTab.syncMockRoutes()
+                await activeTab.syncBlockedContentRules()
                 sendJSON(connection: connection, object: ["success": true, "routed": true, "action": "block", "pattern": pattern], origin: origin)
                 return true
             } else {
@@ -668,6 +669,7 @@ extension DinoAgentServer {
             activeTab.blockedURLPatterns.removeAll()
             activeTab.mockRoutes.removeAll()
             activeTab.syncMockRoutes()
+            await activeTab.syncBlockedContentRules()
             sendJSON(connection: connection, object: ["success": true, "cleared": true], origin: origin)
             return true
 
@@ -739,6 +741,7 @@ extension DinoAgentServer {
                 }
             }
             activeTab.syncMockRoutes()
+            await activeTab.syncBlockedContentRules()
             sendJSON(connection: connection, object: ["success": true, "blocked": true, "count": activeTab.blockedURLPatterns.count, "url": blockUrl, "patterns": activeTab.blockedURLPatterns], origin: origin)
             return true
 
@@ -753,6 +756,7 @@ extension DinoAgentServer {
             activeTab.blockedURLPatterns.removeAll()
             activeTab.mockRoutes.removeAll(where: { ($0["block"] as? Bool ?? false) })
             activeTab.syncMockRoutes()
+            await activeTab.syncBlockedContentRules()
             sendJSON(connection: connection, object: ["success": true, "cleared": true], origin: origin)
             return true
 
@@ -814,6 +818,6 @@ extension DinoAgentServer {
         if tokens.contains(where: { lk.contains($0) }) {
             return true
         }
-        return lk == "key" || lk == "pass" || lk == "jwt" || value.hasPrefix("eyJ")
+        return lk == "key" || lk == "pass" || lk == "jwt" || lk.contains("_key") || value.hasPrefix("eyJ") || value.hasPrefix("AKIA")
     }
 }

@@ -314,11 +314,13 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     var isPendingOfflineHTML: Bool = false
     weak var mockNavigation: WKNavigation? = nil
     var isPendingMockHTML: Bool = false
+    var supersededByMockSeq: Int = 0
     var pendingMockStatus: Int = 200
     var pendingMockBody: String? = nil
     var onDidFinishNavigation: (() -> Void)? = nil
     private weak var mockPageScript: WKUserScript? = nil
     private weak var mockClientScript: WKUserScript? = nil
+    private var blockedContentRuleList: WKContentRuleList? = nil
     private var savedInteractionState: Data? = nil
     private var historyCanGoBackCache: Bool = false
     private var historyCanGoForwardCache: Bool = false
@@ -359,6 +361,57 @@ final class Tab: NSObject, Identifiable, ObservableObject {
             mockPageScript = nil
             mockClientScript = nil
         }
+    }
+
+    private static func contentBlockerRegex(forGlob pattern: String) -> String {
+        let escapedSet = Set<Character>([".", "+", "(", ")", "[", "]", "^", "$", "|", "{", "}", "\\"])
+        var out = "^"
+        for ch in pattern {
+            if ch == "*" {
+                out += ".*"
+            } else if ch == "?" {
+                out += "."
+            } else if escapedSet.contains(ch) {
+                out.append("\\")
+                out.append(ch)
+            } else {
+                out.append(ch)
+            }
+        }
+        out += "$"
+        return out
+    }
+
+    /// Syncs `blockedURLPatterns` as a compiled `WKContentRuleList` so WebKit blocks subresources (`<script>`, `<img>`, `<link>`) at the network layer.
+    func syncBlockedContentRules() async {
+        guard let wv = webViewIfLoaded else { return }
+        let ucc = wv.configuration.userContentController
+        let ruleIdentifier = "dino-block-\(id.uuidString)"
+        if let existing = blockedContentRuleList {
+            ucc.remove(existing)
+            blockedContentRuleList = nil
+        }
+        guard !blockedURLPatterns.isEmpty else {
+            try? await WKContentRuleListStore.default()?.removeContentRuleList(forIdentifier: ruleIdentifier)
+            return
+        }
+        let rules: [[String: Any]] = blockedURLPatterns.map { pattern in
+            [
+                "trigger": ["url-filter": Self.contentBlockerRegex(forGlob: pattern)],
+                "action": ["type": "block"]
+            ]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: rules),
+              let jsonStr = String(data: data, encoding: .utf8),
+              let store = WKContentRuleListStore.default(),
+              let compiled = try? await store.compileContentRuleList(forIdentifier: ruleIdentifier, encodedContentRuleList: jsonStr) else {
+            return
+        }
+        if let curExisting = blockedContentRuleList {
+            ucc.remove(curExisting)
+        }
+        ucc.add(compiled)
+        blockedContentRuleList = compiled
     }
     private var navigationSeqMap: [ObjectIdentifier: Int] = [:]
 
@@ -433,6 +486,10 @@ final class Tab: NSObject, Identifiable, ObservableObject {
     func cleanupWebView(_ wv: BrowserWebView) {
         observers.forEach { $0.invalidate() }
         observers.removeAll()
+        if let blockedRule = blockedContentRuleList {
+            wv.configuration.userContentController.remove(blockedRule)
+            blockedContentRuleList = nil
+        }
         detachContentHandlers(from: wv.configuration.userContentController)
         wv.stopLoading()
         wv.navigationDelegate = nil
@@ -547,8 +604,13 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         if DinoHeadlessManager.isHeadless {
             DinoHeadlessManager.shared.attachTabWebView(webView)
         }
-        if !mockRoutes.isEmpty {
+        if !mockRoutes.isEmpty || !blockedURLPatterns.isEmpty {
             syncMockRoutes()
+            if !blockedURLPatterns.isEmpty {
+                Task { @MainActor [weak self] in
+                    await self?.syncBlockedContentRules()
+                }
+            }
         }
     }
 

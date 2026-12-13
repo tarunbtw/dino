@@ -795,22 +795,11 @@
                     if (targetTable) {
                         var headers = [];
                         var hasExplicitHeaders = Boolean(targetTable.tHead || targetTable.querySelector('tr:first-child th'));
-                        var firstRow = targetTable.querySelector('tr:first-child');
-                        var ths = targetTable.tHead
-                            ? targetTable.tHead.querySelectorAll('th, td')
-                            : (firstRow ? firstRow.querySelectorAll('th, td') : []);
-                        var treatFirstRowAsHeaders = hasExplicitHeaders;
-                        if (!treatFirstRowAsHeaders && firstRow && !firstRow.querySelector('a, button, input, select, textarea')) {
-                            treatFirstRowAsHeaders = true;
-                            for (var hChk = 0; hChk < ths.length; hChk++) {
-                                var chkTxt = (ths[hChk].innerText || ths[hChk].textContent || '').trim();
-                                if (chkTxt.length > 35 || /^\d+\.?$/.test(chkTxt)) {
-                                    treatFirstRowAsHeaders = false;
-                                    break;
-                                }
-                            }
-                        }
-                        if (treatFirstRowAsHeaders) {
+                        if (hasExplicitHeaders) {
+                            var firstRow = targetTable.querySelector('tr:first-child');
+                            var ths = targetTable.tHead
+                                ? targetTable.tHead.querySelectorAll('th, td')
+                                : (firstRow ? firstRow.querySelectorAll('th, td') : []);
                             for (var h = 0; h < ths.length; h++) {
                                 var hText = stripBreakoutTokens(scrubSensitiveText((ths[h].innerText || ths[h].textContent || '').trim()));
                                 headers.push(hText || ('col_' + (h + 1)));
@@ -820,7 +809,7 @@
                         var trs = targetTable.querySelectorAll('tbody tr, tr');
                         for (var r = 0; r < trs.length; r++) {
                             var tr = trs[r];
-                            if (treatFirstRowAsHeaders && r === 0 && (tr.querySelector('th') || !targetTable.tHead)) continue;
+                            if (hasExplicitHeaders && ((targetTable.tHead && targetTable.tHead.contains(tr)) || (r === 0 && tr.querySelector('th')))) continue;
                             var cells = tr.querySelectorAll('td');
                             if (cells.length === 0) continue;
                             var rowObj = {};

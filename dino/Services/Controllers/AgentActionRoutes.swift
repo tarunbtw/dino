@@ -331,7 +331,7 @@ extension DinoAgentServer {
         }
     }
 
-    private func sendPendingDialogConflict(pending: Tab.PendingDialog, activeTab: Tab, connection: DinoConnection, origin: String?) {
+    func sendPendingDialogConflict(pending: Tab.PendingDialog, activeTab: Tab, connection: DinoConnection, origin: String?) {
         var pDict: [String: Any] = [
             "type": pending.type.rawValue,
             "message": pending.message

@@ -371,12 +371,9 @@
                     var targets = [];
                     for (var fi = 0; fi < iframes.length; fi++) {
                         var ifr = iframes[fi];
-                        var rect = ifr.getBoundingClientRect();
-                        if (rect.width <= 5 || rect.height <= 5) continue;
-                        var style = window.getComputedStyle(ifr);
-                        if (style.display === 'none' || style.visibility === 'hidden') continue;
-                        var fId = ifr.getAttribute('data-dino-frame') || ('f' + (fi + 1));
-                        ifr.setAttribute('data-dino-frame', fId);
+                        if (!isVisibleIframe(ifr)) continue;
+                        var fId = resolveVisibleIframeId(ifr);
+                        if (!fId) continue;
                         targets.push({ ifr: ifr, frameId: fId });
                     }
                     if (targets.length === 0) {
@@ -456,15 +453,7 @@
                     if (frameTarget) {
                         var fId = frameTarget.frameId;
                         var eId = frameTarget.elementId;
-                        var ifr = document.querySelector('iframe[data-dino-frame="' + fId + '"]');
-                        if (!ifr && /^f\d+$/i.test(fId)) {
-                            var fIdx = parseInt(fId.substring(1), 10) - 1;
-                            var allIframes = document.querySelectorAll('iframe');
-                            if (fIdx >= 0 && fIdx < allIframes.length) {
-                                ifr = allIframes[fIdx];
-                                try { ifr.setAttribute('data-dino-frame', fId); } catch(e) {}
-                            }
-                        }
+                        var ifr = findVisibleIframeById(fId);
                         if (!ifr && this.findInTree) {
                             try {
                                 ifr = this.findInTree(document, 'iframe[data-dino-frame="' + fId + '"]') || (fId === 'f1' ? this.findInTree(document, 'iframe') : null);

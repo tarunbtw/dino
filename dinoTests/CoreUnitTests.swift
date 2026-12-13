@@ -883,16 +883,35 @@ final class CoreUnitTests: XCTestCase {
             XCTFail("Expected malformedRequest for header without colon")
         }
 
-        // 6. Sensitive secret key redaction matches api_token and variants uniformly
+        // 6. Sensitive secret key redaction matches api_token, aws_key, AKIA, and ghp_ uniformly
         XCTAssertTrue(DinoAgentServer.isSensitiveSecretKey("api_token"))
+        XCTAssertTrue(DinoAgentServer.isSensitiveSecretKey("aws_key", value: "AKIAIOSFODNN7EXAMPLE"))
         XCTAssertTrue(DinoAgentServer.isSensitiveSecretKey("access_token"))
         XCTAssertTrue(DinoAgentServer.isSensitiveSecretKey("password"))
         XCTAssertTrue(DinoAgentServer.isSensitiveSecretKey("custom_key", value: "eyJhbGciOiJIUzI1NiJ9"))
         XCTAssertFalse(DinoAgentServer.isSensitiveSecretKey("theme", value: "dark"))
 
+        let sanitizedJSON = DinoDOMSanitizer.sanitizeJSON([
+            "data": [["gh": "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "aws": "AKIAIOSFODNN7EXAMPLE"]]
+        ]) as? [String: Any]
+        let rows = sanitizedJSON?["data"] as? [[String: Any]]
+        XCTAssertEqual(rows?.first?["gh"] as? String, "[REDACTED_AUTH_TOKEN]")
+        XCTAssertEqual(rows?.first?["aws"] as? String, "[REDACTED_AUTH_TOKEN]")
+
         // 7. Route glob matcher supports SKILL.md '*/api/...' patterns and wildcard schemes
         XCTAssertTrue(Tab.matchesRoutePattern("http://127.0.0.1:18101/api/user", pattern: "*/api/user"))
         XCTAssertTrue(Tab.matchesRoutePattern("http://127.0.0.1:18101/api/mocked-endpoint?x=1", pattern: "*/api/mocked-endpoint*"))
         XCTAssertFalse(Tab.matchesRoutePattern("http://127.0.0.1:18101/other/path", pattern: "*/api/user"))
+
+        // 8. Unknown `dino tab <unknown>` subcommand rejects with exit code 1
+        XCTAssertThrowsError(
+            try DinoCLIClient.handleTabs(
+                args: DinoCLIClient.parseArguments(["tier"], command: "tab"),
+                port: nil,
+                socketPath: nil
+            )
+        ) { err in
+            XCTAssertEqual((err as? DinoCLIClient.CLIExitError)?.code, 1)
+        }
     }
 }
