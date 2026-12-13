@@ -340,16 +340,16 @@
                     });
                 }
 
-                // Cross-Origin / Nested Sub-Frame Piercing: aggregate elements from registered iframes
+                // Cross-Origin / Nested Sub-Frame Piercing: aggregate elements from registered frames
                 var iframes = [];
                 if (resolvedTargetEl) {
-                    if (resolvedTargetEl.tagName === 'IFRAME') {
+                    if (isFrameElement(resolvedTargetEl)) {
                         iframes = [resolvedTargetEl];
                     } else if (resolvedTargetEl.querySelectorAll) {
-                        iframes = Array.prototype.slice.call(resolvedTargetEl.querySelectorAll('iframe'));
+                        iframes = Array.prototype.slice.call(resolvedTargetEl.querySelectorAll(FRAME_SELECTOR));
                     }
                 } else {
-                    iframes = Array.prototype.slice.call(document.querySelectorAll('iframe'));
+                    iframes = Array.prototype.slice.call(document.querySelectorAll(FRAME_SELECTOR));
                 }
                 var processedFrameBoxes = {};
                 for (var fi = 0; fi < iframes.length; fi++) {
@@ -658,7 +658,7 @@
                 if (!isolateState) {
                     this._lastTrackedIds = curTrackedIds;
                     if (!targetFilter && typeof this._buildSnapshotMap === 'function') {
-                        var snapMap = this._buildSnapshotMap(results);
+                        var snapMap = this._buildSnapshotMap(viewportOnly ? summaryCandidates : results);
                         if (!this._lastSnapshotMapByMode) this._lastSnapshotMapByMode = {};
                         this._lastSnapshotMapByMode[viewportOnly ? 'vp' : 'full'] = snapMap;
                         this._lastSnapshotMap = snapMap;

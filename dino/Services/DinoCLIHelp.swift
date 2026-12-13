@@ -46,7 +46,7 @@ extension DinoCLIManager {
         Daemon & Worker Options:
           --profile <type>    Browser profile partition: agent (default), ephemeral, user
           --proxy <url>       HTTP or SOCKS5 proxy URL (for start/headless)
-          --idle-timeout <s>  Worker auto-reap idle countdown in seconds (default: 60)
+          --idle-timeout <s>  Worker auto-reap idle countdown in seconds (ephemeral: 60s; agent: disabled)
           --no-reap           Disable auto-reaping idle shutdown
           --port <port>       Explicit loopback HTTP port (default: auto-allocated)
           --socket <path>     Explicit Unix domain socket path

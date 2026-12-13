@@ -573,8 +573,8 @@ final class DinoAgentServer: ObservableObject {
         return tab
     }
 
-    func requireTab(id: String? = nil, connection: DinoConnection, origin: String?, errorMessage: String? = nil) -> Tab? {
-        guard let tab = resolveTab(id: id) else {
+    func requireTab(id: String? = nil, hydrateIfCold: Bool = true, connection: DinoConnection, origin: String?, errorMessage: String? = nil) -> Tab? {
+        guard let tab = resolveTab(id: id, hydrateIfCold: hydrateIfCold) else {
             let msg: String
             let code: String
             if let errorMessage = errorMessage {

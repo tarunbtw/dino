@@ -234,7 +234,7 @@ extension DinoCLIManager {
     ) -> TargetEndpoint {
         if let s = explicitSocket {
             let matchingWorker = getRunningWorkers().first(where: { $0.socketPath == s })
-            let p = explicitPort ?? matchingWorker?.port ?? (s.contains("worker-") ? 9223 : DinoAgentServer.defaultPort)
+            let p = explicitPort ?? matchingWorker?.port ?? 0
             return TargetEndpoint(socketPath: s, port: p, targetType: "custom")
         }
         if let p = explicitPort {
@@ -248,7 +248,7 @@ extension DinoCLIManager {
         if preferGUI {
             return TargetEndpoint(
                 socketPath: guiPID != nil ? DinoUnixSocketBridge.defaultSocketPath : nil,
-                port: DinoAgentServer.defaultPort,
+                port: guiPID != nil ? DinoAgentServer.defaultPort : 0,
                 targetType: "gui"
             )
         }

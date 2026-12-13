@@ -38,11 +38,19 @@ extension DinoCLIClient {
         allowAutoSpawn: Bool = false
     ) throws -> HTTPResponse {
         let isStrictWorker = (port == 0 && socketPath == nil)
+        if activePreferGUI && DinoCLIManager.getRunningGUIPID() == nil {
+            emitError("dino: Dino GUI is not running. Launch the Dino app or omit --gui.")
+            throw CLIExitError(code: 1)
+        }
         // Respect explicit --port when --socket was omitted instead of silently routing to default GUI socket
         if !isStrictWorker && (socketPath != nil || port == nil) {
             let sock = socketPath ?? DinoUnixSocketBridge.defaultSocketPath
             if let resp = sendUnixSocketRequest(method: method, path: path, body: body, socketPath: sock, timeoutSeconds: timeoutSeconds) {
                 return resp
+            }
+            if activeTargetExplicit && socketPath != nil && (port == nil || port == 0) {
+                emitError("dino: Failed to connect to explicit socket '\(sock)'.")
+                throw CLIExitError(code: 1)
             }
         }
 

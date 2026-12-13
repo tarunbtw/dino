@@ -206,31 +206,7 @@ extension DinoAgentServer {
             let contentWorld: WKContentWorld = (worldParam == "page") ? .page : .defaultClient
 
             let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
-            let scriptToRun: String
-            let statementPrefixes = ["return ", "return;", "return(", "throw ", "const ", "let ", "var ", "if ", "for ", "while ", "switch ", "try ", "function ", "class "]
-            let startsWithStatement = statementPrefixes.contains { trimmed.hasPrefix($0) }
-            if startsWithStatement {
-                scriptToRun = trimmed
-            } else if trimmed.hasPrefix("(") || (!trimmed.contains(";") && !trimmed.contains("\n")) {
-                scriptToRun = "return (\(trimmed));"
-            } else {
-                let parts: [String]
-                if trimmed.contains("\n") {
-                    parts = trimmed.split(separator: "\n").map(String.init)
-                } else {
-                    parts = trimmed.split(separator: ";").map(String.init)
-                }
-                if let last = parts.last?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !last.isEmpty,
-                   !statementPrefixes.contains(where: { last.hasPrefix($0) }) {
-                    let cleanLast = last.hasSuffix(";") ? String(last.dropLast()) : last
-                    let separator = trimmed.contains("\n") ? "\n" : "; "
-                    let prefix = parts.dropLast().joined(separator: separator)
-                    scriptToRun = prefix.isEmpty ? "return (\(cleanLast));" : "\(prefix)\(separator)return (\(cleanLast));"
-                } else {
-                    scriptToRun = trimmed
-                }
-            }
+            let scriptToRun = DinoAgentServer.prepareEvalScript(trimmed)
 
             enum EvalRaceResult: @unchecked Sendable {
                 case evaluated(Any?)
@@ -346,5 +322,39 @@ extension DinoAgentServer {
             "lastDialog": (activeTab.lastDialog as Any?) ?? NSNull(),
             "pendingDialog": pDict
         ], origin: origin)
+    }
+
+    static func prepareEvalScript(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return trimmed }
+
+        let statementPrefixes = [
+            "return ", "return;", "return(", "throw ", "const ", "let ", "var ",
+            "if ", "if(", "for ", "for(", "while ", "while(", "switch ", "switch(",
+            "try ", "try{", "function ", "async function ", "class ", "}", "//", "/*"
+        ]
+
+        if trimmed.hasPrefix("(") || (!trimmed.contains(";") && !trimmed.contains("\n")) {
+            if statementPrefixes.contains(where: { trimmed.hasPrefix($0) }) {
+                return trimmed
+            }
+            return "return await (\(trimmed));"
+        }
+
+        let isMultiline = trimmed.contains("\n")
+        let separator = isMultiline ? "\n" : "; "
+        var parts = trimmed.split(separator: isMultiline ? "\n" : ";").map(String.init)
+        while let tail = parts.last?.trimmingCharacters(in: .whitespacesAndNewlines), tail.isEmpty {
+            parts.removeLast()
+        }
+
+        if let last = parts.last?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !last.isEmpty,
+           !statementPrefixes.contains(where: { last.hasPrefix($0) }) {
+            let cleanLast = last.hasSuffix(";") ? String(last.dropLast()) : last
+            let prefix = parts.dropLast().joined(separator: separator)
+            return prefix.isEmpty ? "return await (\(cleanLast));" : "\(prefix)\(separator)return await (\(cleanLast));"
+        }
+        return trimmed
     }
 }

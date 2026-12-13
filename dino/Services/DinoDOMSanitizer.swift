@@ -88,6 +88,11 @@ nonisolated enum DinoDOMSanitizer {
             with: "",
             options: [.regularExpression, .caseInsensitive]
         )
+        clean = clean.replacingOccurrences(
+            of: #"<\|(?:im_start|im_end)\|>(?:\s*system)?|\[/?INST\]"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
         return clean
     }
 

@@ -163,8 +163,9 @@ extension DinoCLIClient {
             }
             let bodyData = try? JSONSerialization.data(withJSONObject: ["tabId": resolvedId, "tier": tierVal])
             let resp = try request(method: "POST", path: "/tabs/tier", body: bodyData, socketPath: socketPath, port: port)
-            _ = try validateActionResponse(resp, command: "tab tier")
-            emitOutput("Tab \(resolvedId) tier -> \(tierVal)")
+            let json = try validateActionResponse(resp, command: "tab tier")
+            let appliedTier = (json["tier"] as? String) ?? tierVal
+            emitOutput("Tab \(resolvedId) tier -> \(appliedTier)")
             return
         }
 
@@ -253,6 +254,11 @@ extension DinoCLIClient {
             let json = try validateActionResponse(resp, command: "window close")
             emitOutput("Closed window: \(json["closedWindowId"] as? String ?? "")")
             return
+        }
+
+        if let unknownSub = sub, !unknownSub.isEmpty, unknownSub != "list" {
+            emitError("dino window: unknown subcommand '\(unknownSub)'. Expected list, new, focus, or close.")
+            throw CLIExitError(code: 1)
         }
 
         let resp = try request(method: "GET", path: "/windows", socketPath: socketPath, port: port)

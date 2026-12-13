@@ -703,6 +703,7 @@ final class Tab: NSObject, Identifiable, ObservableObject {
 
     private static let contentHandlerSpecs: [(name: String, world: WKContentWorld)] = [
         ("dinoConsole", .page),
+        ("dinoConsole", .defaultClient),
         ("dinoNetwork", .page),
         ("dinoNetwork", .defaultClient),
         ("dinoInspect", .defaultClient),

@@ -29,7 +29,7 @@
             if (root.shadowRoot) {
                 collectNodes(root.shadowRoot, list, opts);
             }
-            var selector = INTERACTIVE_SELECTOR + ', iframe';
+            var selector = INTERACTIVE_SELECTOR + ', ' + FRAME_SELECTOR;
             try {
                 var found = root.querySelectorAll(selector);
                 for (var i = 0; i < found.length; i++) {
@@ -363,7 +363,7 @@
             // Actively synchronize and scan all visible subframes (fixes async timing and in-frame navigation)
             syncSubframes: function(timeoutMs) {
                 return new Promise(function(resolve) {
-                    var iframes = document.querySelectorAll('iframe');
+                    var iframes = document.querySelectorAll(FRAME_SELECTOR);
                     if (!iframes || iframes.length === 0) {
                         resolve({ count: 0 });
                         return;
@@ -456,7 +456,7 @@
                         var ifr = findVisibleIframeById(fId);
                         if (!ifr && this.findInTree) {
                             try {
-                                ifr = this.findInTree(document, 'iframe[data-dino-frame="' + fId + '"]') || (fId === 'f1' ? this.findInTree(document, 'iframe') : null);
+                                ifr = this.findInTree(document, frameByIdSelector(fId)) || (fId === 'f1' ? this.findInTree(document, FRAME_SELECTOR) : null);
                             } catch(e) {}
                         }
                         function lookupFrameElementRect(baseLeft, baseTop, fData) {
@@ -487,10 +487,10 @@
                         }
                         if (!ifr && fId.indexOf('.') !== -1) {
                             var rootFid = fId.split('.')[0];
-                            var rootIfr = document.querySelector('iframe[data-dino-frame="' + rootFid + '"]');
+                            var rootIfr = document.querySelector(frameByIdSelector(rootFid));
                             if (!rootIfr && /^f\d+$/i.test(rootFid)) {
                                 var rIdx = parseInt(rootFid.substring(1), 10) - 1;
-                                var rootIfrs = document.querySelectorAll('iframe');
+                                var rootIfrs = document.querySelectorAll(FRAME_SELECTOR);
                                 if (rIdx >= 0 && rIdx < rootIfrs.length) rootIfr = rootIfrs[rIdx];
                             }
                             var nestedData = window.__dino_frames && window.__dino_frames[fId];
@@ -643,7 +643,7 @@
                         if (n.shadowRoot) {
                             var sFound = this.findInTree(n.shadowRoot, sel);
                             if (sFound) return sFound;
-                        } else if (n.tagName === 'IFRAME') {
+                        } else if (isFrameElement(n)) {
                             try {
                                 var fDoc = n.contentDocument || (n.contentWindow ? n.contentWindow.document : null);
                                 if (fDoc) {
@@ -665,10 +665,10 @@
                     if (frameTarget) {
                         var fId = frameTarget.frameId;
                         var eId = frameTarget.elementId;
-                        var ifr = document.querySelector('iframe[data-dino-frame="' + fId + '"]');
+                        var ifr = document.querySelector(frameByIdSelector(fId));
                         if (!ifr && fId.indexOf('f') === 0) {
                             var fIdx = parseInt(fId.substring(1), 10) - 1;
-                            var allIfrs = document.querySelectorAll('iframe');
+                            var allIfrs = document.querySelectorAll(FRAME_SELECTOR);
                             if (fIdx >= 0 && fIdx < allIfrs.length) ifr = allIfrs[fIdx];
                         }
                         if (ifr) {

@@ -164,12 +164,17 @@ extension DinoCLIClient {
             return
         }
         let bodyFilter = args.stringOption(["--body", "-b"])
+        let bodyFilterIndex = bodyFilter.flatMap { Int($0) }
         var printedCount = 0
         for (idx, e) in entries.enumerated() {
             let method = e["method"] as? String ?? "GET"
             let url = e["url"] as? String ?? ""
-            if let bf = bodyFilter, !bf.isEmpty, "\(idx)" != bf && !url.contains(bf) {
-                continue
+            if let bf = bodyFilter, !bf.isEmpty {
+                if let targetIdx = bodyFilterIndex {
+                    if idx != targetIdx { continue }
+                } else if !url.contains(bf) {
+                    continue
+                }
             }
             printedCount += 1
             let status = e["status"] as? Int ?? 0
@@ -222,10 +227,16 @@ extension DinoCLIClient {
             let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj)
             let waitTimeoutSecs = max(5, (timeout / 1000) + 5)
             let resp = try request(method: "POST", path: "/downloads/wait", body: bodyData, timeoutSeconds: waitTimeoutSecs, socketPath: socketPath, port: port)
-            guard resp.statusCode == 200, let json = resp.jsonObject else {
-                let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
+            let json = resp.jsonObject
+            let ok = resp.statusCode == 200 && ((json?["success"] as? Bool) ?? true)
+            guard ok, let json else {
+                let errMsg = (json?["error"] as? String) ?? (json?["message"] as? String) ?? resp.bodyString
                 emitError("dino downloads: \(errMsg)")
                 throw CLIExitError(code: 1)
+            }
+            if args.boolFlag(["--json", "-j"]) {
+                emitOutput(resp.bodyString)
+                return
             }
             if let path = json["path"] as? String {
                 emitOutput("Downloaded: \(path)")

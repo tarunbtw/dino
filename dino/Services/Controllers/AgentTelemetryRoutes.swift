@@ -817,7 +817,7 @@ extension DinoAgentServer {
 
     static func isSensitiveSecretKey(_ key: String, value: String = "") -> Bool {
         let lk = key.lowercased()
-        let tokens = ["token", "secret", "password", "passwd", "passcode", "api_key", "apikey", "private_key", "auth", "sessionid"]
+        let tokens = ["token", "secret", "password", "passwd", "passcode", "api_key", "apikey", "private_key", "auth", "sessionid", "session_id", "session-id", "sess_id", "connect.sid", "csrf"]
         if tokens.contains(where: { lk.contains($0) }) {
             return true
         }

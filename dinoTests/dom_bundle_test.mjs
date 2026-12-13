@@ -156,7 +156,7 @@ function createHarness(elements = []) {
   html.children.push(head, body);
 
   const docQueryAll = (sel) => {
-    if (sel === 'iframe') return [];
+    if (sel === 'iframe' || sel === 'iframe, frame') return [];
     if (sel === 'label[for]') return [];
     if (sel === '#__dino_badges_layer') return [];
     if (sel === '*') return elements;
@@ -580,7 +580,7 @@ test('extract expands container card children, snap strips untrusted_web_page ta
 
   // Nested frame f2.1 routes via window.__dino_frames['f2.1'].source EVEN when top-level f1 & f2 iframes exist
   sandbox.document.querySelectorAll = (sel) => {
-    if (sel === 'iframe') {
+    if (sel === 'iframe' || sel === 'iframe, frame') {
       return [
         { contentWindow: { postMessage() { throw new Error('must not route f2.1 to f1'); } }, getAttribute: () => 'f1', setAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) },
         { contentWindow: { postMessage() { throw new Error('must not route f2.1 to f2'); } }, getAttribute: () => 'f2', setAttribute() {}, getBoundingClientRect: () => ({ left: 20, top: 40, width: 300, height: 200 }) },
@@ -671,11 +671,11 @@ test('extract expands container card children, snap strips untrusted_web_page ta
     return { display: 'block', visibility: 'visible', opacity: '1', pointerEvents: 'auto' };
   };
   sandbox.document.querySelector = (sel) => {
-    if (sel === 'iframe[data-dino-frame="f1"]') return visibleAttr === 'f1' ? visibleIfr : null;
-    if (sel === 'iframe[data-dino-frame="f2"]') return null;
+    if (sel.includes('data-dino-frame="f1"')) return visibleAttr === 'f1' ? visibleIfr : null;
+    if (sel.includes('data-dino-frame="f2"')) return null;
     return null;
   };
-  sandbox.document.querySelectorAll = (sel) => (sel === 'iframe' ? [hiddenIfr, visibleIfr] : []);
+  sandbox.document.querySelectorAll = (sel) => ((sel === 'iframe' || sel === 'iframe, frame') ? [hiddenIfr, visibleIfr] : []);
   sandbox.window.__dino_frames = {};
   const visSnapClick = await dino.performAction({ type: 'click', elementId: 'f1:e1' });
   assert.equal(visSnapClick.success, true);
@@ -753,4 +753,55 @@ test('diff isolates full vs viewport baselines, waitForStability respects short 
   const pUpload = await dino.performAction({ action: 'upload', target: '#note', paths: ['/tmp/a.txt'] });
   assert.equal(pUpload.success, false);
   assert.equal(pUpload.code, 'INVALID_TARGET');
+});
+
+test('getCssSelector disambiguates shared radio [name] via [value] and frame helpers recognize HTML4 <frame>', async () => {
+  const radioSmall = makeElement('input', { type: 'radio', name: 'size', value: 'small' });
+  const radioMed = makeElement('input', { type: 'radio', name: 'size', value: 'medium' });
+  const frameEl = makeElement('frame', { src: 'frame_a.html' });
+  const posted = [];
+  frameEl.contentWindow = {
+    postMessage(msg) {
+      posted.push(msg);
+    },
+  };
+
+  const { dino, sandbox } = createHarness([radioSmall, radioMed, frameEl]);
+  sandbox.window.__dino_playbook_recording = true;
+  sandbox.document.querySelectorAll = (sel) => {
+    if (sel === 'iframe, frame') return [frameEl];
+    if (sel === 'input[name="size"]') return [radioSmall, radioMed];
+    if (sel === 'input[name="size"][value="medium"]') return [radioMed];
+    if (sel === 'input[name="size"][value="small"]') return [radioSmall];
+    if (sel === '*') return [radioSmall, radioMed, frameEl];
+    return [];
+  };
+  sandbox.document.querySelector = (sel) => sandbox.document.querySelectorAll(sel)[0] || null;
+  sandbox.document.elementFromPoint = () => radioMed;
+
+  const res = await dino.performAction({ type: 'click', selector: 'input[name="size"][value="medium"]' });
+  assert.equal(res.success, true);
+  assert.equal(res.selector, 'input[name="size"][value="medium"]');
+
+  dino.getSemanticTree({ limit: 10 });
+  assert.equal(posted.length, 1, 'HTML4 <frame> must receive __dino_frame_request_scan');
+  assert.equal(posted[0].frameId, 'f1');
+});
+
+test('snap -v followed by diff -v does not falsely report offscreen elements removed, and empty extract includes mode', () => {
+  const inVp = makeElement('button', { id: 'in-vp', text: 'InView' });
+  const offVp = makeElement('button', { id: 'off-vp', text: 'OffView' });
+  offVp.getBoundingClientRect = () => ({ left: 10, top: 2400, width: 100, height: 30, right: 110, bottom: 2430 });
+
+  const { dino, sandbox } = createHarness([inVp, offVp]);
+  sandbox.window.innerHeight = 800;
+
+  dino.getSemanticTree({ viewportOnly: true });
+  const diffRes = dino.getDiff({ viewportOnly: true });
+  assert.equal(diffRes.hasBaseline, true);
+  assert.equal(diffRes.removedCount, 0, 'snap -v followed by diff -v must not report offscreen elements removed');
+
+  const emptyRec = createHarness([]).dino.extract(null, 'records');
+  assert.equal(emptyRec.success, false);
+  assert.ok(emptyRec.message.includes('records'), `expected mode in message, got: ${emptyRec.message}`);
 });

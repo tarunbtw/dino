@@ -28,6 +28,13 @@ extension DinoAgentServer {
             return extractTabId(queryItem: { queryItem?($0) }, bodyJSON: json, pathTabId: pathTabId)
         }
 
+        func resolveOptionalTab(_ explicitId: String?, fallback: () -> Tab?) -> Tab? {
+            if let explicitId, !explicitId.isEmpty {
+                return self.resolveTab(id: explicitId)
+            }
+            return fallback()
+        }
+
         switch (method, cleanPath) {
         case ("GET", "/windows"):
             let coordinator = AppWindowCoordinator.shared
@@ -78,7 +85,13 @@ extension DinoAgentServer {
                 return true
             }
             let json = bodyData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-            let uuid = ((json?["windowId"] as? String) ?? queryItem?("windowId")).flatMap(UUID.init(uuidString:)) ?? AppWindowCoordinator.shared.activeWindowId
+            let rawId = ((json?["windowId"] as? String) ?? queryItem?("windowId"))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let uuid: UUID?
+            if let rawId, !rawId.isEmpty {
+                uuid = UUID(uuidString: rawId)
+            } else {
+                uuid = AppWindowCoordinator.shared.activeWindowId
+            }
             guard let uuid, AppWindowCoordinator.shared.closeWindow(id: uuid) else {
                 sendError(connection: connection, status: "404 Not Found", code: "WINDOW_NOT_FOUND", message: "Window not found", origin: origin)
                 return true
@@ -215,9 +228,7 @@ extension DinoAgentServer {
                 json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any]
             }
             let targetTabId = extractTargetTabId(json: json)
-            let targetTab = targetTabId.flatMap { self.resolveTab(id: $0, hydrateIfCold: false) } ?? store.activeTab
-            guard let tab = targetTab else {
-                sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "Tab not found: \(targetTabId ?? "unknown")", origin: origin)
+            guard let tab = requireTab(id: targetTabId, hydrateIfCold: false, connection: connection, origin: origin) else {
                 return true
             }
             guard let tierStr = (json?["tier"] as? String) ?? queryItem?("tier"),
@@ -234,7 +245,7 @@ extension DinoAgentServer {
                 json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any]
             }
             let targetTabId = extractTargetTabId(json: json)
-            let targetTab = targetTabId.flatMap { self.resolveTab(id: $0) } ?? store.ghostTabs.first
+            let targetTab = resolveOptionalTab(targetTabId) { store.ghostTabs.first }
             guard let tab = targetTab else {
                 sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "No tab found to split: \(targetTabId ?? "unknown")", origin: origin)
                 return true
@@ -255,7 +266,7 @@ extension DinoAgentServer {
                 json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any]
             }
             let targetTabId = extractTargetTabId(json: json)
-            let targetTab = targetTabId.flatMap { self.resolveTab(id: $0) } ?? store.ghostTabs.first
+            let targetTab = resolveOptionalTab(targetTabId) { store.ghostTabs.first }
             guard let tab = targetTab else {
                 sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "No ghost tab found to promote: \(targetTabId ?? "unknown")", origin: origin)
                 return true
@@ -282,7 +293,7 @@ extension DinoAgentServer {
                 return true
             }
             let targetTabId = extractTargetTabId(json: json)
-            let targetTab = targetTabId.flatMap { self.resolveTab(id: $0) } ?? store.ghostTabs.first ?? store.activeTab
+            let targetTab = resolveOptionalTab(targetTabId) { store.ghostTabs.first ?? store.activeTab }
             guard let tab = targetTab else {
                 sendError(connection: connection, status: "404 Not Found", code: "TAB_NOT_FOUND", message: "No tab found for PiP: \(targetTabId ?? "unknown")", origin: origin)
                 return true
@@ -446,6 +457,16 @@ extension DinoAgentServer {
         }
         switch newTier {
         case .cold:
+            if tab.url == nil || tab.isBlank || tab.isInternalPage {
+                sendError(
+                    connection: connection,
+                    status: "409 Conflict",
+                    code: "EMPTY_OR_INTERNAL_TAB_CANNOT_FREEZE",
+                    message: "Cannot freeze an empty, blank, or internal tab to 'cold'.",
+                    origin: origin
+                )
+                return
+            }
             tab.dehydrateToCold(force: true)
         case .hot:
             tab.hydrateToHot()

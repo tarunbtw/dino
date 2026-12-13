@@ -236,7 +236,8 @@ enum WebKitPool {
             maskNative(console.error, 'error');
         })();
         """
-        ucc.addUserScript(WKUserScript(source: consoleInterceptor, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        ucc.addUserScript(WKUserScript(source: consoleInterceptor, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        ucc.addUserScript(WKUserScript(source: consoleInterceptor, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
 
         // Capture fetch and XMLHttpRequest network activity for Dino DevX Network Tab
         let networkInterceptor = """
@@ -725,7 +726,7 @@ enum WebKitPool {
                             }
                         }
                         try {
-                            var nested = document.querySelectorAll('iframe');
+                            var nested = document.querySelectorAll('iframe, frame');
                             var nVisibleIdx = 0;
                             for (var ni = 0; ni < nested.length; ni++) {
                                 var nIfr = nested[ni];

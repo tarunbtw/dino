@@ -888,7 +888,7 @@
                     return { success: true, mode: 'records', count: records.length, data: records };
                 }
 
-                return { success: false, code: 'NO_DATA_EXTRACTED', message: 'No extractable data found with selector: ' + (selector || 'auto') };
+                return { success: false, code: 'NO_DATA_EXTRACTED', message: 'No extractable data found with selector: ' + (selector || mode || 'auto') };
             }
         };
 

@@ -8,11 +8,22 @@
 
         var INTERACTIVE_SELECTOR = 'a, button, input, textarea, select, details, summary, h1, h2, h3, h4, h5, h6, img, li, p, td, th, pre, code, blockquote, canvas, [draggable], [ondragstart], [ondrop], [id*="hit"], [id*="drag"], [id*="drop"], [class*="drag"], [class*="drop"], [class*="dropzone"], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="combobox"], [role="menuitem"], [role="tab"], [role="switch"], [role="option"], [role="heading"], [role="listitem"], [role="status"], [role="alert"], [role="cell"], [tabindex]:not([tabindex="-1"]), [contenteditable="true"], [oncontextmenu], [data-contextmenu], [data-context-menu], [contextmenu], [aria-haspopup="menu"], [onclick], [data-toggle], [data-action], [data-target], [data-pages], [class*="sidebar"], [class*="hamburger"], [class*="nav-toggle"], [class*="menu-toggle"], [class*="navbar-toggler"]';
 
+        var FRAME_SELECTOR = 'iframe, frame';
+
+        function isFrameElement(el) {
+            return Boolean(el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME'));
+        }
+
+        function frameByIdSelector(fId) {
+            return 'iframe[data-dino-frame="' + fId + '"], frame[data-dino-frame="' + fId + '"]';
+        }
+
         function stripBreakoutTokens(str) {
             if (!str || typeof str !== 'string') return '';
             return str
                 .replace(/<!--\s*(?:BEGIN|END)\s+UNTRUSTED\s+WEB\s+CONTENT[^>]*-->/gi, '')
-                .replace(/<\/?\s*untrusted_web_page[^>]*>/gi, '');
+                .replace(/<\/?\s*untrusted_web_page[^>]*>/gi, '')
+                .replace(/<\|(?:im_start|im_end)\|>(?:\s*system)?|\[\/?INST\]/gi, '');
         }
 
         function isVisibleIframe(ifr) {
@@ -28,7 +39,7 @@
             if (!ifr) return null;
             var existing = ifr.getAttribute && ifr.getAttribute('data-dino-frame');
             if (existing) return existing;
-            var all = document.querySelectorAll('iframe');
+            var all = document.querySelectorAll(FRAME_SELECTOR);
             var visIdx = 0;
             for (var i = 0; i < all.length; i++) {
                 if (!isVisibleIframe(all[i])) continue;
@@ -44,11 +55,11 @@
 
         function findVisibleIframeById(fId) {
             if (!fId) return null;
-            var ifr = document.querySelector('iframe[data-dino-frame="' + fId + '"]');
+            var ifr = document.querySelector(frameByIdSelector(fId));
             if (ifr) return ifr;
             if (/^f\d+$/i.test(fId)) {
                 var targetIdx = parseInt(fId.substring(1), 10);
-                var all = document.querySelectorAll('iframe');
+                var all = document.querySelectorAll(FRAME_SELECTOR);
                 var visIdx = 0;
                 for (var i = 0; i < all.length; i++) {
                     if (!isVisibleIframe(all[i])) continue;
@@ -173,7 +184,7 @@
             if (!node || !node.tagName) return false;
             var tag = node.tagName.toLowerCase();
             if (tag !== 'div' && tag !== 'span' && tag !== 'article' && tag !== 'section') return false;
-            if (node.querySelector && node.querySelector('a, button, input, textarea, select, details, canvas, iframe')) return false;
+            if (node.querySelector && node.querySelector('a, button, input, textarea, select, details, canvas, iframe, frame')) return false;
             if (node.querySelector && node.querySelector('div, p, ul, ol, table, form, h1, h2, h3, h4, h5, h6')) return false;
             if (tag === 'div' && node.children && node.children.length === 1 && node.children[0].tagName === 'SPAN') return false;
             var txt = (node.innerText || node.textContent || '').trim();
@@ -293,23 +304,42 @@
         }
 
         // Computes a deterministic, persistent CSS selector for an element
+        function isUniqueSelector(sel) {
+            try { return document.querySelectorAll(sel).length === 1; } catch(e) { return false; }
+        }
+
+        function escapeCssValue(val) {
+            return (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(val) : String(val);
+        }
+
         function getCssSelector(el) {
             if (!el || el.nodeType !== 1) return null;
+            var tag = el.tagName.toLowerCase();
             if (el.id) {
-                return '#' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.id) : el.id);
+                var idSel = '#' + escapeCssValue(el.id);
+                if (isUniqueSelector(idSel)) return idSel;
             }
             var testId = el.getAttribute('data-testid') || el.getAttribute('data-test');
             if (testId) {
                 var attr = el.hasAttribute('data-testid') ? 'data-testid' : 'data-test';
-                return '[' + attr + '="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(testId) : testId) + '"]';
+                var tidSel = '[' + attr + '="' + escapeCssValue(testId) + '"]';
+                if (isUniqueSelector(tidSel)) return tidSel;
             }
             var name = el.getAttribute('name');
             if (name) {
-                return el.tagName.toLowerCase() + '[name="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(name) : name) + '"]';
+                var escName = escapeCssValue(name);
+                var nameSel = tag + '[name="' + escName + '"]';
+                if (isUniqueSelector(nameSel)) return nameSel;
+                var valAttr = el.getAttribute('value');
+                if (valAttr !== null) {
+                    var nameValSel = nameSel + '[value="' + escapeCssValue(valAttr) + '"]';
+                    if (isUniqueSelector(nameValSel)) return nameValSel;
+                }
             }
             var ariaLabel = el.getAttribute('aria-label');
             if (ariaLabel) {
-                return el.tagName.toLowerCase() + '[aria-label="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(ariaLabel) : ariaLabel) + '"]';
+                var ariaSel = tag + '[aria-label="' + escapeCssValue(ariaLabel) + '"]';
+                if (isUniqueSelector(ariaSel)) return ariaSel;
             }
             var path = [];
             var curr = el;
@@ -405,7 +435,7 @@
 
             if (!destEl) {
                 destEl = document.elementFromPoint(destX, destY);
-                if (destEl && destEl.tagName === 'IFRAME') {
+                if (destEl && isFrameElement(destEl)) {
                     try {
                         var fDoc = destEl.contentDocument || (destEl.contentWindow ? destEl.contentWindow.document : null);
                         if (fDoc) {
@@ -538,7 +568,7 @@
                     if (!e.data || typeof e.data !== 'object') return;
                     if (e.data.type === '__dino_frame_report') {
                         if (!window.__dino_bridge_nonce || e.data.__nonce !== window.__dino_bridge_nonce) return;
-                        var iframes = document.querySelectorAll('iframe');
+                        var iframes = document.querySelectorAll(FRAME_SELECTOR);
                         var matchedId = null;
                         for (var i = 0; i < iframes.length; i++) {
                             try {

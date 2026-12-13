@@ -184,7 +184,7 @@ extension DinoCLIClient {
                 DinoDOMSanitizer.sanitize(text: json["text"] as? String ?? "")
             ).trimmingCharacters(in: .whitespacesAndNewlines)
             let snippet = textStr.count > 40 ? String(textStr.prefix(37)) + "..." : textStr
-            emitOutput("[\(ref)] role: \(roleStr) tag: <\(tagStr)> text: \"\(snippet)\"")
+            emitOutput(DinoDOMSanitizer.wrapUntrusted("[\(ref)] role: \(roleStr) tag: <\(tagStr)> text: \"\(snippet)\"", source: "find"))
         }
         return
     }

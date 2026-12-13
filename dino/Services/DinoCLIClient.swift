@@ -36,15 +36,30 @@ enum DinoCLIClient {
 
     nonisolated(unsafe) static var outputSink: ((_ message: String, _ isError: Bool) -> Void)?
 
+    static func writePOSIX(fd: Int32, text: String) {
+        let utf8 = Array(text.utf8)
+        var offset = 0
+        while offset < utf8.count {
+            let written = utf8.withUnsafeBufferPointer { buf in
+                Darwin.write(fd, buf.baseAddress! + offset, utf8.count - offset)
+            }
+            if written > 0 {
+                offset += written
+            } else if written < 0 && errno == EINTR {
+                continue
+            } else {
+                // EPIPE or closed descriptor: stop quietly without throwing Obj-C NSFileHandle exceptions.
+                return
+            }
+        }
+    }
+
     static func emitError(_ message: String) {
         if let sink = outputSink {
             sink(message, true)
             return
         }
-        let text = "\(message)\n"
-        if let data = text.data(using: .utf8) {
-            FileHandle.standardError.write(data)
-        }
+        writePOSIX(fd: STDERR_FILENO, text: "\(message)\n")
     }
 
     static func emitOutput(_ message: String) {
@@ -52,10 +67,7 @@ enum DinoCLIClient {
             sink(message, false)
             return
         }
-        let text = "\(message)\n"
-        if let data = text.data(using: .utf8) {
-            FileHandle.standardOutput.write(data)
-        }
+        writePOSIX(fd: STDOUT_FILENO, text: "\(message)\n")
     }
 
     // MARK: - Argument Parsing
@@ -371,7 +383,7 @@ enum DinoCLIClient {
             Options:
               --profile <type>         Profile partition: agent (default), ephemeral, user
               --proxy <url>            HTTP or SOCKS5 proxy URL
-              --idle-timeout <s>       Auto-reap idle countdown in seconds (default: 60)
+              --idle-timeout <s>       Auto-reap idle countdown in seconds (ephemeral: 60s; agent: disabled)
               --no-reap                Disable auto-reaping idle shutdown
               --port <port>            Explicit loopback HTTP port
               --socket <path>          Explicit Unix domain socket path
@@ -931,7 +943,7 @@ enum DinoCLIClient {
             Options:
               --profile <type>         Profile partition: agent (default), ephemeral, user
               --proxy <url>            HTTP or SOCKS5 proxy URL (e.g. http://127.0.0.1:8080)
-              --idle-timeout <s>       Auto-reap idle countdown in seconds (default: 60)
+              --idle-timeout <s>       Auto-reap idle countdown in seconds (ephemeral: 60s; agent: disabled)
               --no-reap                Disable auto-reaping idle shutdown
               --port <port>            Explicit loopback HTTP port (default: auto-allocated)
               --socket <path>          Explicit Unix domain socket path
@@ -985,7 +997,7 @@ enum DinoCLIClient {
             Options:
               --profile <type>         Profile partition: agent (default), ephemeral, user
               --proxy <url>            HTTP or SOCKS5 proxy URL
-              --idle-timeout <s>       Auto-reap idle countdown in seconds (default: 60)
+              --idle-timeout <s>       Auto-reap idle countdown in seconds (ephemeral: 60s; agent: disabled)
               --no-reap                Disable auto-reaping idle shutdown
               --port <port>            Explicit loopback HTTP port
               --socket <path>          Explicit Unix domain socket path
