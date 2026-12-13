@@ -66,10 +66,11 @@ extension Tab: WKScriptMessageHandler {
             let duration = dict["duration"] as? Int ?? 0
             let type = dict["type"] as? String ?? "fetch"
             let error = dict["error"] as? String
-            let responseBody = dict["body"] as? String
+            let rawBody = dict["body"] as? String
+            let responseBody = rawBody.map { $0.count > 16384 ? String($0.prefix(16384)) + "... [truncated]" : $0 }
             let entry = NetworkEntry(method: method, url: url, status: status, durationMs: duration, type: type, error: error, responseBody: responseBody)
-            if self.networkEntries.count > 400 {
-                self.networkEntries.removeFirst(50)
+            if self.networkEntries.count >= 150 {
+                self.networkEntries.removeFirst(self.networkEntries.count - 120)
             }
             self.networkEntries.append(entry)
             var netPayload: [String: Any] = [

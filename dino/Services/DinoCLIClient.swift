@@ -123,7 +123,7 @@ enum DinoCLIClient {
                             values: ["--role", "-r", "--text", "--selector", "-s"])
         let dialog = spec(["--policy", "--response", "--tab"], values: ["--policy", "--response"])
         let ext = spec(["--tab"])
-        let tabs = spec(["--wait", "-w"])
+        let tabs = spec(["--wait", "-w", "--json", "-j"])
         let evalSpec = spec(["--world", "--tab"], values: ["--world"])
         let shot = spec(["--clip", "-c", "--element", "-e", "--labeled", "-l", "--tab", "--crop", "--som-crop", "--scale", "--full-page", "--fullpage"],
                         values: ["--clip", "-c", "--element", "-e", "--scale"])
@@ -135,7 +135,7 @@ enum DinoCLIClient {
         let storage = spec(["--tab", "--json", "-j", "--raw", "--session", "--type", "-t"], values: ["--type", "-t"])
         let console = spec(["--tab", "--level", "-l", "--clear", "-c", "--json", "-j"], values: ["--level", "-l"])
         let network = spec(["--tab", "--filter", "-f", "--body", "-b", "--clear", "-c", "--json", "-j"], values: ["--filter", "-f", "--body", "-b"])
-        let cookies = spec(["--domain", "-d", "--path", "--secure", "--all-domains", "--all", "-a", "--tab", "--json", "-j"], values: ["--domain", "-d", "--path"])
+        let cookies = spec(["--domain", "-d", "--path", "--secure", "--all-domains", "--all", "-a", "--raw", "--tab", "--json", "-j"], values: ["--domain", "-d", "--path"])
         let downloads = spec(["--wait", "-w", "--timeout", "-t", "--delete", "-d", "--clear", "--json", "-j", "--filename", "-f"], values: ["--timeout", "-t", "--delete", "-d", "--filename", "-f"])
         let token = spec(["--header", "-H", "--json", "-j"])
         let playbook = spec(["--tab", "--wait", "-w", "--name", "--var", "-V", "--param"], values: ["--name", "--wait", "-w", "--var", "-V", "--param"])
@@ -608,6 +608,10 @@ enum DinoCLIClient {
               new [url]                Open a new tab (optionally navigating to URL)
               close [id|idx]           Close a tab by index or ID (default: active tab)
               focus <id|idx>           Switch active focus to a tab (alias: switch)
+              tier <id|idx> <tier>     Set tab memory tier: hot, warm, or cold
+
+            Options:
+              -j, --json               Output raw JSON (includes openerTabId & tier details)
             """)
 
         case "windows", "window":
@@ -779,6 +783,7 @@ enum DinoCLIClient {
               -a, --all, --all-domains Include cookies across all domains
               --path <path>            Cookie path (default: /)
               --secure                 Mark cookie as secure
+              --raw                    Include unredacted secret cookie values
               -j, --json               Output raw JSON
               --tab <id|idx>           Target specific tab by index or ID
             """)
@@ -892,8 +897,8 @@ enum DinoCLIClient {
             Intercept, mock, or block network requests matching URL glob patterns.
 
             Subcommands:
-              block <pattern>          Block network requests matching pattern (e.g. '*://*.ads.com/**')
-              mock <pattern> [body]    Mock response body and status code (default: 200)
+              block <pattern>          Block requests matching pattern incl. <script>/subresources
+              mock <pattern> [body]    Mock fetch()/XHR/main-frame response body & status (default: 200)
               list                     List active routing and blocking rules
               clear                    Clear all active network routes
 

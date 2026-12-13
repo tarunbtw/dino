@@ -21,6 +21,9 @@ enum DinoProfileManager {
     static let agentProfileUUID = UUID(uuidString: "A9E77C20-562F-4C2E-8E28-861A7C20719A")!
 
     @MainActor
+    private static let ephemeralProfileStore = WKWebsiteDataStore.nonPersistent()
+
+    @MainActor
     static var defaultProfile: DinoProfileType = .user
 
     @MainActor
@@ -29,7 +32,7 @@ enum DinoProfileManager {
         case .user:
             return WKWebsiteDataStore.default()
         case .ephemeral:
-            return WKWebsiteDataStore.nonPersistent()
+            return ephemeralProfileStore
         case .agent:
             return WKWebsiteDataStore(forIdentifier: agentProfileUUID)
         }

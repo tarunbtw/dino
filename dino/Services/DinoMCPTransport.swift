@@ -80,7 +80,7 @@ nonisolated extension DinoMCPServer {
         completion(data, contentType, statusCode, error)
     }
 
-    static func respondTool(id: Any?, res: Any?, error: String?) {
+    static func respondTool(id: Any?, res: Any?, error: String?, untrustedSource: String? = nil) {
         if let error = error {
             if let dict = res as? [String: Any],
                let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]),
@@ -91,14 +91,19 @@ nonisolated extension DinoMCPServer {
             }
             return
         }
-        if let dict = res as? [String: Any] {
-            if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]),
-               let str = String(data: data, encoding: .utf8) {
-                sendToolText(id: id, text: str, isError: dict["success"] as? Bool == false)
-                return
-            }
+        let isErr = (res as? [String: Any])?["success"] as? Bool == false
+        var outText: String
+        if let dict = res as? [String: Any],
+           let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]),
+           let str = String(data: data, encoding: .utf8) {
+            outText = str
+        } else {
+            outText = "\(res ?? "")"
         }
-        sendToolText(id: id, text: "\(res ?? "")", isError: false)
+        if let src = untrustedSource, !isErr {
+            outText = DinoDOMSanitizer.wrapUntrusted(outText, source: src)
+        }
+        sendToolText(id: id, text: outText, isError: isErr)
     }
 
     static func sendToolText(id: Any?, text: String, isError: Bool = false) {

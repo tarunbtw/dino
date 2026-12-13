@@ -658,7 +658,10 @@
                 if (!isolateState) {
                     this._lastTrackedIds = curTrackedIds;
                     if (!targetFilter && typeof this._buildSnapshotMap === 'function') {
-                        this._lastSnapshotMap = this._buildSnapshotMap(results);
+                        var snapMap = this._buildSnapshotMap(results);
+                        if (!this._lastSnapshotMapByMode) this._lastSnapshotMapByMode = {};
+                        this._lastSnapshotMapByMode[viewportOnly ? 'vp' : 'full'] = snapMap;
+                        this._lastSnapshotMap = snapMap;
                     }
                 }
 

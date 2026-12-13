@@ -557,8 +557,8 @@ final class BrowserStore: ObservableObject {
     }
 
     // MARK: - Memory Governor (Tiered Tab Virtualization)
-    static let maxActiveWarmTabs = 8
-    static let maxHeadlessWarmTabs = 6
+    static let maxActiveWarmTabs = 5
+    static let maxHeadlessWarmTabs = 2
 
     /// Enforces the concurrency memory governor: preserves active and recent tabs in Hot/Warm tiers
     /// while virtualizing oldest idle background tabs to Cold tier to cap RAM usage.
@@ -602,9 +602,16 @@ final class BrowserStore: ObservableObject {
                 recentlyClosedTabs.removeLast()
             }
         }
+        let dataStoreToTrim = tabs.count <= 3 ? tab.webViewIfLoaded?.configuration.websiteDataStore : nil
         tabSnapshots.removeValue(forKey: id)
         tab.cleanup()
         ExtensionManager.shared.didCloseTab(id: id)
+        if let ds = dataStoreToTrim {
+            URLCache.shared.removeAllCachedResponses()
+            Task { @MainActor in
+                await ds.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast)
+            }
+        }
 
         // Dissolve any split pair containing this tab and record partner
         var nextActiveFromSplit: UUID? = nil
@@ -675,7 +682,9 @@ final class BrowserStore: ObservableObject {
         }
         if tabs.contains(where: { $0.id == id }), activeTabId != id {
             let previousActiveId = activeTabId
-            captureActiveTabSnapshot()
+            if !isHeadlessMode {
+                captureActiveTabSnapshot()
+            }
             withAnimation(.easeInOut(duration: 0.18)) {
                 activeTabId = id
             }

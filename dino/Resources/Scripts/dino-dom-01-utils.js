@@ -135,9 +135,13 @@
                 var directChild = node.querySelector('input[type="file"]');
                 if (directChild) return directChild;
             }
-            // Check enclosing form or dropzone container
-            if (node.closest) {
-                var container = node.closest('form, [class*="drop"], [class*="upload"], [id*="drop"], [id*="upload"], section, div');
+            // Check enclosing form or explicit upload/dropzone container only for upload triggers (not plain text nodes like <p>/<span>)
+            var nodeTag = (node.tagName || '').toLowerCase();
+            var nodeRole = (node.getAttribute && node.getAttribute('role') || '').toLowerCase();
+            var nodeHint = ((node.className || '') + ' ' + (node.id || '')).toLowerCase();
+            var isTrigger = (nodeTag === 'button' || nodeTag === 'a' || nodeRole === 'button' || nodeHint.indexOf('drop') !== -1 || nodeHint.indexOf('upload') !== -1);
+            if (isTrigger && node.closest) {
+                var container = node.closest('form, [class*="drop"], [class*="upload"], [id*="drop"], [id*="upload"]');
                 if (container && container.querySelector) {
                     var containerInput = container.querySelector('input[type="file"]');
                     if (containerInput) return containerInput;

@@ -725,3 +725,32 @@ test('extract expands container card children, snap strips untrusted_web_page ta
     { col_1: 'Model-2', col_2: '$999' },
   ]);
 });
+
+test('diff isolates full vs viewport baselines, waitForStability respects short timeout, and non-trigger p blocks upload hijack', async () => {
+  const onBtn = makeElement('button', { id: 'on-btn', text: 'Visible' });
+  const offBtn = makeElement('button', { id: 'off-btn', text: 'Offscreen' });
+  offBtn.getBoundingClientRect = () => ({ left: 10, top: 2000, width: 100, height: 30, right: 110, bottom: 2030 });
+  const plainP = makeElement('p', { id: 'note', text: 'Upload instructions' });
+  const siblingFile = makeElement('input', { id: 'file-in', type: 'file' });
+  plainP.closest = () => ({ querySelector: () => siblingFile });
+
+  const { dino, sandbox } = createHarness([onBtn, offBtn, plainP, siblingFile]);
+  sandbox.window.innerHeight = 800;
+
+  // Full baseline followed by diff -v uses viewport baseline independently (no false removal of offBtn)
+  dino.getDiff({ viewportOnly: false });
+  const firstVpDiff = dino.getDiff({ viewportOnly: true });
+  assert.equal(firstVpDiff.hasBaseline, false, 'viewport diff after full baseline initializes separate viewport baseline');
+  const secondVpDiff = dino.getDiff({ viewportOnly: true });
+  assert.equal(secondVpDiff.hasBaseline, true);
+  assert.equal(secondVpDiff.removedCount, 0, 'viewport diff must not falsely remove offscreen nodes');
+
+  // Short timeout (200ms) with quietMs=250 completes cleanly on quiescent DOM instead of timing out
+  const stab = await dino.waitForStability(250, 200);
+  assert.equal(stab.success, true);
+
+  // Plain <p> inside same form does NOT hijack sibling <input type="file">
+  const pUpload = await dino.performAction({ action: 'upload', target: '#note', paths: ['/tmp/a.txt'] });
+  assert.equal(pUpload.success, false);
+  assert.equal(pUpload.code, 'INVALID_TARGET');
+});

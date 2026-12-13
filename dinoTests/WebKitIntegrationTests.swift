@@ -407,4 +407,33 @@ final class WebKitIntegrationTests: XCTestCase {
         let loaded = try? await tab.webViewIfLoaded?.evaluateJavaScript("Boolean(window.__scriptLoaded)") as? Bool
         XCTAssertNotEqual(loaded, true, "Blocked script pattern must prevent <script> subresource execution via WKContentRuleList")
     }
+
+    func testHeadlessMemoryGovernorEnforcesTwoWarmCapAndDehydratesOlderTabs() async throws {
+        let store = BrowserStore(headless: true)
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("dino-mem-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        var createdTabs: [Tab] = []
+        for idx in 0..<5 {
+            let fileURL = tmpDir.appendingPathComponent("p\(idx).html")
+            try "<html><title>P\(idx)</title><body><p>Page \(idx)</p></body></html>".write(to: fileURL, atomically: true, encoding: .utf8)
+            let t = store.newTab(url: fileURL, isIncognito: true, isGhost: false, select: true)
+            createdTabs.append(t)
+        }
+        defer {
+            for t in createdTabs { store.closeTab(id: t.id) }
+        }
+
+        // Allow navigation/governor callbacks to settle cleanly
+        try await Task.sleep(nanoseconds: 350_000_000)
+        for t in createdTabs {
+            _ = await t.driver.waitForNavigationSettled(timeout: 2.0)
+        }
+        store.enforceMemoryGovernor()
+
+        let loadedCount = store.tabs.filter { $0.webViewIfLoaded != nil }.count
+        XCTAssertLessThanOrEqual(loadedCount, BrowserStore.maxHeadlessWarmTabs, "Headless store should retain at most maxHeadlessWarmTabs (\(BrowserStore.maxHeadlessWarmTabs)) live WKWebViews")
+        XCTAssertEqual(BrowserStore.maxHeadlessWarmTabs, 2)
+    }
 }

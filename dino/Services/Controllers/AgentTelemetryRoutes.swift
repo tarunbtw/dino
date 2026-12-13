@@ -39,7 +39,7 @@ extension DinoAgentServer {
         sendJSON(connection: connection, object: ["success": true, "deletedCount": deletedCount, "domain": host], origin: origin)
     }
 
-    func executeGetCookies(tab: Tab, targetDomain: String?, allDomains: Bool, connection: DinoConnection, origin: String?) async {
+    func executeGetCookies(tab: Tab, targetDomain: String?, allDomains: Bool, shouldRedact: Bool = true, connection: DinoConnection, origin: String?) async {
         let cookieStore = tab.webView.configuration.websiteDataStore.httpCookieStore
         let allCookies = await cookieStore.allCookies()
         let host = (targetDomain?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? tab.url?.host ?? ""
@@ -49,9 +49,10 @@ extension DinoAgentServer {
             let cleanDomain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
             return cleanHost.isEmpty || cleanDomain == cleanHost || cleanHost.hasSuffix("." + cleanDomain) || cleanDomain.hasSuffix("." + cleanHost)
         }.map { cookie -> [String: Any] in
+            let safeValue = (shouldRedact && Self.isSensitiveSecretKey(cookie.name, value: cookie.value)) ? "[REDACTED]" : cookie.value
             var dict: [String: Any] = [
                 "name": cookie.name,
-                "value": cookie.value,
+                "value": safeValue,
                 "domain": cookie.domain,
                 "path": cookie.path,
                 "isSecure": cookie.isSecure,
@@ -75,7 +76,8 @@ extension DinoAgentServer {
         switch (method, cleanPath) {
         case ("GET", "/cookies"):
             guard let activeTab = requireTab(id: routeTabId, connection: connection, origin: origin) else { return true }
-            await executeGetCookies(tab: activeTab, targetDomain: queryItem("domain"), allDomains: queryBool("allDomains"), connection: connection, origin: origin)
+            let shouldRedact = queryItem("redact") != "false" && queryItem("raw") != "true"
+            await executeGetCookies(tab: activeTab, targetDomain: queryItem("domain"), allDomains: queryBool("allDomains"), shouldRedact: shouldRedact, connection: connection, origin: origin)
             return true
 
         case ("POST", "/cookies"):
@@ -100,7 +102,8 @@ extension DinoAgentServer {
             }
 
             if action == "get" {
-                await executeGetCookies(tab: activeTab, targetDomain: targetDomain, allDomains: allDomains, connection: connection, origin: origin)
+                let shouldRedact = queryItem("redact") != "false" && queryItem("raw") != "true" && (json["raw"] as? Bool != true)
+                await executeGetCookies(tab: activeTab, targetDomain: targetDomain, allDomains: allDomains, shouldRedact: shouldRedact, connection: connection, origin: origin)
                 return true
             }
 

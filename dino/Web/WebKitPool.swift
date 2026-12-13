@@ -23,12 +23,10 @@ enum WebKitPool {
     static func makeConfiguration(profile: DinoProfileType? = nil, isIncognito: Bool = false) -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
         let effectiveProfile = profile ?? DinoProfileManager.defaultProfile
-        if isIncognito || effectiveProfile == .ephemeral {
+        if isIncognito {
             config.websiteDataStore = WKWebsiteDataStore.nonPersistent()
-        } else if effectiveProfile == .agent {
-            config.websiteDataStore = DinoProfileManager.websiteDataStore(for: .agent)
         } else {
-            config.websiteDataStore = WKWebsiteDataStore.default()
+            config.websiteDataStore = DinoProfileManager.websiteDataStore(for: effectiveProfile)
         }
 
         if let proxyStr = DinoHeadlessManager.shared.proxyURLString,
@@ -368,7 +366,9 @@ enum WebKitPool {
                                         isError: true,
                                         error: 'Blocked by client'
                                     });
-                                    throw new TypeError('Failed to fetch (blocked by client)');
+                                    const blockErr = new TypeError('Failed to fetch (blocked by client)');
+                                    blockErr.__dinoLogged = true;
+                                    throw blockErr;
                                 }
                                 const mockStatus = matched.status || 200;
                                 const rawBody = matched.responseBody !== undefined ? matched.responseBody : (matched.body !== undefined ? matched.body : '');
@@ -415,15 +415,17 @@ enum WebKitPool {
                         });
                         return res;
                     } catch(err) {
-                        const duration = Math.round(performance.now() - startTime);
-                        sendNet({
-                            method: method,
-                            url: url,
-                            status: 0,
-                            duration: duration,
-                            type: 'fetch',
-                            error: err ? err.message : 'Network error'
-                        });
+                        if (!err || !err.__dinoLogged) {
+                            const duration = Math.round(performance.now() - startTime);
+                            sendNet({
+                                method: method,
+                                url: url,
+                                status: 0,
+                                duration: duration,
+                                type: 'fetch',
+                                error: err ? err.message : 'Network error'
+                            });
+                        }
                         throw err;
                     } finally {
                         window.__dino_inflight_count = Math.max(0, (window.__dino_inflight_count || 1) - 1);

@@ -491,10 +491,11 @@ final class Tab: NSObject, Identifiable, ObservableObject {
             blockedContentRuleList = nil
         }
         detachContentHandlers(from: wv.configuration.userContentController)
-        wv.stopLoading()
         wv.navigationDelegate = nil
         wv.uiDelegate = nil
         wv.tab = nil
+        wv.stopLoading()
+        wv.loadHTMLString("", baseURL: nil)
         wv.removeFromSuperview()
     }
     
@@ -643,9 +644,17 @@ final class Tab: NSObject, Identifiable, ObservableObject {
         self.historyCanGoBackCache = wv.canGoBack
         self.historyCanGoForwardCache = wv.canGoForward
         self.savedInteractionState = wv.interactionState as? Data
+        // Drop cached response bodies & WebKit memory cache when dehydrating idle tabs to curb RAM growth.
+        networkEntries = networkEntries.map {
+            $0.responseBody == nil ? $0 : NetworkEntry(id: $0.id, method: $0.method, url: $0.url, status: $0.status, durationMs: $0.durationMs, timestamp: $0.timestamp, type: $0.type, error: $0.error, responseBody: nil)
+        }
+        let ds = wv.configuration.websiteDataStore
         cleanupWebView(wv)
         self._webView = nil
         updateNavigationState()
+        Task { @MainActor in
+            await ds.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast)
+        }
     }
 
     /// Rehydrates a cold tab back into the active foreground tier.

@@ -149,17 +149,40 @@ extension DinoCLIClient {
             return
         }
 
+        if sub == "tier" {
+            guard args.positionals.count >= 3 else {
+                emitError("dino tab tier: target and tier required (e.g. 'dino tab tier 1 cold')")
+                throw CLIExitError(code: 1)
+            }
+            let target = args.positionals[1]
+            let tierVal = args.positionals[2].lowercased()
+            guard ["hot", "warm", "cold"].contains(tierVal),
+                  let resolvedId = try resolveTabId(target, port: port, socketPath: socketPath) else {
+                emitError("dino tab tier: invalid target '\(target)' or tier '\(tierVal)' (expected hot, warm, or cold)")
+                throw CLIExitError(code: 1)
+            }
+            let bodyData = try? JSONSerialization.data(withJSONObject: ["tabId": resolvedId, "tier": tierVal])
+            let resp = try request(method: "POST", path: "/tabs/tier", body: bodyData, socketPath: socketPath, port: port)
+            _ = try validateActionResponse(resp, command: "tab tier")
+            emitOutput("Tab \(resolvedId) tier -> \(tierVal)")
+            return
+        }
+
         if let unknownSub = sub, !unknownSub.isEmpty, unknownSub != "list" {
-            emitError("dino tab: unknown subcommand '\(unknownSub)'. Expected list, new, focus, switch, or close.")
+            emitError("dino tab: unknown subcommand '\(unknownSub)'. Expected list, new, focus, switch, tier, or close.")
             throw CLIExitError(code: 1)
         }
 
-        // Default: list all tabs in clean tabular form
+        // Default: list all tabs in clean tabular form (or JSON with -j/--json)
         let resp = try request(method: "GET", path: "/tabs", socketPath: socketPath, port: port)
         guard resp.statusCode == 200, let json = resp.jsonObject, let tabs = json["tabs"] as? [[String: Any]] else {
             let errMsg = (resp.jsonObject?["error"] as? String) ?? resp.bodyString
             emitError("dino tabs: \(errMsg)")
             throw CLIExitError(code: 1)
+        }
+        if args.boolFlag(["--json", "-j"]) {
+            emitOutput(resp.bodyString)
+            return
         }
 
         if tabs.isEmpty {
@@ -408,6 +431,7 @@ extension DinoCLIClient {
         if let tid = resolvedTid { queryParts.append("tabId=\(encodeQueryComponent(tid))") }
         if let d = args.stringOption(["--domain", "-d"]) { queryParts.append("domain=\(encodeQueryComponent(d))") }
         if args.boolFlag(["--all-domains", "--all", "-a"]) { queryParts.append("allDomains=true") }
+        if args.boolFlag(["--raw"]) { queryParts.append("raw=true") }
         let qStr = queryParts.isEmpty ? "" : "?" + queryParts.joined(separator: "&")
 
         switch sub {

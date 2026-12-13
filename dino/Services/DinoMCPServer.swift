@@ -30,7 +30,8 @@ nonisolated final class DinoMCPServer {
     static let workQueue: OperationQueue = {
         let q = OperationQueue()
         q.name = "dino.mcp.worker"
-        q.maxConcurrentOperationCount = 8
+        // Ponytail: Execute pipelined stdin JSON-RPC calls sequentially so navigate/act/extract preserve causal order.
+        q.maxConcurrentOperationCount = 1
         return q
     }()
     static let inflightLock = NSLock()
@@ -274,9 +275,9 @@ nonisolated final class DinoMCPServer {
     }
 
     static func executeTool(name: String, args: [String: Any], id: Any?, requestState: RequestState? = nil) {
-        func respondIfActive(_ res: Any?, _ err: String?) {
+        func respondIfActive(_ res: Any?, _ err: String?, untrustedSource: String? = nil) {
             if requestState?.isCancelled == true { return }
-            respondTool(id: id, res: res, error: err)
+            respondTool(id: id, res: res, error: err, untrustedSource: untrustedSource)
         }
 
         switch name {
@@ -355,9 +356,7 @@ nonisolated final class DinoMCPServer {
                 }
                 let summary = dict["summary"] as? String ?? ""
                 let tokens = dict["tokenEstimate"] as? Int ?? 0
-                let urlStr = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: dict["url"] as? String ?? ""))
-                let title = DinoDOMSanitizer.stripBreakoutTokens(DinoDOMSanitizer.sanitize(text: dict["title"] as? String ?? ""))
-                let text = "=== Dino Semantic Perception ===\nTokens: ~\(tokens)\nURL: \(urlStr)\nTitle: \(title)\n\n\(summary)"
+                let text = "=== Dino Semantic Perception ===\nTokens: ~\(tokens)\n\n\(summary)"
                 sendToolText(id: id, text: text)
             }
 
@@ -368,7 +367,7 @@ nonisolated final class DinoMCPServer {
 
         case "dino_extract":
             callDino(method: "POST", path: "/extract", body: args) { res, err in
-                respondIfActive(res, err)
+                respondIfActive(res, err, untrustedSource: "extract")
             }
 
         case "dino_action":
@@ -491,7 +490,7 @@ nonisolated final class DinoMCPServer {
 
         case "dino_evaluate":
             callDino(method: "POST", path: "/evaluate", body: args) { res, err in
-                respondIfActive(res, err)
+                respondIfActive(res, err, untrustedSource: "evaluate")
             }
 
         case "dino_dialog":

@@ -50,11 +50,11 @@
                     var badgeLeft = Math.max(0, Math.min(vpW - 60, b.x));
                     var badgeTop = (b.y >= 14) ? (b.y - 12) : Math.max(0, b.y + 2);
 
-                    // Spatial collision avoidance: skip if another badge is within 12px horizontally and 10px vertically
+                    // Spatial collision avoidance: skip if another badge is within 26px horizontally and 14px vertically
                     var collides = false;
                     for (var oi = 0; oi < occupiedBoxes.length; oi++) {
                         var ob = occupiedBoxes[oi];
-                        if (Math.abs(badgeLeft - ob.x) < 12 && Math.abs(badgeTop - ob.y) < 10) {
+                        if (Math.abs(badgeLeft - ob.x) < 26 && Math.abs(badgeTop - ob.y) < 14) {
                             collides = true;
                             break;
                         }
@@ -92,8 +92,8 @@
             // 5. Waits for DOM mutation quiescence (stability)
             waitForStability: function(quietMs, timeoutMs) {
                 return new Promise(function(resolve) {
-                    var quiet = quietMs || 250;
                     var maxWait = timeoutMs || 5000;
+                    var quiet = Math.min(quietMs || 250, Math.max(40, Math.floor(maxWait * 0.6)));
                     var lastMutationTime = performance.now();
                     var mutationCount = 0;
                     var intervalTimer = null;
@@ -125,6 +125,17 @@
                     }
 
                     maxTimer = setTimeout(function() {
+                        for (var oi = 0; oi < observers.length; oi++) {
+                            try {
+                                var records = observers[oi].takeRecords();
+                                if (records && records.length > 0) recordMutation(records.length);
+                            } catch(e) {}
+                        }
+                        var isReady = (document.readyState === 'complete' || document.readyState === 'interactive');
+                        if (isReady && (mutationCount === 0 || (performance.now() - lastMutationTime) >= quiet)) {
+                            done({ success: true, message: 'DOM stabilized (' + mutationCount + ' mutations observed)', mutations: mutationCount });
+                            return;
+                        }
                         done({ success: false, reason: 'timeout', message: 'Exceeded max wait of ' + maxWait + 'ms (' + mutationCount + ' mutations observed)', mutations: mutationCount });
                     }, maxWait);
 
@@ -247,6 +258,7 @@
             // Computes compact DOM mutation diff between sequential actions
             getDiff: function(options) {
                 options = options || {};
+                var modeKey = options.viewportOnly ? 'vp' : 'full';
                 var snap = this.getSemanticTree({
                     limit: -1,
                     viewportOnly: options.viewportOnly || false,
@@ -256,7 +268,11 @@
                 var currentElements = (snap && snap.elements) ? snap.elements : [];
                 var currentMap = this._buildSnapshotMap(currentElements);
 
-                var prevMap = this._lastSnapshotMap;
+                if (!this._lastSnapshotMapByMode) this._lastSnapshotMapByMode = {};
+                var prevMap = this._lastSnapshotMapByMode[modeKey] || null;
+                if (!prevMap && !options.viewportOnly && this._lastSnapshotMap && !this._lastSnapshotMapByMode.vp) {
+                    prevMap = this._lastSnapshotMap;
+                }
                 var hasBaseline = Boolean(prevMap);
                 var added = [];
                 var removed = [];
@@ -303,6 +319,7 @@
                     added = currentElements.slice(0, Math.min(25, currentElements.length));
                 }
 
+                this._lastSnapshotMapByMode[modeKey] = currentMap;
                 this._lastSnapshotMap = currentMap;
 
                 var lines = [];
@@ -831,7 +848,7 @@
                 }
 
                 // 3. Repeated card / list records extraction
-                var targetSelector = selector || 'article, [role="article"], .item, .card, li';
+                var targetSelector = selector || 'article, [role="article"], tr.athing, .item, .card, li';
                 var matched = [];
                 try {
                     matched = document.querySelectorAll(targetSelector);

@@ -44,7 +44,7 @@ All commands run via `dino <command> [options]`. Global driver flags: `--tab <id
 | **PDF Export**  | `dino pdf [file\|-]` | Exports vector PDF artifact (`-` for stdout pipe) | **0 tokens** |
 | **Extract**     | `dino extract [sel] [--mode <mode>]` | Extracts structured data (`auto`, `table`, `jsonld`, `records`) directly | **0 tokens** |
 | **Session**     | `dino session <save\|restore> [name\|path]`| Exports / restores cookies & storage in Playwright JSON format | Minimal |
-| **Cookies**     | `dino cookies [get\|set\|clear] [name val]` | Inspect, set (`-d <domain>`, `--path`, `--secure`), or clear domain cookies (`--all`) | Minimal |
+| **Cookies**     | `dino cookies [get\|set\|clear] [name val]` | Inspect (`--raw` unmasked), set (`-d <domain>`, `--path`, `--secure`), or clear (`--all`) | Minimal |
 | **Wait**        | `dino wait [ms\|sel\|url] [--mode <mode>]` | Awaits settlement (`auto`, `stability`, `selector`, `networkidle`, `navigation`, `url`, `text`, `state`, `timeout`; `--url`/`--text`/`--selector`/`--duration`) | Minimal |
 | **Dialog** | `dino dialog [accept\|dismiss\|wait] [--response s]`| Inspect or configure JS alert/confirm/prompt policy and prompt reply | Minimal |
 | **Upload** | `dino upload <eN> <filepath...>`| Stage and set files on file input | Minimal |
@@ -52,13 +52,13 @@ All commands run via `dino <command> [options]`. Global driver flags: `--tab <id
 | **Console** | `dino console [log\|warn\|error] [--clear]` | Inspect or clear page console entries (`--json`) | Minimal |
 | **Network** | `dino network [status] [--body [idx\|url]]` | Inspect in-flight & completed HTTP requests (`--body <filter>` narrows to matches, `--clear`, `--json`) | Minimal |
 | **Downloads** | `dino downloads [list\|last\|dir\|wait\|delete <f>]` | Track, wait (`wait [--filename f] [--timeout ms]`), or delete (`delete <f>` / `--delete <f>`) files | Minimal |
-| **Tabs** | `dino tabs` | Lists open tabs (`* [idx] uuid url - "title"`) and popup `openerTabId` in JSON | Minimal |
-| **Tab Actions**| `dino tab <new [url]\|focus\|switch <id\|idx>\|close [id\|idx]>` | Open (`-w`), focus/switch, or close tabs | Minimal |
+| **Tabs** | `dino tabs [-j]` | Lists open tabs (`* [idx] uuid url - "title"`) and popup `openerTabId` in JSON | Minimal |
+| **Tab Actions**| `dino tab <new [url]\|focus\|switch\|tier\|close>` | Open (`-w`), focus/switch, set tier (`hot\|warm\|cold`), or close tabs | Minimal |
 | **Windows** | `dino windows` / `dino window <new\|focus\|close>` | List windows, or open/focus/close multi-windows (GUI mode) | Minimal |
 | **Extensions** | `dino ext [enable\|disable\|toggle <id>]` | List installed WebExtensions or toggle enabled state | Minimal |
 | **JavaScript** | `dino eval "<script>" [--world page]`| Evaluates JS (`isolated` world default, or `page`) | Minimal |
 | **Playbook** | `dino playbook <subcmd>` | `record <n>`, `stop`, `run <n> [--var k=v]`, `list`, `export`, `rm` | **0 LLM tokens** |
-| **Route / Mock**| `dino route <subcmd>` | `block <pat>`, `mock <pat> [body] [--status N]`, `list`, `clear` | 0 latency |
+| **Route / Mock**| `dino route <subcmd>` | `block <pat>` (incl. `<script>`/subresources), `mock <pat> [body]` (`fetch`/XHR/main-frame), `list`, `clear` | 0 latency |
 | **Auth Token** | `dino token [--header\|--json]` | Prints agent Bearer token (`--header` formats `Authorization: Bearer ...`) | Minimal |
 | **HITL** | `dino hitl [status\|resolve]` | Checks security challenge state or unblocks automation | Minimal |
 | **MCP** | `dino mcp [install\|config]` | Run stdio MCP server, print JSON snippet, or register in AI clients | Minimal |
@@ -125,7 +125,7 @@ dino route mock "*/api/user" '{"name":"Alice","tier":"enterprise"}'
 
 ## 5. Direct HTTP REST API Reference
 
-All endpoints except `GET /status` and `GET /health` require `Authorization: Bearer <token>` (or `X-Dino-Token`). Read from `~/.dino/agent-token` or use `$(dino token --header)`. GUI binds `127.0.0.1:9222` (`~/.dino/dino.sock`); headless workers report their assigned port and Unix socket in `dino status`.
+All TCP endpoints (`127.0.0.1:<port>`) except `GET /status` and `GET /health` require `Authorization: Bearer <token>` (or `X-Dino-Token`). Same-UID local IPC via `0600` POSIX Unix sockets (`~/.dino/dino.sock`, `~/.dino/workers/worker-<pid>.sock`) auto-authenticates local CLI/SDK calls. Read the token from `~/.dino/agent-token` or use `$(dino token --header)`. GUI binds `127.0.0.1:9222`; headless workers report their assigned port and Unix socket in `dino status`.
 
 | Endpoint | Method | Payload / Query | Description |
 | :--- | :--- | :--- | :--- |

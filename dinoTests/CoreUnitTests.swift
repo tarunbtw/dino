@@ -903,15 +903,34 @@ final class CoreUnitTests: XCTestCase {
         XCTAssertTrue(Tab.matchesRoutePattern("http://127.0.0.1:18101/api/mocked-endpoint?x=1", pattern: "*/api/mocked-endpoint*"))
         XCTAssertFalse(Tab.matchesRoutePattern("http://127.0.0.1:18101/other/path", pattern: "*/api/user"))
 
-        // 8. Unknown `dino tab <unknown>` subcommand rejects with exit code 1
-        XCTAssertThrowsError(
-            try DinoCLIClient.handleTabs(
-                args: DinoCLIClient.parseArguments(["tier"], command: "tab"),
-                port: nil,
-                socketPath: nil
-            )
-        ) { err in
-            XCTAssertEqual((err as? DinoCLIClient.CLIExitError)?.code, 1)
+        // 8. Unknown `dino tab <unknown>` subcommand and incomplete `dino tab tier` reject cleanly; `--json`/`--raw` allowed
+        for badTabArgs in [["bogus"], ["tier"]] {
+            XCTAssertThrowsError(
+                try DinoCLIClient.handleTabs(
+                    args: DinoCLIClient.parseArguments(badTabArgs, command: "tab"),
+                    port: nil,
+                    socketPath: nil
+                )
+            ) { err in
+                XCTAssertEqual((err as? DinoCLIClient.CLIExitError)?.code, 1)
+            }
         }
+        XCTAssertNil(DinoCLIClient.validateOptions(for: "tabs", args: DinoCLIClient.parseArguments(["--json"], command: "tabs")))
+        XCTAssertNil(DinoCLIClient.validateOptions(for: "cookies", args: DinoCLIClient.parseArguments(["--raw"], command: "cookies")))
+
+        // 9. MCP schema parity, sequential workQueue, and untrusted output wrapping
+        XCTAssertEqual(DinoMCPServer.workQueue.maxConcurrentOperationCount, 1)
+        let extractTool = DinoMCPServer.toolsManifest.first { ($0["name"] as? String) == "dino_extract" }
+        let extractProps = (extractTool?["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
+        let extractModes = (extractProps?["mode"] as? [String: Any])?["enum"] as? [String]
+        XCTAssertEqual(extractModes, ["auto", "table", "jsonld", "records"])
+
+        var mcpCaptured: [String] = []
+        DinoMCPServer.outputSink = { data in
+            if let s = String(data: data, encoding: .utf8) { mcpCaptured.append(s) }
+        }
+        defer { DinoMCPServer.outputSink = nil }
+        DinoMCPServer.respondTool(id: 99, res: ["success": true, "result": "ok"], error: nil, untrustedSource: "evaluate")
+        XCTAssertTrue(mcpCaptured.last?.contains("<!-- BEGIN UNTRUSTED WEB CONTENT (source: evaluate) -->") == true)
     }
 }

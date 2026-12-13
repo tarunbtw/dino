@@ -434,7 +434,9 @@ extension DinoAgentServer {
                     }
                     try? await Task.sleep(nanoseconds: 50_000_000)
                     let currentCount = activeTab.networkEntries.count
-                    let inflight = (try? await activeTab.webView.evaluateJavaScript("window.__dino_inflight_count || 0")) as? Int ?? 0
+                    let pageInflight = (try? await activeTab.webView.evaluateJavaScript("window.__dino_inflight_count || 0")) as? Int ?? 0
+                    let isolatedInflight = (try? await activeTab.driver.evalIsolated("window.__dino_inflight_count || 0")) as? Int ?? 0
+                    let inflight = pageInflight + isolatedInflight
                     if currentCount != prevCount || inflight > 0 || activeTab.isLoading {
                         prevCount = currentCount
                         lastActivity = Date()

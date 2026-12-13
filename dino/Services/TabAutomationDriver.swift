@@ -264,18 +264,39 @@ final class TabAutomationDriver {
         if track { opts["track"] = true }
         let optsData = (try? JSONSerialization.data(withJSONObject: opts)) ?? Data()
         let optsJSON = String(data: optsData, encoding: .utf8) ?? "{}"
-        let jsonString = (try? await evalIsolatedString("JSON.stringify(window.__dino.getSemanticTree(\(optsJSON)))")) ?? "{}"
-        guard let data = jsonString.data(using: .utf8) else {
-            throw NSError(domain: "DinoAgent", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to parse snapshot JSON"])
+        let snapEvalExpr = "JSON.stringify(window.__dino && window.__dino.getSemanticTree ? window.__dino.getSemanticTree(\(optsJSON)) : null)"
+
+        var decodedSnapshot: DinoSnapshot? = nil
+        var lastDecodeError: Error? = nil
+        for attempt in 0..<2 {
+            if attempt > 0 {
+                _ = await waitForNavigationSettled(timeout: 1.0)
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                await ensureDinoScriptInjected()
+                await syncSubframesIfNeeded()
+            }
+            do {
+                let jsonString = try await evalIsolatedString(snapEvalExpr)
+                if !jsonString.isEmpty && jsonString != "null",
+                   let data = jsonString.data(using: .utf8) {
+                    decodedSnapshot = try JSONDecoder().decode(DinoSnapshot.self, from: data)
+                    break
+                }
+            } catch {
+                lastDecodeError = error
+            }
         }
-        var snapshot = try JSONDecoder().decode(DinoSnapshot.self, from: data)
+        guard var snapshot = decodedSnapshot else {
+            throw lastDecodeError ?? NSError(domain: "DinoAgent", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to capture semantic snapshot JSON"])
+        }
 
         // Self-healing retry: if snapshot returned 0 elements immediately following a navigation,
         // retry once after 80ms to catch DOM construction if HTML parsing just completed.
         if snapshot.elements.isEmpty && (_tab?.url?.absoluteString != "about:blank") && role == nil && text == nil {
             try? await Task.sleep(nanoseconds: 80_000_000)
             await ensureDinoScriptInjected()
-            if let retryJSON = try? await evalIsolatedString("JSON.stringify(window.__dino.getSemanticTree(\(optsJSON)))"),
+            if let retryJSON = try? await evalIsolatedString(snapEvalExpr),
+               !retryJSON.isEmpty, retryJSON != "null",
                let retryData = retryJSON.data(using: .utf8),
                let retrySnapshot = try? JSONDecoder().decode(DinoSnapshot.self, from: retryData),
                !retrySnapshot.elements.isEmpty {
